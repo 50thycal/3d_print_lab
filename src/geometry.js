@@ -55,17 +55,22 @@ export async function buildModel(input, wasmUrl) {
     if (dimensions.some(size => size < 0.2 || size > 500)) {
       throw new Error('The finished model must be between 0.2 and 500 mm on each axis.');
     }
-    const seated = keep(model.translate([-0.5 * (min[0] + max[0]), -0.5 * (min[1] + max[1]), -min[2]]));
+    const origin = [0.5 * (min[0] + max[0]), 0.5 * (min[1] + max[1]), min[2]];
+    const seated = keep(model.translate(origin.map(value => -value)));
     const mesh = seated.getMesh();
     const positions = new Float32Array(3 * mesh.triVerts.length);
     for (let i = 0; i < mesh.triVerts.length; i++) {
       const start = mesh.triVerts[i] * mesh.numProp;
       positions.set(mesh.vertProperties.subarray(start, start + 3), i * 3);
     }
-    return { design, dimensions, volume: model.volume(), triangles: positions.length / 9, positions };
+    return { design, dimensions, origin, volume: model.volume(), triangles: positions.length / 9, positions };
   } finally {
     for (const object of allocated.reverse()) object.delete();
   }
+}
+
+export function overlayOffset(current, reference) {
+  return reference.origin.map((position, axis) => position - current.origin[axis]);
 }
 
 export function encodeSTL({ positions, triangles }) {

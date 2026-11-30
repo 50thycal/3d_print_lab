@@ -23,7 +23,12 @@
 
     <div class="workspace">
       <section class="panel design-panel" aria-labelledby="design-title">
-        <div class="design-heading"><h2 id="design-title">Design chat</h2><button class="link-button" id="new-design" type="button" hidden>New chat</button></div>
+        <div class="design-heading"><h2 id="design-title">Design chat</h2><button class="link-button" id="new-design" type="button">New chat</button></div>
+        <div class="saved-chat-picker" id="saved-chats" hidden>
+          <label for="chat-select">Saved chats</label>
+          <select id="chat-select"></select>
+        </div>
+        <p class="status" id="save-status" role="status" hidden></p>
         <div class="chat-thread" id="chat-thread" role="log" aria-label="Design conversation" tabindex="0">
           <p class="chat-empty" id="chat-empty">What are you making? Tell me what it needs to fit and we’ll work through the details together.</p>
           <ol id="chat-messages"></ol>
@@ -69,9 +74,24 @@
             <button class="button outline compact" type="button" id="reset-view" disabled>Reset view</button>
           </div>
         </div>
+        <div class="version-controls" id="version-controls" hidden>
+          <div>
+            <label for="version-select">Model version</label>
+            <select id="version-select"></select>
+          </div>
+          <div id="overlay-controls" hidden>
+            <label for="compare-version">Color overlay</label>
+            <select id="compare-version"></select>
+          </div>
+        </div>
+        <p class="status version-status" id="version-status" role="status" hidden></p>
         <div class="viewport" id="viewport">
           <div class="viewport-badge"><span aria-hidden="true"></span> MILLIMETERS</div>
           <div class="viewport-message" id="viewer-message">Loading sample model…</div>
+          <div class="overlay-legend" id="overlay-legend" hidden>
+            <span><i aria-hidden="true"></i><b id="overlay-active"></b></span>
+            <span><i aria-hidden="true"></i><b id="overlay-other"></b></span>
+          </div>
           <div class="view-instructions">Drag to orbit · Scroll or pinch to zoom</div>
         </div>
         <div class="model-footer">

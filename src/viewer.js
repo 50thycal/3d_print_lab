@@ -3,6 +3,7 @@ import {
   EdgesGeometry, GridHelper, Group, LineBasicMaterial, LineSegments, Mesh,
   MeshStandardMaterial, OrthographicCamera, Scene, Vector3, WebGLRenderer,
 } from 'three';
+import { overlayOffset } from './geometry.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 export function createViewer(container) {
@@ -30,7 +31,16 @@ export function createViewer(container) {
   const material = new MeshStandardMaterial({ color: '#bedb59', roughness: 0.52 });
   const wireMaterial = new LineBasicMaterial({ color: '#222b16', transparent: true, opacity: 0.67 });
   let span = 100;
-  let height = 0;
+  const activeOverlay = new MeshStandardMaterial({
+    color: '#bedb59', roughness: 0.53, transparent: true, opacity: 0.66, depthWrite: false,
+  });
+  const otherOverlay = new MeshStandardMaterial({
+    color: '#65d8ff', roughness: 0.53, transparent: true, opacity: 0.47, depthWrite: false,
+  });
+  const activeOutline = new LineBasicMaterial({ color: '#cbea79', depthTest: false, transparent: true, opacity: 0.72 });
+  const otherOutline = new LineBasicMaterial({ color: '#67dcff', depthTest: false, transparent: true, opacity: 0.82 });
+  const direction = new Vector3(1.15, -1.45, 1.13).normalize();
+  const framingCenter = new Vector3();
 
   function render() {
     renderer.render(scene, camera);
@@ -49,37 +59,58 @@ export function createViewer(container) {
     renderer.setSize(width, viewportHeight, false);
     render();
   }
-  function reset() {
+  function frame(viewDirection) {
     camera.zoom = 1;
-    controls.target.set(0, 0, height / 2);
-    camera.position.copy(controls.target).add(new Vector3(1.15, -1.45, 1.13).multiplyScalar(span * 2));
+    controls.target.copy(framingCenter);
+    camera.position.copy(controls.target).addScaledVector(viewDirection, span * 3);
     controls.update();
     resize();
   }
+  const reset = () => frame(direction);
   const observer = new ResizeObserver(resize);
   observer.observe(container);
   controls.addEventListener('change', render);
 
-  function setModel(model) {
+  function addMesh(model, surface, outline, offset = [0, 0, 0], order = 0) {
+    const geometry = new BufferGeometry();
+    geometry.setAttribute('position', new BufferAttribute(model.positions, 3));
+    geometry.computeVertexNormals();
+    const mesh = new Mesh(geometry, surface);
+    const edges = new LineSegments(new EdgesGeometry(geometry, 25), outline);
+    mesh.position.fromArray(offset);
+    edges.position.fromArray(offset);
+    mesh.renderOrder = order;
+    edges.renderOrder = order + 2;
+    world.add(mesh, edges);
+  }
+
+  function setModel(model, comparison, preserveView = false) {
+    const viewDirection = preserveView ? camera.position.clone().sub(controls.target).normalize() : direction;
     for (const item of [...world.children]) {
       item.geometry.dispose();
       if (item.isGridHelper || item.type === 'GridHelper') item.material.dispose();
       world.remove(item);
     }
-    const geometry = new BufferGeometry();
-    geometry.setAttribute('position', new BufferAttribute(model.positions, 3));
-    geometry.computeVertexNormals();
-    world.add(new Mesh(geometry, material));
-    world.add(new LineSegments(new EdgesGeometry(geometry, 25), wireMaterial));
-    const longest = Math.max(...model.dimensions);
-    height = model.dimensions[2];
+    addMesh(model, comparison ? activeOverlay : material, comparison ? activeOutline : wireMaterial);
+    const min = model.dimensions.map((value, axis) => axis === 2 ? 0 : -value / 2);
+    const max = model.dimensions.map((value, axis) => axis === 2 ? value : value / 2);
+    if (comparison) {
+      const offset = overlayOffset(model, comparison);
+      addMesh(comparison, otherOverlay, otherOutline, offset, 1);
+      comparison.dimensions.forEach((value, axis) => {
+        min[axis] = Math.min(min[axis], offset[axis] + (axis === 2 ? 0 : -value / 2));
+        max[axis] = Math.max(max[axis], offset[axis] + (axis === 2 ? value : value / 2));
+      });
+    }
+    framingCenter.fromArray(min.map((value, axis) => (value + max[axis]) / 2));
+    const longest = Math.max(...max.map((value, axis) => value - min[axis]));
     span = Math.max(longest * 1.56, 1);
     const cell = longest >= 60 ? 10 : longest >= 22 ? 5 : longest >= 4 ? 1 : 0.2;
     const grid = new GridHelper(cell * 40, 40, '#677872', '#43514e');
     grid.rotation.x = Math.PI / 2;
     grid.position.z = -0.02;
     world.add(grid);
-    reset();
+    frame(viewDirection);
   }
 
   return { setModel, reset };

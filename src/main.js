@@ -4,9 +4,9 @@ import { axes, bracket, bracketDescription, chatHistoryLimit, checkPhotoScale, p
 import { buildModel, encodeSTL } from './geometry.js';
 import { createViewer } from './viewer.js';
 import { subscriptionUI } from './subscription.js';
+import { addVersion, chatTitle, loadWorkspace, newChat, saveWorkspace } from './chat-history.js';
 
 const $ = id => document.getElementById(id);
-const storageKey = 'printlab-draft-v1';
 const description = $('description');
 const measurement = $('measurement');
 const formStatus = $('form-status');
@@ -17,10 +17,12 @@ let mode = 'sample';
 let image = null;
 let photoRequest = 0;
 let apiKey = '';
-let history = [];
 let busy = false;
 let conversation = [];
-const conversationKey = 'printlab-chat-v1';
+let workspace = { active: null, chats: [] };
+let chat;
+let comparison = null;
+let compared = -1;
 
 function renderConversation() {
   const items = conversation.map(turn => {
@@ -40,13 +42,9 @@ function renderConversation() {
 }
 
 function saveConversation(next) {
-  conversation = next.slice(-chatHistoryLimit);
-  try {
-    if (conversation.length) localStorage.setItem(conversationKey, JSON.stringify(conversation));
-    else localStorage.removeItem(conversationKey);
-  } catch {
-    // The conversation can still continue in this tab.
-  }
+  conversation = next;
+  chat.messages = next;
+  persist();
   renderConversation();
   refreshControls();
 }
@@ -62,12 +60,6 @@ function userMessage(input) {
   };
 }
 
-function clearConversation() {
-  saveConversation([]);
-  history = [];
-}
-
-
 function status(element, message = '', error = false) {
   element.textContent = message;
   element.hidden = !message;
@@ -82,11 +74,10 @@ function refreshControls() {
   const revising = mode === 'design';
   description.placeholder = conversation.length || revising ? 'Reply or ask for a change…' : 'I want to make connectors for a modular shelf…';
   $('generate-label').textContent = busy ? 'Working…' : 'Send';
-  $('new-design').hidden = !revising && !conversation.length;
   $('load-sample').hidden = revising || Boolean(conversation.length);
   $('preview-jump').hidden = !revising;
-  for (const id of ['generate', 'apply-edits', 'load-sample', 'new-design', 'import-json']) $(id).disabled = busy;
-  $('undo').disabled = busy || !history.length;
+  for (const id of ['generate', 'apply-edits', 'load-sample', 'new-design', 'import-json', 'chat-select', 'version-select', 'compare-version']) $(id).disabled = busy;
+  $('undo').disabled = busy || (chat?.versions[chat.selected]?.parent ?? -1) < 0;
   $('reset-view').disabled = !model || !viewer;
   $('export-stl').disabled = busy || !model || (model.design.needsReview && !$('confirm-dimensions').checked);
 }
@@ -125,7 +116,41 @@ function renderFeatures() {
   }));
 }
 
-function showModel() {
+function renderSavedChats() {
+  const items = workspace.chats.map(item => new Option(chatTitle(item), item.id));
+  if (chat && !workspace.chats.some(item => item.id === chat.id)) {
+    items.unshift(new Option('Current chat', chat.id));
+  }
+  $('chat-select').replaceChildren(...items);
+  if (chat) $('chat-select').value = chat.id;
+  $('saved-chats').hidden = workspace.chats.length === 0;
+}
+
+function versionLabel(index) {
+  return 'Version ' + (index + 1);
+}
+
+function renderVersions() {
+  const versions = chat?.versions ?? [];
+  const selected = chat?.selected ?? -1;
+  $('version-controls').hidden = !versions.length;
+  $('overlay-controls').hidden = versions.length < 2 || !viewer;
+  $('version-select').replaceChildren(...versions.map(({ design }, index) =>
+    new Option(versionLabel(index) + ' · ' + design.name, index)));
+  $('version-select').value = String(selected);
+  $('compare-version').replaceChildren(
+    new Option('Off', -1),
+    ...versions.flatMap(({ design }, index) => index === selected ? [] :
+      [new Option(versionLabel(index) + ' · ' + design.name, index)]),
+  );
+  $('compare-version').value = String(compared);
+  $('overlay-legend').hidden = !comparison || !viewer;
+  $('overlay-active').textContent = versionLabel(selected);
+  $('overlay-other').textContent = versionLabel(compared);
+  $('undo').title = 'View the version this one was based on';
+}
+
+function showModel(preserveView = false) {
   const { design, dimensions, triangles } = model;
   $('preview-name').textContent = mode === 'sample' ? design.name + ' · Sample' : design.name;
   $('model-dimensions').textContent = dimensions.map(n => Number(n.toFixed(2))).join(' × ') + ' mm';
@@ -143,28 +168,77 @@ function showModel() {
   status($('feature-status'));
   renderFeatures();
   if (viewer) {
-    viewer.setModel(model);
+    viewer.setModel(model, comparison, preserveView);
     status(viewerMessage);
   }
+  renderVersions();
   refreshControls();
 }
 
-function persist() {
-  try {
-    if (mode === 'design') localStorage.setItem(storageKey, JSON.stringify(model.design));
-    else localStorage.removeItem(storageKey);
-  } catch {
-    // Editing and export still work with local storage disabled.
+function persist(captureDraft = true) {
+  if (captureDraft) {
+    chat.draft = description.value;
+    chat.measurement = measurement.value;
   }
+  try {
+    saveWorkspace(localStorage, workspace, chat);
+    status($('save-status'));
+  } catch {
+    status($('save-status'), 'This browser could not save your latest changes.', true);
+  }
+  renderSavedChats();
 }
-async function setModel(design, nextMode, keepHistory = true) {
-  const candidate = await buildModel(design, wasmUrl);
-  if (keepHistory && model) history = [...history.slice(-9), { model, mode }];
+
+async function openChat(next) {
+  const design = next.versions[next.selected]?.design;
+  const candidate = await buildModel(design ?? bracket, wasmUrl);
+  if (chat) persist();
+  chat = next;
   model = candidate;
-  mode = nextMode;
+  mode = design ? 'design' : 'sample';
+  compared = -1;
+  comparison = null;
+  conversation = chat.messages;
+  description.value = chat.draft || '';
+  measurement.value = chat.measurement || '';
+  clearPhoto();
+  $('chat-attachments').open = Boolean(measurement.value);
+  status($('version-status'));
+  persist(false);
+  renderConversation();
   showModel();
+}
+
+async function setModel(design) {
+  const candidate = await buildModel(design, wasmUrl);
+  const previous = model;
+  const previousIndex = chat.selected;
+  const next = addVersion(chat, candidate.design);
+  if (previousIndex !== next) {
+    compared = comparison && previousIndex >= 0 ? previousIndex : -1;
+    comparison = compared >= 0 ? previous : null;
+  }
+  model = candidate;
+  mode = 'design';
+  chat.updated = Date.now();
+  showModel(Boolean(previousIndex >= 0));
   persist();
 }
+
+async function chooseVersion(index) {
+  const oldIndex = chat.selected;
+  if (!chat.versions[index] || index === oldIndex) return;
+  const next = await buildModel(chat.versions[index].design, wasmUrl);
+  if (compared === index) {
+    compared = oldIndex;
+    comparison = model;
+  }
+  chat.selected = index;
+  model = next;
+  showModel(true);
+  persist();
+}
+
 async function runAction(element, callback) {
   if (busy) return;
   busy = true;
@@ -231,7 +305,7 @@ function clearPhoto() {
 function currentInput() {
   return {
     description: description.value.trim(), measurement: measurement.value.trim(), image,
-    previous: mode === 'design' ? model.design : null, conversation,
+    previous: mode === 'design' ? model.design : null, conversation: conversation.slice(-chatHistoryLimit),
   };
 }
 function afterGeneration() {
@@ -246,7 +320,10 @@ function saveFile(body, name, type) {
   anchor.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
-const slug = () => model.design.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'printlab-part';
+function exportName() {
+  const name = model.design.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'printlab-part';
+  return chat?.versions.length > 1 ? name + '-v' + (chat.selected + 1) : name;
+}
 
 $('take-photo').addEventListener('click', () => $('camera').click());
 for (const id of ['photo', 'camera']) $(id).addEventListener('change', event => addPhoto(event.target.files[0]));
@@ -321,11 +398,12 @@ $('design-form').addEventListener('submit', event => {
       const result = readChatReply(payload);
       const submittedText = input.description;
       if (description.value.trim() === submittedText) description.value = '';
+      chat.updated = Date.now();
       saveConversation([...earlier, turn, { role: 'assistant', text: result.reply }]);
 
       if (result.design) {
         try {
-          await setModel(result.design, 'design');
+          await setModel(result.design);
         } catch (error) {
           status(formStatus, 'The preview could not update. ' + error.message + ' You can ask PrintLab to adjust the design.', true);
           return;
@@ -341,28 +419,45 @@ $('design-form').addEventListener('submit', event => {
 });
 
 $('load-sample').addEventListener('click', () => runAction(formStatus, async () => {
-  await setModel(bracket, 'design', false);
-  clearConversation();
-  clearPhoto();
   measurement.value = '64 mm overall width, 5 mm hole diameter';
-  description.value = '';
+  await setModel(bracket);
   status(formStatus, 'Sample loaded. Edit its features or ask for a revision.');
   afterGeneration();
 }));
 $('new-design').addEventListener('click', () => runAction(formStatus, async () => {
-  await setModel(bracket, 'sample', false);
-  clearConversation();
-  clearPhoto();
-  measurement.value = '';
-  description.value = '';
-  $('chat-attachments').open = false;
+  await openChat(newChat());
   description.focus();
 }));
-$('undo').addEventListener('click', () => {
-  if (busy || !history.length) return;
-  ({ model, mode } = history.pop());
-  showModel();
-  persist();
+$('chat-select').addEventListener('change', event => {
+  const next = workspace.chats.find(item => item.id === event.target.value);
+  if (next) void runAction(formStatus, async () => {
+    try { await openChat(next); }
+    finally { renderSavedChats(); }
+  });
+});
+$('undo').addEventListener('click', () => runAction($('version-status'), async () => {
+  await chooseVersion(chat.versions[chat.selected]?.parent);
+}));
+$('version-select').addEventListener('change', event => {
+  const index = Number(event.target.value);
+  void runAction($('version-status'), async () => {
+    try { await chooseVersion(index); }
+    finally { renderVersions(); }
+  });
+});
+$('compare-version').addEventListener('change', event => {
+  const index = Number(event.target.value);
+  void runAction($('version-status'), async () => {
+    try {
+      const reference = chat.versions[index];
+      const candidate = reference ? await buildModel(reference.design, wasmUrl) : null;
+      comparison = candidate;
+      compared = candidate ? index : -1;
+      viewer?.setModel(model, comparison, true);
+    } finally {
+      renderVersions();
+    }
+  });
 });
 $('reset-view').addEventListener('click', () => viewer?.reset());
 $('confirm-dimensions').addEventListener('change', refreshControls);
@@ -379,11 +474,11 @@ $('apply-edits').addEventListener('click', () => runAction($('feature-status'), 
     status($('feature-status'), 'No dimensions changed.');
     return;
   }
-  await setModel(edited, 'design');
+  await setModel(edited);
   status($('feature-status'), 'Changes applied.');
 }));
-$('export-stl').addEventListener('click', () => saveFile(encodeSTL(model), slug() + '.stl', 'model/stl'));
-$('export-json').addEventListener('click', () => saveFile(JSON.stringify(model.design, null, 2), slug() + '.json', 'application/json'));
+$('export-stl').addEventListener('click', () => saveFile(encodeSTL(model), exportName() + '.stl', 'model/stl'));
+$('export-json').addEventListener('click', () => saveFile(JSON.stringify(model.design, null, 2), exportName() + '.json', 'application/json'));
 
 $('open-bridge').addEventListener('click', () => {
   status($('bridge-status'));
@@ -412,7 +507,7 @@ $('import-json').addEventListener('click', () => runAction($('bridge-status'), a
   const raw = $('import-text').value.trim().replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/, '');
   let data;
   try { data = JSON.parse(raw); } catch { throw new Error('Paste the complete JSON design, then try again.'); }
-  await setModel(checkPhotoScale(validateDesign(data), currentInput()), 'design');
+  await setModel(checkPhotoScale(validateDesign(data), currentInput()));
   $('bridge').close();
   $('import-text').value = '';
   afterGeneration();
@@ -424,25 +519,17 @@ try {
   status(viewerMessage, '3D preview requires WebGL. You can still inspect dimensions and download the model.');
 }
 void runAction(formStatus, async () => {
+  try { workspace = loadWorkspace(localStorage); }
+  catch { /* Storage may be unavailable in this browser. */ }
+  const initial = workspace.chats.find(item => item.id === workspace.active) ?? newChat();
   try {
-    conversation = readChatHistory(JSON.parse(localStorage.getItem(conversationKey) || '[]'));
-    renderConversation();
-  } catch {
-    // An unavailable transcript should not block the saved model.
-  }
-  try {
-    const saved = localStorage.getItem(storageKey);
-    if (saved) {
-      await setModel(JSON.parse(saved), 'design', false);
-      return;
-    }
-  } catch {
-    // Fall back to the built-in sample if storage is unavailable or the draft is invalid.
-  }
-  try {
-    await setModel(bracket, 'sample', false);
+    await openChat(initial);
   } catch (error) {
-    status(viewerMessage, 'The geometry engine could not load.');
-    throw error;
+    if (!initial.versions.length) {
+      status(viewerMessage, 'The geometry engine could not load.');
+      throw error;
+    }
+    await openChat(newChat());
+    status(formStatus, 'The saved model could not be opened. Your saved chat is still listed.', true);
   }
 });

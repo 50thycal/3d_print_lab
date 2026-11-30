@@ -165,3 +165,28 @@ dialog p { color: var(--muted); font-size: 14px; line-height: 1.45; margin: 12px
 @media (max-width: 760px) {
   .preview-jump { display: inline-block; margin-top: 10px; font-size: 13px; }
 }
+
+.saved-chat-picker { margin-bottom: 13px; }
+.saved-chat-picker label, .version-controls label { font-size: 12px; margin-bottom: 5px; }
+.saved-chat-picker select, .version-controls select {
+  width: 100%; min-width: 0; min-height: 39px; padding: 7px 8px; border: 1px solid var(--line);
+  border-radius: 8px; font: inherit; font-size: 14px; color: var(--text); background: #f8faf4;
+}
+#save-status { margin: 0 0 10px; }
+.version-controls {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(125px, 1fr)); gap: 8px;
+  padding: 0 19px 12px;
+}
+.version-status { margin: 0; padding: 0 19px 10px; }
+.overlay-legend {
+  position: absolute; right: 13px; top: 13px; display: flex; flex-wrap: wrap; gap: 5px 9px;
+  max-width: calc(100% - 140px); padding: 5px 7px; border-radius: 5px;
+  color: #eef7ed; background: #202a29e8; font: 11px var(--mono); pointer-events: none;
+}
+.overlay-legend span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
+.overlay-legend i { width: 8px; height: 8px; background: #bedb59; border-radius: 50%; }
+.overlay-legend span:nth-child(2) i { background: #65d8ff; }
+@media (max-width: 760px) {
+  .saved-chat-picker select, .version-controls select { font-size: 16px; }
+  .version-controls { padding-right: 12px; padding-left: 12px; }
+}
