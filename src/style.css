@@ -149,3 +149,19 @@ dialog p { color: var(--muted); font-size: 14px; line-height: 1.45; margin: 12px
 .device-login a { text-decoration: none; }
 .api-settings { border-top: 1px solid var(--line); margin-top: 17px; padding-top: 13px; }
 .api-settings summary { cursor: pointer; font-size: 13px; font-weight: 650; }
+
+.chat-thread { max-height: clamp(245px, 40vh, 380px); overflow-y: auto; margin-bottom: 15px; }
+.chat-thread ol { display: grid; gap: 10px; list-style: none; margin: 0; padding: 0 4px 4px 0; }
+.chat-empty { background: #f1f4ea; border-radius: 12px; padding: 13px; font-size: 14px; line-height: 1.5; }
+.chat-message { background: #f1f4ea; border-radius: 12px 12px 12px 4px; padding: 10px 12px; max-width: 92%; overflow-wrap: anywhere; }
+.chat-message.user { justify-self: end; background: #e7f2b9; border-radius: 12px 12px 4px 12px; }
+.chat-message strong { display: block; font-size: 11px; color: #394b31; margin-bottom: 3px; }
+.chat-message p { font-size: 14px; line-height: 1.45; white-space: pre-wrap; }
+.chat-attachments { border: 1px solid var(--line); border-radius: 8px; padding: 0 10px; }
+.chat-attachments summary { cursor: pointer; padding: 10px 0; font-size: 13px; font-weight: 650; }
+.chat-attachments[open] { padding-bottom: 10px; }
+#design-form .generate { margin-top: 10px; }
+.preview-jump { display: none; }
+@media (max-width: 760px) {
+  .preview-jump { display: inline-block; margin-top: 10px; font-size: 13px; }
+}

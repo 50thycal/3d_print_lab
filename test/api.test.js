@@ -57,3 +57,25 @@ test('photo-only generation asks the user to confirm an unscaled result', () => 
   assert.match(approximate.assumptions[0], /scale/);
   assert.equal(checkPhotoScale(bracket, { description: '64 mm wide', measurement: '', image: photo }).needsReview, false);
 });
+
+test('keeps a shelving clarification as a chat turn and supplies it on follow-up', async () => {
+  const description = 'I want a modular shelving system.';
+  const reply = 'Which joint should we prototype first, and what does it need to fit?';
+  const send = answer => Response.json({
+    status: 'completed',
+    output: [{ content: [{ type: 'output_text', text: JSON.stringify(answer) }] }],
+  });
+  assert.deepEqual(await createDesign({ description }, key, () => send({ reply, design: null })),
+    [200, { reply, design: null }]);
+  const conversation = [{ role: 'user', text: description }, { role: 'assistant', text: reply }];
+  const result = await createDesign({ description: 'Start with the corner connector.', conversation, previous: bracket },
+    key, (_, options) => {
+      const body = JSON.parse(options.body);
+      assert.deepEqual(body.text.format.schema.required, ['reply', 'design']);
+      const brief = JSON.parse(body.input[0].content[0].text);
+      assert.deepEqual(brief.conversation, conversation);
+      assert.deepEqual(brief.currentDesign, bracket);
+      return send({ reply: 'What size is the stock?', design: null });
+    });
+  assert.deepEqual(result, [200, { reply: 'What size is the stock?', design: null }]);
+});

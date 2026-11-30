@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { checkPhotoScale, designInstructions, designPrompt, designSchema, validateDesign } from './spec.mjs';
+import { chatInstructions, chatSchema, designPrompt, finishChatTurn } from './spec.mjs';
 
 const settings = {
   'features.shell_tool': false, 'features.shell_snapshot': false,
@@ -169,12 +169,11 @@ export class Codex {
         message.push({ type: 'localImage', path });
       }
       const started = await this.rpc('thread/start', {
-        cwd, baseInstructions: designInstructions, approvalPolicy: 'never', sandbox: 'read-only', ephemeral: true,
+        cwd, baseInstructions: chatInstructions, approvalPolicy: 'never', sandbox: 'read-only', ephemeral: true,
       });
       threadId = started.thread.id;
       const raw = await this.runTurn(threadId, message);
-      const design = checkPhotoScale(validateDesign(JSON.parse(raw)), input);
-      return [200, { design }];
+      return [200, finishChatTurn(JSON.parse(raw), input)];
     } finally {
       if (threadId && this.child) await this.rpc('thread/unsubscribe', { threadId }, 1500).catch(() => {});
       await rm(cwd, { recursive: true, force: true });
@@ -205,7 +204,7 @@ export class Codex {
     this.events.on('stopped', stopped);
     try {
       const started = await this.rpc('turn/start', {
-        threadId, input, outputSchema: designSchema, effort: 'low',
+        threadId, input, outputSchema: chatSchema, effort: 'low',
       });
       expected = started.turn.id;
       if (completions.has(expected)) settle(null, completions.get(expected));

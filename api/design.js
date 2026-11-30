@@ -1,4 +1,4 @@
-import { checkPhotoScale, designInstructions, designPrompt, designSchema, validateDesign } from '../src/spec.js';
+import { chatInstructions, chatSchema, designPrompt, finishChatTurn } from '../src/spec.js';
 
 import { readDesignInput } from '../src/design-input.js';
 
@@ -21,10 +21,10 @@ export async function createDesign(body, authorization, send = fetch) {
       headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
       signal: AbortSignal.timeout(48_000),
       body: JSON.stringify({
-        model: 'gpt-5.4-mini', instructions: designInstructions, store: false,
+        model: 'gpt-5.4-mini', instructions: chatInstructions, store: false,
         reasoning: { effort: 'low' }, max_output_tokens: 6000,
         input: [{ role: 'user', content }],
-        text: { format: { type: 'json_schema', name: 'printlab_design', strict: true, schema: designSchema } },
+        text: { format: { type: 'json_schema', name: 'printlab_chat', strict: true, schema: chatSchema } },
       }),
     });
     if (result.status === 401 || result.status === 403) return [401, { error: 'OpenAI rejected this key or model access. Check the key in AI settings.' }];
@@ -36,8 +36,7 @@ export async function createDesign(body, authorization, send = fetch) {
     if (payload.status !== 'completed' || !message) {
       return [422, { error: 'The model could not complete that design. Try a simpler shape or add measurements.' }];
     }
-    const design = validateDesign(JSON.parse(message.text));
-    return [200, { design: checkPhotoScale(design, input) }];
+    return [200, finishChatTurn(JSON.parse(message.text), input)];
   } catch {
     return [502, { error: 'The AI response was unavailable or invalid. Try again with a shorter description.' }];
   }

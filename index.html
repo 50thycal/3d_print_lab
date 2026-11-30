@@ -18,17 +18,23 @@
   <main>
     <section class="intro">
       <h1>Design a part</h1>
-      <p>Describe what you need or add a photo, then refine the model for printing.</p>
+      <p>Talk through what you want to build, then refine the 3D model for printing.</p>
     </section>
 
     <div class="workspace">
       <section class="panel design-panel" aria-labelledby="design-title">
-        <div class="design-heading"><h2 id="design-title">Design brief</h2><button class="link-button" id="new-design" type="button" hidden>New brief</button></div>
+        <div class="design-heading"><h2 id="design-title">Design chat</h2><button class="link-button" id="new-design" type="button" hidden>New chat</button></div>
+        <div class="chat-thread" id="chat-thread" role="log" aria-label="Design conversation" tabindex="0">
+          <p class="chat-empty" id="chat-empty">What are you making? Tell me what it needs to fit and we’ll work through the details together.</p>
+          <ol id="chat-messages"></ol>
+        </div>
         <form id="design-form">
-          <label for="description" id="description-label">What should it make?</label>
-          <textarea id="description" rows="5" maxlength="4000" placeholder="A bracket for a small shelf, with two screw holes 40 mm apart…"></textarea>
+          <label for="description" id="description-label">Message PrintLab</label>
+          <textarea id="description" rows="3" maxlength="4000" placeholder="I want to make connectors for a modular shelf…"></textarea>
 
-          <label for="measurement">Known measurements <span>optional</span></label>
+          <details class="chat-attachments" id="chat-attachments">
+            <summary>Add measurements or a photo</summary>
+            <label for="measurement">Known measurements <span>optional</span></label>
           <input id="measurement" type="text" maxlength="500" placeholder="e.g. Base is 64 mm wide">
           <p class="field-note">Add a measured dimension for scale. Include any hole spacing or clearances that need to fit.</p>
 
@@ -44,8 +50,10 @@
           <input id="camera" tabindex="-1" type="file" accept="image/*" capture="environment" class="visually-hidden">
           <button type="button" class="link-button camera" id="take-photo">Take a photo</button>
 
-          <button type="submit" class="button primary generate" id="generate"><span id="generate-label">Generate model</span><span aria-hidden="true">↗</span></button>
+          </details>
+          <button type="submit" class="button primary generate" id="generate"><span id="generate-label">Send</span><span aria-hidden="true">↗</span></button>
           <p class="status" role="status" id="form-status" hidden></p>
+          <a class="preview-jump" id="preview-jump" href="#preview-title" hidden>View current model ↓</a>
           <div class="brief-footer">
             <button type="button" class="link-button" id="load-sample">Try sample bracket</button>
             <button type="button" class="link-button" id="open-bridge">Import from ChatGPT</button>

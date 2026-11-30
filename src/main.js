@@ -1,6 +1,6 @@
 import wasmUrl from '@cad-wasm?url';
 import './style.css';
-import { axes, bracket, bracketDescription, checkPhotoScale, portablePrompt, validateDesign } from './spec.js';
+import { axes, bracket, bracketDescription, chatHistoryLimit, checkPhotoScale, portablePrompt, readChatHistory, readChatReply, validateDesign } from './spec.js';
 import { buildModel, encodeSTL } from './geometry.js';
 import { createViewer } from './viewer.js';
 import { subscriptionUI } from './subscription.js';
@@ -19,6 +19,54 @@ let photoRequest = 0;
 let apiKey = '';
 let history = [];
 let busy = false;
+let conversation = [];
+const conversationKey = 'printlab-chat-v1';
+
+function renderConversation() {
+  const items = conversation.map(turn => {
+    const item = document.createElement('li');
+    item.className = 'chat-message ' + turn.role;
+    const sender = document.createElement('strong');
+    sender.textContent = turn.role === 'user' ? 'You' : 'PrintLab';
+    const message = document.createElement('p');
+    message.textContent = turn.text;
+    item.append(sender, message);
+    return item;
+  });
+  $('chat-messages').replaceChildren(...items);
+  $('chat-empty').hidden = items.length > 0;
+  const thread = $('chat-thread');
+  thread.scrollTop = thread.scrollHeight;
+}
+
+function saveConversation(next) {
+  conversation = next.slice(-chatHistoryLimit);
+  try {
+    if (conversation.length) localStorage.setItem(conversationKey, JSON.stringify(conversation));
+    else localStorage.removeItem(conversationKey);
+  } catch {
+    // The conversation can still continue in this tab.
+  }
+  renderConversation();
+  refreshControls();
+}
+
+function userMessage(input) {
+  return {
+    role: 'user',
+    text: [
+      input.description,
+      input.measurement && 'Measurements: ' + input.measurement,
+      input.image && 'Reference photo attached.',
+    ].filter(Boolean).join('\n'),
+  };
+}
+
+function clearConversation() {
+  saveConversation([]);
+  history = [];
+}
+
 
 function status(element, message = '', error = false) {
   element.textContent = message;
@@ -32,9 +80,11 @@ const subscription = subscriptionUI({ onChange: state => showConnection(state.co
 
 function refreshControls() {
   const revising = mode === 'design';
-  $('description-label').textContent = revising ? 'What would you like to change?' : 'What should it make?';
-  $('generate-label').textContent = busy ? 'Working…' : revising ? 'Revise model' : 'Generate model';
-  $('new-design').hidden = !revising;
+  description.placeholder = conversation.length || revising ? 'Reply or ask for a change…' : 'I want to make connectors for a modular shelf…';
+  $('generate-label').textContent = busy ? 'Working…' : 'Send';
+  $('new-design').hidden = !revising && !conversation.length;
+  $('load-sample').hidden = revising || Boolean(conversation.length);
+  $('preview-jump').hidden = !revising;
   for (const id of ['generate', 'apply-edits', 'load-sample', 'new-design', 'import-json']) $(id).disabled = busy;
   $('undo').disabled = busy || !history.length;
   $('reset-view').disabled = !model || !viewer;
@@ -181,7 +231,7 @@ function clearPhoto() {
 function currentInput() {
   return {
     description: description.value.trim(), measurement: measurement.value.trim(), image,
-    previous: mode === 'design' ? model.design : null,
+    previous: mode === 'design' ? model.design : null, conversation,
   };
 }
 function afterGeneration() {
@@ -225,7 +275,7 @@ $('settings-form').addEventListener('submit', event => {
   $('api-key').value = '';
   showConnection(subscription.connected());
   $('settings').close();
-  status(formStatus, 'AI connected. Generate a model to use it.');
+  status(formStatus, 'AI connected. Send a message to start.');
 });
 $('disconnect').addEventListener('click', () => {
   apiKey = '';
@@ -240,8 +290,8 @@ for (const button of document.querySelectorAll('[data-close]')) {
 $('design-form').addEventListener('submit', event => {
   event.preventDefault();
   const input = currentInput();
-  if (!input.description && !input.image) {
-    status(formStatus, 'Describe a part or choose a reference photo.', true);
+  if (!input.description && !input.measurement && !input.image) {
+    status(formStatus, 'Write a message or add measurements or a reference photo.', true);
     return;
   }
   const withSubscription = subscription.connected();
@@ -250,27 +300,49 @@ $('design-form').addEventListener('submit', event => {
     return;
   }
   void runAction(formStatus, async () => {
-    status(formStatus, input.previous ? 'Revising your model…' : 'Building your model…');
+    const turn = userMessage(input);
+    const earlier = conversation;
+    conversation = [...earlier, turn];
+    renderConversation();
+    status(formStatus, 'PrintLab is thinking…');
     let payload;
-    if (withSubscription) {
-      payload = await subscription.generate(input);
-    } else {
-      const response = await fetch('/api/design', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
-        body: JSON.stringify(input),
-      });
-      try { payload = await response.json(); } catch { throw new Error('The design service did not respond. Try again.'); }
-      if (!response.ok) throw new Error(payload.error || 'The design service could not complete the request.');
+    try {
+      if (withSubscription) {
+        payload = await subscription.generate(input);
+      } else {
+        const response = await fetch('/api/design', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
+          body: JSON.stringify(input),
+        });
+        try { payload = await response.json(); } catch { throw new Error('The design service did not respond. Try again.'); }
+        if (!response.ok) throw new Error(payload.error || 'The design service could not complete the request.');
+      }
+      const result = readChatReply(payload);
+      const submittedText = input.description;
+      if (description.value.trim() === submittedText) description.value = '';
+      saveConversation([...earlier, turn, { role: 'assistant', text: result.reply }]);
+
+      if (result.design) {
+        try {
+          await setModel(result.design, 'design');
+        } catch (error) {
+          status(formStatus, 'The preview could not update. ' + error.message + ' You can ask PrintLab to adjust the design.', true);
+          return;
+        }
+      }
+      status(formStatus);
+    } catch (error) {
+      conversation = earlier;
+      renderConversation();
+      throw error;
     }
-    await setModel(payload.design, 'design');
-    status(formStatus, 'Model updated.');
-    afterGeneration();
   });
 });
 
 $('load-sample').addEventListener('click', () => runAction(formStatus, async () => {
-  await setModel(bracket, 'design');
+  await setModel(bracket, 'design', false);
+  clearConversation();
   clearPhoto();
   measurement.value = '64 mm overall width, 5 mm hole diameter';
   description.value = '';
@@ -278,10 +350,12 @@ $('load-sample').addEventListener('click', () => runAction(formStatus, async () 
   afterGeneration();
 }));
 $('new-design').addEventListener('click', () => runAction(formStatus, async () => {
-  await setModel(bracket, 'sample');
+  await setModel(bracket, 'sample', false);
+  clearConversation();
   clearPhoto();
   measurement.value = '';
   description.value = '';
+  $('chat-attachments').open = false;
   description.focus();
 }));
 $('undo').addEventListener('click', () => {
@@ -317,7 +391,7 @@ $('open-bridge').addEventListener('click', () => {
 });
 $('copy-prompt').addEventListener('click', async () => {
   const input = currentInput();
-  if (!input.description && !input.image) {
+  if (!input.description && !input.measurement && !input.image) {
     if (input.previous) {
       status($('bridge-status'), 'Enter the change you want in the design brief, then copy it here.', true);
       return;
@@ -350,6 +424,12 @@ try {
   status(viewerMessage, '3D preview requires WebGL. You can still inspect dimensions and download the model.');
 }
 void runAction(formStatus, async () => {
+  try {
+    conversation = readChatHistory(JSON.parse(localStorage.getItem(conversationKey) || '[]'));
+    renderConversation();
+  } catch {
+    // An unavailable transcript should not block the saved model.
+  }
   try {
     const saved = localStorage.getItem(storageKey);
     if (saved) {

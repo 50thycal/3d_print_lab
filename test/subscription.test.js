@@ -71,9 +71,11 @@ createInterface({ input: process.stdin }).on('line', line => {
       if (!params.ephemeral || params.approvalPolicy !== 'never' || params.sandbox !== 'read-only') process.exit(1);
       return reply(id, { thread: { id: 'design' } });
     case 'turn/start':
-      if (!params.outputSchema || params.input[1]?.type !== 'localImage' || !existsSync(params.input[1].path)) process.exit(1);
+      if (!params.outputSchema.properties.reply) process.exit(1);
+      const input = JSON.parse(params.input[0].text);
+      if (input.conversation.length && (params.input[1]?.type !== 'localImage' || !existsSync(params.input[1].path))) process.exit(1);
       event('item/completed', { threadId: 'design', turnId: 'turn', item: {
-        type: 'agentMessage', phase: 'final_answer', text: ${JSON.stringify(JSON.stringify(bracket))},
+        type: 'agentMessage', phase: 'final_answer', text: input.conversation.length ? ${JSON.stringify(JSON.stringify({ reply: 'I made the bracket.', design: bracket }))} : JSON.stringify({ reply: 'What does the bracket need to fit?', design: null }),
       } });
       event('turn/completed', { threadId: 'design', turn: { id: 'turn', status: 'completed', items: [] } });
       return reply(id, { turn: { id: 'turn' } });
@@ -90,11 +92,14 @@ createInterface({ input: process.stdin }).on('line', line => {
     assert.equal((await codex.connect()).login.code, 'EXAMPLE-CODE');
     await loggedIn;
     assert.deepEqual(await codex.status(), { connected: true, plan: 'plus' });
+    const clarification = await codex.design({ description: 'A shelf bracket', measurement: '', image: null });
+    assert.deepEqual(clarification, [200, { reply: 'What does the bracket need to fit?', design: null }]);
     const result = await codex.design({
       description: 'A bracket 64 mm wide', measurement: '',
       image: 'data:image/png;base64,aW1hZ2U=', previous: null,
+      conversation: [{ role: 'user', text: 'A shelf bracket' }, { role: 'assistant', text: clarification[1].reply }],
     });
-    assert.deepEqual(result, [200, { design: bracket }]);
+    assert.deepEqual(result, [200, { reply: 'I made the bracket.', design: bracket }]);
     assert.deepEqual(await codex.disconnect(), { connected: false });
   } finally {
     codex?.stop();
