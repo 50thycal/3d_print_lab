@@ -82,6 +82,7 @@
           <div id="overlay-controls" hidden>
             <label for="compare-version">Color overlay</label>
             <select id="compare-version"></select>
+            <button class="link-button compare-source" type="button" id="compare-source" hidden>Compare with source</button>
           </div>
         </div>
         <p class="status version-status" id="version-status" role="status" hidden></p>
@@ -100,6 +101,15 @@
             <p id="model-check">Waiting for geometry</p>
           </div>
           <button class="button download" type="button" id="export-stl" disabled>Download STL <span aria-hidden="true">↓</span></button>
+        </div>
+        <div class="dimension-comparison" id="dimension-comparison" hidden>
+          <table>
+            <caption>Overall dimensions (mm)</caption>
+            <thead>
+              <tr><th scope="col">Axis</th><th scope="col" id="dimension-current"></th><th scope="col" id="dimension-reference"></th><th scope="col">Difference</th></tr>
+            </thead>
+            <tbody id="dimension-rows"></tbody>
+          </table>
         </div>
         <div class="review" id="review" hidden>
           <strong>Check the measurements</strong>

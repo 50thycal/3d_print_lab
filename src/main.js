@@ -1,6 +1,6 @@
 import wasmUrl from '@cad-wasm?url';
 import './style.css';
-import { axes, bracket, bracketDescription, chatHistoryLimit, checkPhotoScale, portablePrompt, readChatHistory, readChatReply, validateDesign } from './spec.js';
+import { axes, bracket, bracketDescription, checkPhotoScale, portablePrompt, readChatHistory, readChatReply, validateDesign } from './spec.js';
 import { buildModel, encodeSTL } from './geometry.js';
 import { createViewer } from './viewer.js';
 import { subscriptionUI } from './subscription.js';
@@ -33,6 +33,15 @@ function renderConversation() {
     const message = document.createElement('p');
     message.textContent = turn.text;
     item.append(sender, message);
+    if (turn.role === 'assistant' && Number.isInteger(turn.version) && chat?.versions[turn.version]) {
+      const link = document.createElement('button');
+      link.type = 'button';
+      link.className = 'link-button chat-version-link';
+      link.dataset.version = turn.version;
+      link.setAttribute('aria-controls', 'viewport');
+      link.textContent = 'Open ' + versionLabel(turn.version);
+      item.append(link);
+    }
     return item;
   });
   $('chat-messages').replaceChildren(...items);
@@ -76,7 +85,8 @@ function refreshControls() {
   $('generate-label').textContent = busy ? 'Working…' : 'Send';
   $('load-sample').hidden = revising || Boolean(conversation.length);
   $('preview-jump').hidden = !revising;
-  for (const id of ['generate', 'apply-edits', 'load-sample', 'new-design', 'import-json', 'chat-select', 'version-select', 'compare-version']) $(id).disabled = busy;
+  for (const id of ['generate', 'apply-edits', 'load-sample', 'new-design', 'import-json', 'chat-select', 'version-select', 'compare-version', 'compare-source']) $(id).disabled = busy;
+  for (const button of $('chat-messages').querySelectorAll('button')) button.disabled = busy;
   $('undo').disabled = busy || (chat?.versions[chat.selected]?.parent ?? -1) < 0;
   $('reset-view').disabled = !model || !viewer;
   $('export-stl').disabled = busy || !model || (model.design.needsReview && !$('confirm-dimensions').checked);
@@ -130,6 +140,29 @@ function versionLabel(index) {
   return 'Version ' + (index + 1);
 }
 
+function renderDimensionComparison() {
+  $('dimension-comparison').hidden = !comparison;
+  if (!comparison) return;
+  $('dimension-current').textContent = versionLabel(chat.selected);
+  $('dimension-reference').textContent = versionLabel(compared);
+  const rows = model.dimensions.map((size, index) => {
+    const reference = comparison.dimensions[index];
+    const delta = Number((size - reference).toFixed(2));
+    const row = document.createElement('tr');
+    const axis = document.createElement('th');
+    axis.scope = 'row';
+    axis.textContent = axes[index].toUpperCase();
+    row.append(axis);
+    for (const value of [Number(size.toFixed(2)), Number(reference.toFixed(2)), delta > 0 ? '+' + delta : delta]) {
+      const cell = document.createElement('td');
+      cell.textContent = value;
+      row.append(cell);
+    }
+    return row;
+  });
+  $('dimension-rows').replaceChildren(...rows);
+}
+
 function renderVersions() {
   const versions = chat?.versions ?? [];
   const selected = chat?.selected ?? -1;
@@ -144,6 +177,10 @@ function renderVersions() {
       [new Option(versionLabel(index) + ' · ' + design.name, index)]),
   );
   $('compare-version').value = String(compared);
+  const parent = versions[selected]?.parent ?? -1;
+  $('compare-source').hidden = parent < 0 || compared === parent || !viewer;
+  if (parent >= 0) $('compare-source').textContent = 'Compare with ' + versionLabel(parent);
+  renderDimensionComparison();
   $('overlay-legend').hidden = !comparison || !viewer;
   $('overlay-active').textContent = versionLabel(selected);
   $('overlay-other').textContent = versionLabel(compared);
@@ -209,8 +246,7 @@ async function openChat(next) {
   showModel();
 }
 
-async function setModel(design) {
-  const candidate = await buildModel(design, wasmUrl);
+function installModel(candidate) {
   const previous = model;
   const previousIndex = chat.selected;
   const next = addVersion(chat, candidate.design);
@@ -222,6 +258,11 @@ async function setModel(design) {
   mode = 'design';
   chat.updated = Date.now();
   showModel(Boolean(previousIndex >= 0));
+  return next;
+}
+
+async function setModel(design) {
+  installModel(await buildModel(design, wasmUrl));
   persist();
 }
 
@@ -305,7 +346,7 @@ function clearPhoto() {
 function currentInput() {
   return {
     description: description.value.trim(), measurement: measurement.value.trim(), image,
-    previous: mode === 'design' ? model.design : null, conversation: conversation.slice(-chatHistoryLimit),
+    previous: mode === 'design' ? model.design : null, conversation: readChatHistory(conversation),
   };
 }
 function afterGeneration() {
@@ -398,18 +439,18 @@ $('design-form').addEventListener('submit', event => {
       const result = readChatReply(payload);
       const submittedText = input.description;
       if (description.value.trim() === submittedText) description.value = '';
-      chat.updated = Date.now();
-      saveConversation([...earlier, turn, { role: 'assistant', text: result.reply }]);
-
+      const reply = { role: 'assistant', text: result.reply };
+      let previewError;
       if (result.design) {
         try {
-          await setModel(result.design);
+          reply.version = installModel(await buildModel(result.design, wasmUrl));
         } catch (error) {
-          status(formStatus, 'The preview could not update. ' + error.message + ' You can ask PrintLab to adjust the design.', true);
-          return;
+          previewError = 'The preview could not update. ' + error.message + ' You can ask PrintLab to adjust the design.';
         }
       }
-      status(formStatus);
+      chat.updated = Date.now();
+      saveConversation([...earlier, turn, reply]);
+      status(formStatus, previewError, Boolean(previewError));
     } catch (error) {
       conversation = earlier;
       renderConversation();
@@ -445,9 +486,8 @@ $('version-select').addEventListener('change', event => {
     finally { renderVersions(); }
   });
 });
-$('compare-version').addEventListener('change', event => {
-  const index = Number(event.target.value);
-  void runAction($('version-status'), async () => {
+function compareWith(index) {
+  return runAction($('version-status'), async () => {
     try {
       const reference = chat.versions[index];
       const candidate = reference ? await buildModel(reference.design, wasmUrl) : null;
@@ -457,6 +497,17 @@ $('compare-version').addEventListener('change', event => {
     } finally {
       renderVersions();
     }
+  });
+}
+
+$('compare-version').addEventListener('change', event => compareWith(Number(event.target.value)));
+$('compare-source').addEventListener('click', () => compareWith(chat.versions[chat.selected].parent));
+$('chat-messages').addEventListener('click', event => {
+  const link = event.target.closest('button[data-version]');
+  if (!link) return;
+  void runAction(formStatus, async () => {
+    await chooseVersion(Number(link.dataset.version));
+    $('preview-title').scrollIntoView({ block: 'start' });
   });
 });
 $('reset-view').addEventListener('click', () => viewer?.reset());

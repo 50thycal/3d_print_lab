@@ -190,3 +190,11 @@ dialog p { color: var(--muted); font-size: 14px; line-height: 1.45; margin: 12px
   .saved-chat-picker select, .version-controls select { font-size: 16px; }
   .version-controls { padding-right: 12px; padding-left: 12px; }
 }
+
+.chat-version-link, .compare-source { margin-top: 6px; text-decoration: underline; text-underline-offset: 2px; }
+.dimension-comparison { border-top: 1px solid var(--line); padding: 12px 19px; }
+.dimension-comparison table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.dimension-comparison caption { text-align: left; font-weight: 700; margin-bottom: 6px; }
+.dimension-comparison th, .dimension-comparison td { padding: 5px 4px; text-align: right; }
+.dimension-comparison th:first-child { text-align: left; }
+.dimension-comparison thead { color: var(--muted); border-bottom: 1px solid var(--line); }
