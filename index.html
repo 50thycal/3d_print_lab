@@ -58,6 +58,11 @@
           <input id="photo" type="file" accept="image/*" class="visually-hidden">
           <input id="camera" tabindex="-1" type="file" accept="image/*" capture="environment" class="visually-hidden">
           <button type="button" class="link-button camera" id="take-photo">Take a photo</button>
+          <div class="photo-grid-option">
+            <label><input type="checkbox" id="photo-on-grid"> Photo on a 1-inch grid</label>
+            <p class="field-note">Lay the part flat and shoot from directly above, with several grid lines visible. Add a measured thickness or fit dimension if it matters.</p>
+            <a class="link-button" href="/photo-grid.html" target="_blank" rel="noopener">Print a 1-inch grid ↗</a>
+          </div>
 
           </details>
           <button type="submit" class="button primary generate" id="generate"><span id="generate-label">Send</span><span aria-hidden="true">↗</span></button>

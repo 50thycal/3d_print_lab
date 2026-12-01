@@ -1,22 +1,37 @@
 import { sandboxRequest } from '../subscription/sandbox.js';
 import { handleSubscription } from '../subscription/access.js';
+import { readModelId } from '../src/spec.js';
 
 export default async function handler(request, response) {
   response.setHeader('Cache-Control', 'no-store');
   const secret = process.env.PRINTLAB_OWNER_CODE;
   let streaming = false;
   const send = event => response.write(JSON.stringify(event) + '\n');
-  const onProgress = request.headers.accept === 'application/x-ndjson' ? phase => {
+  const wantsProgress = request.headers.accept === 'application/x-ndjson';
+  const logModel = readModelId(request.body?.input?.model);
+  let reportedModel = null;
+  const log = (event, detail) => console.info(JSON.stringify({
+    event: 'printlab.design.' + event, provider: 'codex', requestedModel: logModel, ...detail,
+  }));
+  const onProgress = (phase, model) => {
+    if (phase === 'model' && model && model !== reportedModel) {
+      reportedModel = model;
+      log('model', { model });
+    }
+    if (!wantsProgress) return;
     if (!streaming) {
       streaming = true;
       response.status(200);
       response.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
     }
-    send({ phase });
-  } : undefined;
+    send({ phase, model });
+  };
   const result = await handleSubscription(request, {
     secret: secret?.length >= 24 ? secret : undefined, call: sandboxRequest, onProgress,
   });
+  if (request.method === 'POST' && request.body?.action === 'generate' && (result.status === 200 || reportedModel)) {
+    log('finished', { status: result.status, model: readModelId(result.payload?.model) ?? reportedModel });
+  }
   if (streaming) {
     send({ result });
     return response.end();

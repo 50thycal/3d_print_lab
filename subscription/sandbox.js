@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { Sandbox } from '@vercel/sandbox';
+import { readModelId } from '../src/spec.js';
 
 const sandboxName = 'printlab-chatgpt';
 let sourceFiles;
@@ -73,8 +74,14 @@ export async function sandboxRequest(action, input, onProgress) {
     const logsAbort = new AbortController();
     const follow = onProgress && (async () => {
       for await (const log of command.logs({ signal: logsAbort.signal })) {
-        const phase = log.data.trim();
-        if (log.stream === 'stdout' && ['reasoning', 'replying'].includes(phase)) onProgress(phase);
+        if (log.stream !== 'stdout') continue;
+        const line = log.data.trim();
+        let event;
+        try { event = JSON.parse(line); }
+        catch { event = { phase: line }; }
+        if (['model', 'reasoning', 'replying'].includes(event?.phase)) {
+          onProgress(event.phase, readModelId(event.model));
+        }
       }
     })().catch(() => { /* Generation can still succeed if log streaming fails. */ });
     const call = await command.wait().finally(() => logsAbort.abort());

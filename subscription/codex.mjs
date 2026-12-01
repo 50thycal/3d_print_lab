@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { chatInstructions, chatSchema, designPrompt, finishChatTurn } from './spec.mjs';
+import { chatInstructions, chatSchema, designPrompt, finishChatTurn, readModelId } from './spec.mjs';
 
 const settings = {
   'features.shell_tool': false, 'features.shell_snapshot': false,
@@ -200,10 +200,12 @@ export class Codex {
         cwd, baseInstructions: chatInstructions, approvalPolicy: 'never', sandbox: 'read-only', ephemeral: true,
       });
       threadId = started.thread.id;
+      const threadModel = readModelId(started.model);
+      onProgress?.('model', threadModel);
       const { text, reroutedModel } = await this.runTurn(threadId, message, selected ? selected.effort : 'low', onProgress);
       return [200, {
         ...finishChatTurn(JSON.parse(text), input),
-        model: reroutedModel ?? started.model,
+        model: reroutedModel ?? threadModel,
       }];
     } finally {
       if (threadId && this.child) await this.rpc('thread/unsubscribe', { threadId }, 1500).catch(() => {});
@@ -216,7 +218,11 @@ export class Codex {
     const completions = new Map();
     const reroutes = new Map();
     const rerouted = value => {
-      if (value?.threadId === threadId && typeof value.toModel === 'string') reroutes.set(value.turnId, value.toModel);
+      const model = readModelId(value?.toModel);
+      if (value?.threadId === threadId && model) {
+        reroutes.set(value.turnId, model);
+        onProgress?.('model', model);
+      }
     };
     let settle;
     const completed = new Promise((resolve, reject) => {

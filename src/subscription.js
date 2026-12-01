@@ -17,7 +17,7 @@ async function readGeneration(response, onProgress) {
       while ((lineEnd = pending.indexOf('\n')) >= 0) {
         const event = JSON.parse(pending.slice(0, lineEnd));
         pending = pending.slice(lineEnd + 1);
-        if (event.phase) onProgress(event.phase);
+        if (event.phase) onProgress(event.phase, event.model);
         if (event.result) {
           const { status, payload } = event.result;
           if (status !== 200) throw new Error(payload?.error || 'ChatGPT could not complete the request.');

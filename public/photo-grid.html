@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PrintLab 1-inch photo grid</title>
+<style>
+  @page { margin: .5in; }
+  body { margin: 1rem; font: 14px system-ui, sans-serif; color: #141414; }
+  h1 { font-size: 20px; }
+  p { max-width: 7in; }
+  svg { display: block; }
+  .grid { overflow-x: auto; }
+  @media print {
+    body { margin: 0; }
+    button { display: none; }
+    .grid { overflow: visible; }
+  }
+</style>
+</head>
+<body>
+<h1>PrintLab 1-inch photo grid</h1>
+<p>Print at actual size or 100%. Measure the line below before using the grid. It should be exactly 2 inches (50.8 mm) from tick to tick.</p>
+<button type="button" onclick="window.print()">Print grid</button>
+<svg width="2.2in" height=".4in" viewBox="0 0 2.2 .4" role="img" aria-label="Two-inch scale check">
+  <path d="M.1 .1v.2M.1 .2h2M2.1 .1v.2" stroke="black" stroke-width=".02" fill="none"/>
+</svg>
+<div class="grid">
+<svg width="7.04in" height="8.04in" viewBox="0 0 7.04 8.04" role="img" aria-label="Seven by eight grid of one-inch squares">
+  <g transform="translate(.02 .02)" fill="none" stroke="black" stroke-width=".012">
+    <rect width="7" height="8"/>
+    <path d="M1 0v8M2 0v8M3 0v8M4 0v8M5 0v8M6 0v8M0 1h7M0 2h7M0 3h7M0 4h7M0 5h7M0 6h7M0 7h7"/>
+  </g>
+</svg>
+</div>
+</body>
+</html>

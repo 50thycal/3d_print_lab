@@ -88,7 +88,7 @@ function userMessage(input) {
     text: [
       input.description,
       input.measurement && 'Measurements: ' + input.measurement,
-      input.image && 'Reference photo attached.',
+      input.image && (input.photoGrid ? 'Reference photo on a 1-inch grid attached.' : 'Reference photo attached.'),
     ].filter(Boolean).join('\n'),
   };
 }
@@ -360,6 +360,7 @@ async function addPhoto(file) {
 function clearPhoto() {
   photoRequest++;
   image = null;
+  $('photo-on-grid').checked = false;
   $('photo-preview').removeAttribute('src');
   $('photo-preview').hidden = true;
   $('photo-drop').hidden = false;
@@ -370,6 +371,7 @@ function clearPhoto() {
 function currentInput() {
   return {
     description: description.value.trim(), measurement: measurement.value.trim(), image,
+    photoGrid: Boolean(image && $('photo-on-grid').checked),
     previous: mode === 'design' ? model.design : null, conversation: readChatHistory(conversation),
   };
 }
@@ -446,18 +448,21 @@ $('design-form').addEventListener('submit', event => {
     const earlier = conversation;
     conversation = [...earlier, turn];
     renderConversation();
-    const progress = message => status(formStatus, message);
+    let activeModel = null;
+    const progress = message => status(formStatus, activeModel ? `${message} · ${activeModel}` : message);
     progress(withSubscription ? 'Connecting to ChatGPT…' : 'Waiting for GPT-5.4 mini to reply…');
     let payload;
     try {
       if (withSubscription) {
-        payload = await subscription.generate(input, phase => {
-          const label = {
+        let label = 'Connecting to ChatGPT…';
+        payload = await subscription.generate(input, (phase, modelId) => {
+          if (phase === 'model' && typeof modelId === 'string') activeModel = modelId;
+          label = {
             waiting: 'Waiting for ChatGPT to respond…',
             reasoning: 'ChatGPT is reasoning through your request…',
             replying: 'ChatGPT is preparing its reply…',
-          }[phase];
-          if (label) progress(label);
+          }[phase] ?? label;
+          progress(label);
         });
       } else {
         const response = await fetch('/api/design', {
@@ -472,7 +477,7 @@ $('design-form').addEventListener('submit', event => {
       const submittedText = input.description;
       if (description.value.trim() === submittedText) description.value = '';
       const reply = { role: 'assistant', text: result.reply, choices: result.choices };
-      if (typeof payload.model === 'string') reply.model = payload.model;
+      if (typeof payload.model === 'string') reply.model = activeModel = payload.model;
       let previewError;
       if (result.design) {
         try {

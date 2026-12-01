@@ -49,9 +49,9 @@ async function serve() {
         try { normalized = readDesignInput(input); }
         catch (error) { return json(res, 400, { error: error.message }); }
         const stream = req.headers.accept === 'application/x-ndjson';
-        const report = stream ? phase => {
+        const report = stream ? (phase, model) => {
           if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
-          res.write(JSON.stringify({ phase }) + '\n');
+          res.write(JSON.stringify({ phase, model }) + '\n');
         } : undefined;
         const [status, data] = await codex.design(normalized, report);
         if (res.headersSent) return res.end(JSON.stringify({ result: { status, payload: data } }) + '\n');
@@ -86,7 +86,7 @@ function call(payload) {
         if (res.headers['content-type'] === 'application/x-ndjson') {
           for await (const line of createInterface({ input: res })) {
             const event = JSON.parse(line);
-            if (['reasoning', 'replying'].includes(event.phase)) console.log(event.phase);
+            if (['model', 'reasoning', 'replying'].includes(event.phase)) console.log(JSON.stringify({ phase: event.phase, model: event.model }));
             if (event.result) return resolve(event.result);
           }
           return reject(new Error('Worker response ended early.'));

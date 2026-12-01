@@ -79,7 +79,9 @@ createInterface({ input: process.stdin }).on('line', line => {
       if (!params.outputSchema.properties.reply) process.exit(1);
       const input = JSON.parse(params.input[0].text);
       if (input.conversation.length && (params.input[1]?.type !== 'localImage' || !existsSync(params.input[1].path))) process.exit(1);
-      if (input.conversation.length && params.effort !== 'medium') process.exit(1);
+      if (input.conversation.length && (params.effort !== 'medium' || input.referenceGrid?.squareSizeMm !== 25.4)) process.exit(1);
+      event('model/rerouted', { threadId: 'different-thread', turnId: 'turn', toModel: 'unrelated-model' });
+      if (input.conversation.length) event('model/rerouted', { threadId: 'design', turnId: 'turn', toModel: 'alternate-model' });
       event('item/started', { threadId: 'different-thread', item: { type: 'reasoning' } });
       event('item/started', { threadId: 'design', item: { type: 'reasoning' } });
       event('item/started', { threadId: 'design', item: { type: 'agentMessage', phase: 'final_answer' } });
@@ -115,14 +117,15 @@ createInterface({ input: process.stdin }).on('line', line => {
     const phases = [];
     const result = await codex.design({
       description: 'A bracket 64 mm wide', measurement: '', model: 'photo-model',
-      image: 'data:image/png;base64,aW1hZ2U=', previous: null,
+      image: 'data:image/png;base64,aW1hZ2U=', previous: null, photoGrid: true,
       conversation: [{ role: 'user', text: 'A shelf bracket' }, { role: 'assistant', text: clarification[1].reply }],
-    }, phase => phases.push(phase));
-    assert.deepEqual(phases, ['reasoning', 'replying']);
+    }, (phase, model) => phases.push(model ?? phase));
+    assert.deepEqual(phases, ['photo-model', 'alternate-model', 'reasoning', 'replying']);
     assert.equal(result[0], 200);
     assert.equal(result[1].reply, 'I made the bracket.');
-    assert.equal(result[1].model, 'photo-model');
-    assert.deepEqual(result[1].design, bracket);
+    assert.equal(result[1].model, 'alternate-model');
+    assert.deepEqual(result[1].design.features, bracket.features);
+    assert.equal(result[1].design.needsReview, true);
     assert.deepEqual(await codex.disconnect(), { connected: false });
   } finally {
     codex?.stop();

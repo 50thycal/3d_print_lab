@@ -139,7 +139,11 @@ export function readChatHistory(value = []) {
   });
 }
 
-export function checkPhotoScale(design, { description, measurement, image, previous }) {
+export function checkPhotoScale(design, { description, measurement, image, previous, photoGrid }) {
+  if (image && photoGrid) {
+    const note = 'The 1-inch photo grid is an estimate for features in its plane. Verify fit-critical dimensions and thickness on the part.';
+    return { ...design, needsReview: true, assumptions: [...new Set([...design.assumptions.slice(0, 9), note])] };
+  }
   if (!image || measurement.trim() || /\d\s*(?:mm|cm|inches|inch|in\b|["″])/i.test(description)) return design;
   // A revision can reuse the already established scale of the same part.
   if (previous && !previous.needsReview) return design;
@@ -150,11 +154,18 @@ export function checkPhotoScale(design, { description, measurement, image, previ
   };
 }
 
-export function designPrompt({ description, measurement, image, previous, conversation = [] }) {
+const photoGridInstructions = 'The user identified a physical 1-inch square grid (25.4 mm per square). Use it only if visible and consistent to estimate distances parallel to and near its plane. Ask for a straight overhead retake if perspective or occlusion makes scale unclear. Ask for a side photo or measured thickness when needed. Use supplied measurements for fit-critical features. Label each photo estimate and keep the design provisional.';
+
+export function readModelId(value) {
+  return typeof value === 'string' && /^[A-Za-z0-9._-]{1,100}$/.test(value) ? value : null;
+}
+
+export function designPrompt({ description, measurement, image, previous, conversation = [], photoGrid }) {
   return JSON.stringify({
     description: description || (image ? 'Use this photo as a design reference.' : 'Use the supplied measurements.'),
     knownMeasurements: measurement || null,
     referencePhoto: Boolean(image),
+    ...(image && photoGrid && { referenceGrid: { squareSizeMm: 25.4, guidance: photoGridInstructions } }),
     currentDesign: previous || null,
     conversation,
   });

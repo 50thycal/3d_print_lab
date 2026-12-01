@@ -83,3 +83,25 @@ test('keeps a shelving clarification as a chat turn and supplies it on follow-up
   assert.equal(result[1].design, null);
   assert.equal(result[1].choices.length, 3);
 });
+
+test('uses the 1-inch grid only with an attached photo and keeps estimates provisional', async () => {
+  const answer = async (_, options) => {
+    const body = JSON.parse(options.body);
+    const input = JSON.parse(body.input[0].content[0].text);
+    assert.equal(input.referenceGrid?.squareSizeMm, input.referencePhoto ? 25.4 : undefined);
+    return Response.json({
+      status: 'completed', model: 'gpt-5.4-mini-2026-03-17',
+      output: [{ content: [{ type: 'output_text', text: JSON.stringify(bracket) }] }],
+    });
+  };
+  const [status, withGrid] = await createDesign({
+    description: 'The base is 64 mm wide.', image: photo, photoGrid: true,
+  }, key, answer);
+  assert.equal(status, 200);
+  assert.equal(withGrid.design.needsReview, true);
+  assert.match(withGrid.design.assumptions.at(-1), /thickness/);
+  assert.equal(withGrid.model, 'gpt-5.4-mini-2026-03-17');
+  const [textStatus, withoutPhoto] = await createDesign({ description: 'Make a bracket.', photoGrid: true }, key, answer);
+  assert.equal(textStatus, 200);
+  assert.equal(withoutPhoto.design.needsReview, false);
+});
