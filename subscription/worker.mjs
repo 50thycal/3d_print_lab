@@ -1,6 +1,7 @@
 import { createServer, request } from 'node:http';
 import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { Codex } from './codex.mjs';
 import { readDesignInput } from './design-input.mjs';
@@ -34,7 +35,7 @@ async function serve() {
     }
     const { action, input } = payload || {};
     if (action === 'status') {
-      try { return json(res, 200, await codex.status()); }
+      try { return json(res, 200, await codex.status({ includeModels: true })); }
       catch { return json(res, 503, { error: 'The ChatGPT connection could not start. Try again.' }); }
     }
     if (!['connect', 'cancel', 'disconnect', 'generate'].includes(action)) {
@@ -47,7 +48,13 @@ async function serve() {
         let normalized;
         try { normalized = readDesignInput(input); }
         catch (error) { return json(res, 400, { error: error.message }); }
-        const [status, data] = await codex.design(normalized);
+        const stream = req.headers.accept === 'application/x-ndjson';
+        const report = stream ? phase => {
+          if (!res.headersSent) res.writeHead(200, { 'Content-Type': 'application/x-ndjson' });
+          res.write(JSON.stringify({ phase }) + '\n');
+        } : undefined;
+        const [status, data] = await codex.design(normalized, report);
+        if (res.headersSent) return res.end(JSON.stringify({ result: { status, payload: data } }) + '\n');
         return json(res, status, data);
       }
       return json(res, 200, await codex[action]());
@@ -56,6 +63,7 @@ async function serve() {
         connect: 'Could not start device sign-in. Check that device code authorization is enabled in ChatGPT Security settings.',
         generate: 'ChatGPT could not complete that design. Check plan usage or try a simpler brief.',
       }[action] ?? 'The ChatGPT connection could not be updated. Try again.';
+      if (res.headersSent) return res.end(JSON.stringify({ result: { status: 502, payload: { error } } }) + '\n');
       return json(res, 502, { error });
     } finally {
       active = false;
@@ -72,9 +80,17 @@ function call(payload) {
   return new Promise((resolve, reject) => {
     const req = request({
       socketPath, path: '/', method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'Content-Length': payload.length },
+      headers: { 'Content-Type': 'application/json', 'Content-Length': payload.length, Accept: 'application/x-ndjson' },
     }, async res => {
       try {
+        if (res.headers['content-type'] === 'application/x-ndjson') {
+          for await (const line of createInterface({ input: res })) {
+            const event = JSON.parse(line);
+            if (['reasoning', 'replying'].includes(event.phase)) console.log(event.phase);
+            if (event.result) return resolve(event.result);
+          }
+          return reject(new Error('Worker response ended early.'));
+        }
         const chunks = [];
         for await (const chunk of res) chunks.push(chunk);
         resolve({ status: res.statusCode, payload: JSON.parse(Buffer.concat(chunks).toString('utf8')) });

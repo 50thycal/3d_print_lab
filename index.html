@@ -36,6 +36,7 @@
           <p class="chat-empty" id="chat-empty">What are you making? Tell me what it needs to fit and we’ll work through the details together.</p>
           <ol id="chat-messages"></ol>
         </div>
+        <div id="quick-replies" class="quick-replies" role="group" aria-label="Suggested replies" hidden></div>
         <form id="design-form">
           <label for="description" id="description-label">Message PrintLab</label>
           <textarea id="description" rows="3" maxlength="4000" placeholder="I want to make connectors for a modular shelf…"></textarea>
@@ -148,6 +149,11 @@
         <button class="button outline" id="subscription-disconnect" type="button" hidden>Disconnect ChatGPT</button>
         <button class="link-button" id="subscription-lock" type="button">Lock browser</button>
       </div>
+      <div id="subscription-model-settings" class="model-settings" hidden>
+        <label for="subscription-model">Design model</label>
+        <select id="subscription-model" aria-describedby="subscription-model-note"></select>
+        <p class="field-note" id="subscription-model-note"></p>
+      </div>
       <div class="device-login" id="device-login" hidden>
         <p>Enter this code on OpenAI’s sign-in page. Return here after approving access.</p>
         <code id="device-code"></code>
@@ -162,7 +168,7 @@
     <details class="api-settings" id="api-settings">
       <summary>Use an OpenAI API key instead</summary>
       <form id="settings-form">
-        <p>The key stays in this tab. Requests through this option are billed to your API account.</p>
+        <p>The key stays in this tab. This option uses GPT-5.4 mini and is billed to your API account.</p>
         <label for="api-key">OpenAI API key</label>
         <input type="password" id="api-key" placeholder="sk-…" autocomplete="off" spellcheck="false" autocapitalize="off">
         <p id="settings-error" class="status" role="status" hidden></p>

@@ -65,17 +65,21 @@ test('keeps a shelving clarification as a chat turn and supplies it on follow-up
     status: 'completed',
     output: [{ content: [{ type: 'output_text', text: JSON.stringify(answer) }] }],
   });
-  assert.deepEqual(await createDesign({ description }, key, () => send({ reply, design: null })),
-    [200, { reply, design: null }]);
+  const choices = ['Start with the corner connector', 'Help me measure the stock'];
+  assert.deepEqual(await createDesign({ description }, key, () => send({ reply, design: null, choices })),
+    [200, { reply, design: null, choices, model: 'gpt-5.4-mini' }]);
   const conversation = [{ role: 'user', text: description }, { role: 'assistant', text: reply }];
   const result = await createDesign({ description: 'Start with the corner connector.', conversation, previous: bracket },
     key, (_, options) => {
       const body = JSON.parse(options.body);
-      assert.deepEqual(body.text.format.schema.required, ['reply', 'design']);
+      assert.deepEqual(body.text.format.schema.required, ['reply', 'design', 'choices']);
       const brief = JSON.parse(body.input[0].content[0].text);
       assert.deepEqual(brief.conversation, conversation);
       assert.deepEqual(brief.currentDesign, bracket);
       return send({ reply: 'What size is the stock?', design: null });
     });
-  assert.deepEqual(result, [200, { reply: 'What size is the stock?', design: null }]);
+  assert.equal(result[0], 200);
+  assert.equal(result[1].reply, 'What size is the stock?');
+  assert.equal(result[1].design, null);
+  assert.equal(result[1].choices.length, 3);
 });

@@ -1,6 +1,6 @@
 import wasmUrl from '@cad-wasm?url';
 import './style.css';
-import { axes, bracket, bracketDescription, checkPhotoScale, portablePrompt, readChatHistory, readChatReply, validateDesign } from './spec.js';
+import { axes, bracket, bracketDescription, checkPhotoScale, portablePrompt, readChatHistory, readChatReply, replyChoices, validateDesign } from './spec.js';
 import { buildModel, encodeSTL } from './geometry.js';
 import { createViewer } from './viewer.js';
 import { subscriptionUI } from './subscription.js';
@@ -33,6 +33,12 @@ function renderConversation() {
     const message = document.createElement('p');
     message.textContent = turn.text;
     item.append(sender, message);
+    if (turn.role === 'assistant' && typeof turn.model === 'string') {
+      const tag = document.createElement('small');
+      tag.className = 'chat-model';
+      tag.textContent = turn.model;
+      item.append(tag);
+    }
     if (turn.role === 'assistant' && Number.isInteger(turn.version) && chat?.versions[turn.version]) {
       const link = document.createElement('button');
       link.type = 'button';
@@ -46,6 +52,24 @@ function renderConversation() {
   });
   $('chat-messages').replaceChildren(...items);
   $('chat-empty').hidden = items.length > 0;
+  const latest = conversation.at(-1);
+  const suggestions = $('quick-replies');
+  const choices = latest?.role === 'assistant' ? replyChoices(latest.choices, Number.isInteger(latest.version)) : [];
+  suggestions.hidden = !choices.length;
+  suggestions.replaceChildren(...choices.map(choice => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'button outline compact';
+    button.textContent = choice;
+    button.disabled = busy;
+    button.addEventListener('click', () => {
+      const draft = description.value.trim();
+      description.value = (draft && draft !== choice ? draft + '\n' + choice : choice).slice(0, description.maxLength);
+      persist();
+      description.focus();
+    });
+    return button;
+  }));
   const thread = $('chat-thread');
   thread.scrollTop = thread.scrollHeight;
 }
@@ -86,7 +110,7 @@ function refreshControls() {
   $('load-sample').hidden = revising || Boolean(conversation.length);
   $('preview-jump').hidden = !revising;
   for (const id of ['generate', 'apply-edits', 'load-sample', 'new-design', 'import-json', 'chat-select', 'export-chats', 'version-select', 'compare-version', 'compare-source']) $(id).disabled = busy;
-  for (const button of $('chat-messages').querySelectorAll('button')) button.disabled = busy;
+  for (const button of document.querySelectorAll('#chat-messages button, #quick-replies button')) button.disabled = busy;
   $('undo').disabled = busy || (chat?.versions[chat.selected]?.parent ?? -1) < 0;
   $('reset-view').disabled = !model || !viewer;
   $('export-stl').disabled = busy || !model || (model.design.needsReview && !$('confirm-dimensions').checked);
@@ -422,11 +446,19 @@ $('design-form').addEventListener('submit', event => {
     const earlier = conversation;
     conversation = [...earlier, turn];
     renderConversation();
-    status(formStatus, 'PrintLab is thinking…');
+    const progress = message => status(formStatus, message);
+    progress(withSubscription ? 'Connecting to ChatGPT…' : 'Waiting for GPT-5.4 mini to reply…');
     let payload;
     try {
       if (withSubscription) {
-        payload = await subscription.generate(input);
+        payload = await subscription.generate(input, phase => {
+          const label = {
+            waiting: 'Waiting for ChatGPT to respond…',
+            reasoning: 'ChatGPT is reasoning through your request…',
+            replying: 'ChatGPT is preparing its reply…',
+          }[phase];
+          if (label) progress(label);
+        });
       } else {
         const response = await fetch('/api/design', {
           method: 'POST',
@@ -439,10 +471,14 @@ $('design-form').addEventListener('submit', event => {
       const result = readChatReply(payload);
       const submittedText = input.description;
       if (description.value.trim() === submittedText) description.value = '';
-      const reply = { role: 'assistant', text: result.reply };
+      const reply = { role: 'assistant', text: result.reply, choices: result.choices };
+      if (typeof payload.model === 'string') reply.model = payload.model;
       let previewError;
       if (result.design) {
         try {
+          progress('Building and checking the 3D preview…');
+          // Yield to the browser so the status can paint before the CAD operation.
+          await new Promise(resolve => setTimeout(resolve, 40));
           reply.version = installModel(await buildModel(result.design, wasmUrl));
         } catch (error) {
           previewError = 'The preview could not update. ' + error.message + ' You can ask PrintLab to adjust the design.';

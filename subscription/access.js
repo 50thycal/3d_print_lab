@@ -19,7 +19,7 @@ function ownerSession(header, secret, now) {
   return Number(match[1].split('.')[0]) > now && matches(match[2], signature(match[1], secret));
 }
 
-export async function handleSubscription(request, { secret, now = Math.floor(Date.now() / 1000), call } = {}) {
+export async function handleSubscription(request, { secret, now = Math.floor(Date.now() / 1000), call, onProgress } = {}) {
   const { method, body, headers } = request;
   if (!['GET', 'POST'].includes(method)) return { status: 405, payload: { error: 'Method unavailable.' } };
   if (method === 'GET' && (!secret || !ownerSession(headers.cookie, secret, now))) {
@@ -51,7 +51,7 @@ export async function handleSubscription(request, { secret, now = Math.floor(Dat
     catch (error) { return { status: 400, payload: { error: error.message } }; }
   }
   try {
-    const result = await call(action, input);
+    const result = await call(action, input, onProgress);
     return {
       status: result.status,
       payload: result.status === 200 && action !== 'generate'

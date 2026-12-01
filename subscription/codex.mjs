@@ -71,6 +71,7 @@ export class Codex {
     const child = this.child;
     this.child = null;
     this.starting = null;
+    this.modelCatalog = null;
     this.login = null;
     child?.kill('SIGKILL');
     for (const { settle } of this.pending.values()) settle(new Error('Codex disconnected.'));
@@ -114,12 +115,32 @@ export class Codex {
     this.events.emit(method, params);
   }
 
-  async status() {
+  async models() {
+    if (this.modelCatalog?.expires > Date.now()) return this.modelCatalog.promise;
+    const promise = this.rpc('model/list', { limit: 100, includeHidden: false }).then(({ data }) =>
+      (data ?? []).filter(entry => !entry.hidden && /^[A-Za-z0-9._-]{1,100}$/.test(entry.model ?? ''))
+        .map(entry => ({
+          id: entry.model,
+          label: String(entry.displayName || entry.model).slice(0, 100),
+          acceptsPhoto: !Array.isArray(entry.inputModalities) || entry.inputModalities.includes('image'),
+          effort: entry.supportedReasoningEfforts?.some(option => option.reasoningEffort === 'low') ? 'low' : entry.defaultReasoningEffort,
+        }))).catch(() => {
+      if (this.modelCatalog?.promise === promise) this.modelCatalog = null;
+      return [];
+    });
+    this.modelCatalog = { expires: Date.now() + 60_000, promise };
+    return promise;
+  }
+
+  async status({ includeModels = false } = {}) {
     await this.start();
     const { account } = await this.rpc('account/read', { refreshToken: false });
     if (account?.type === 'chatgpt') {
       this.login = null;
-      return { connected: true, plan: account.planType ?? null };
+      return {
+        connected: true, plan: account.planType ?? null,
+        ...(includeModels && { models: (await this.models()).map(({ id, label, acceptsPhoto }) => ({ id, label, acceptsPhoto })) }),
+      };
     }
     const login = this.login && this.login.expiresAt > Date.now() ? this.login.public : null;
     return { connected: false, login, loginFailed: this.loginFailed };
@@ -153,11 +174,17 @@ export class Codex {
   async disconnect() {
     await this.cancel();
     await this.rpc('account/logout');
+    this.modelCatalog = null;
     return { connected: false };
   }
 
-  async design(input) {
+  async design(input, onProgress) {
     if (!(await this.status()).connected) return [401, { error: 'Connect ChatGPT in AI settings first.' }];
+    const selected = input.model && (await this.models()).find(model => model.id === input.model);
+    if (input.model && !selected) return [422, { error: 'This model is unavailable. Choose Automatic or another model in AI settings.' }];
+    if (input.image && selected && !selected.acceptsPhoto) {
+      return [422, { error: 'This model does not accept photos. Choose Automatic or a photo-capable model in AI settings.' }];
+    }
     const cwd = await mkdtemp(join(this.workspace, 'design-'));
     let threadId;
     try {
@@ -169,20 +196,28 @@ export class Codex {
         message.push({ type: 'localImage', path });
       }
       const started = await this.rpc('thread/start', {
+        ...(selected && { model: selected.id }),
         cwd, baseInstructions: chatInstructions, approvalPolicy: 'never', sandbox: 'read-only', ephemeral: true,
       });
       threadId = started.thread.id;
-      const raw = await this.runTurn(threadId, message);
-      return [200, finishChatTurn(JSON.parse(raw), input)];
+      const { text, reroutedModel } = await this.runTurn(threadId, message, selected ? selected.effort : 'low', onProgress);
+      return [200, {
+        ...finishChatTurn(JSON.parse(text), input),
+        model: reroutedModel ?? started.model,
+      }];
     } finally {
       if (threadId && this.child) await this.rpc('thread/unsubscribe', { threadId }, 1500).catch(() => {});
       await rm(cwd, { recursive: true, force: true });
     }
   }
 
-  async runTurn(threadId, input) {
+  async runTurn(threadId, input, effort, onProgress) {
     const messages = [];
     const completions = new Map();
+    const reroutes = new Map();
+    const rerouted = value => {
+      if (value?.threadId === threadId && typeof value.toModel === 'string') reroutes.set(value.turnId, value.toModel);
+    };
     let settle;
     const completed = new Promise((resolve, reject) => {
       settle = (error, value) => error ? reject(error) : resolve(value);
@@ -199,12 +234,26 @@ export class Codex {
       if (value.turn.id === expected) settle(null, value.turn);
     };
     const stopped = () => settle(new Error('Codex disconnected.'));
+    let activity = 0;
+    const activityStarted = value => {
+      if (value?.threadId !== threadId) return;
+      if (activity === 0 && value.item?.type === 'reasoning') {
+        activity = 1;
+        onProgress?.('reasoning');
+      }
+      if (activity < 2 && value.item?.type === 'agentMessage' && value.item.phase !== 'commentary') {
+        activity = 2;
+        onProgress?.('replying');
+      }
+    };
+    this.events.on('model/rerouted', rerouted);
+    this.events.on('item/started', activityStarted);
     this.events.on('item/completed', item);
     this.events.on('turn/completed', finish);
     this.events.on('stopped', stopped);
     try {
       const started = await this.rpc('turn/start', {
-        threadId, input, outputSchema: chatSchema, effort: 'low',
+        threadId, input, outputSchema: chatSchema, effort,
       });
       expected = started.turn.id;
       if (completions.has(expected)) settle(null, completions.get(expected));
@@ -214,12 +263,14 @@ export class Codex {
         .filter(value => value.type === 'agentMessage' && value.phase !== 'commentary' && value.text);
       const output = candidates.findLast(value => value.phase === 'final_answer') ?? candidates.at(-1);
       if (!output) throw new Error('ChatGPT returned no model.');
-      return output.text;
+      return { text: output.text, reroutedModel: reroutes.get(expected) };
     } catch (error) {
       this.stop();
       throw error;
     } finally {
       clearTimeout(timer);
+      this.events.off('model/rerouted', rerouted);
+      this.events.off('item/started', activityStarted);
       this.events.off('item/completed', item);
       this.events.off('turn/completed', finish);
       this.events.off('stopped', stopped);

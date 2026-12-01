@@ -38,7 +38,8 @@ async function atStage(stage, callback) {
   }
 }
 
-export async function sandboxRequest(action, input) {
+export async function sandboxRequest(action, input, onProgress) {
+  if (action === 'generate') onProgress?.('connecting');
   const files = await atStage('read-source', sources);
   const sandbox = await atStage('open-sandbox', () => Sandbox.getOrCreate({
     name: sandboxName, persistent: true, resources: { vcpus: 1 },
@@ -65,7 +66,19 @@ export async function sandboxRequest(action, input) {
       cmd: 'flock', args: ['-n', '-F', posix.join(root, 'worker.lock'), 'bash', '-c', installAndRun, 'printlab', root, script],
       detached: true,
     });
-    const call = await sandbox.runCommand('node', [script, 'send', root, requestPath, responsePath]);
+    if (action === 'generate') onProgress?.('waiting');
+    const command = await sandbox.runCommand({
+      cmd: 'node', args: [script, 'send', root, requestPath, responsePath], detached: true,
+    });
+    const logsAbort = new AbortController();
+    const follow = onProgress && (async () => {
+      for await (const log of command.logs({ signal: logsAbort.signal })) {
+        const phase = log.data.trim();
+        if (log.stream === 'stdout' && ['reasoning', 'replying'].includes(phase)) onProgress(phase);
+      }
+    })().catch(() => { /* Generation can still succeed if log streaming fails. */ });
+    const call = await command.wait().finally(() => logsAbort.abort());
+    await follow;
     if (call.exitCode !== 0) throw new Error('The ChatGPT worker did not respond.');
     const result = await sandbox.readFileToBuffer({ path: responsePath });
     if (!result) throw new Error('No response from the ChatGPT worker.');

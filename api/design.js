@@ -36,7 +36,7 @@ export async function createDesign(body, authorization, send = fetch) {
     if (payload.status !== 'completed' || !message) {
       return [422, { error: 'The model could not complete that design. Try a simpler shape or add measurements.' }];
     }
-    return [200, finishChatTurn(JSON.parse(message.text), input)];
+    return [200, { ...finishChatTurn(JSON.parse(message.text), input), model: payload.model || 'gpt-5.4-mini' }];
   } catch {
     return [502, { error: 'The AI response was unavailable or invalid. Try again with a shorter description.' }];
   }

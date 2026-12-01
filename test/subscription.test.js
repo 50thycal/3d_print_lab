@@ -67,13 +67,22 @@ createInterface({ input: process.stdin }).on('line', line => {
         event('account/login/completed', { loginId: 'login', success: true });
       }, 50);
       return reply(id, { type: 'chatgptDeviceCode', loginId: 'login', userCode: 'EXAMPLE-CODE', verificationUrl: 'https://auth.openai.com/codex/device' });
+    case 'model/list':
+      return reply(id, { data: [
+        { model: 'photo-model', displayName: 'Photo Model', inputModalities: ['text', 'image'], defaultReasoningEffort: 'medium' },
+        { model: 'text-model', displayName: 'Text Model', inputModalities: ['text'] },
+      ] });
     case 'thread/start':
       if (!params.ephemeral || params.approvalPolicy !== 'never' || params.sandbox !== 'read-only') process.exit(1);
-      return reply(id, { thread: { id: 'design' } });
+      return reply(id, { thread: { id: 'design' }, model: params.model || 'automatic-model' });
     case 'turn/start':
       if (!params.outputSchema.properties.reply) process.exit(1);
       const input = JSON.parse(params.input[0].text);
       if (input.conversation.length && (params.input[1]?.type !== 'localImage' || !existsSync(params.input[1].path))) process.exit(1);
+      if (input.conversation.length && params.effort !== 'medium') process.exit(1);
+      event('item/started', { threadId: 'different-thread', item: { type: 'reasoning' } });
+      event('item/started', { threadId: 'design', item: { type: 'reasoning' } });
+      event('item/started', { threadId: 'design', item: { type: 'agentMessage', phase: 'final_answer' } });
       event('item/completed', { threadId: 'design', turnId: 'turn', item: {
         type: 'agentMessage', phase: 'final_answer', text: input.conversation.length ? ${JSON.stringify(JSON.stringify({ reply: 'I made the bracket.', design: bracket }))} : JSON.stringify({ reply: 'What does the bracket need to fit?', design: null }),
       } });
@@ -93,13 +102,27 @@ createInterface({ input: process.stdin }).on('line', line => {
     await loggedIn;
     assert.deepEqual(await codex.status(), { connected: true, plan: 'plus' });
     const clarification = await codex.design({ description: 'A shelf bracket', measurement: '', image: null });
-    assert.deepEqual(clarification, [200, { reply: 'What does the bracket need to fit?', design: null }]);
+    assert.equal(clarification[0], 200);
+    assert.equal(clarification[1].reply, 'What does the bracket need to fit?');
+    assert.equal(clarification[1].design, null);
+    assert.equal(clarification[1].model, 'automatic-model');
+    assert.equal(clarification[1].choices.length, 3);
+    const catalog = (await codex.status({ includeModels: true })).models;
+    assert.deepEqual(catalog.map(model => [model.id, model.acceptsPhoto]), [['photo-model', true], ['text-model', false]]);
+    const rejected = await codex.design({ model: 'text-model', image: 'data:image/png;base64,aW1hZ2U=' });
+    assert.equal(rejected[0], 422);
+    assert.match(rejected[1].error, /does not accept photos/);
+    const phases = [];
     const result = await codex.design({
-      description: 'A bracket 64 mm wide', measurement: '',
+      description: 'A bracket 64 mm wide', measurement: '', model: 'photo-model',
       image: 'data:image/png;base64,aW1hZ2U=', previous: null,
       conversation: [{ role: 'user', text: 'A shelf bracket' }, { role: 'assistant', text: clarification[1].reply }],
-    });
-    assert.deepEqual(result, [200, { reply: 'I made the bracket.', design: bracket }]);
+    }, phase => phases.push(phase));
+    assert.deepEqual(phases, ['reasoning', 'replying']);
+    assert.equal(result[0], 200);
+    assert.equal(result[1].reply, 'I made the bracket.');
+    assert.equal(result[1].model, 'photo-model');
+    assert.deepEqual(result[1].design, bracket);
     assert.deepEqual(await codex.disconnect(), { connected: false });
   } finally {
     codex?.stop();
