@@ -198,3 +198,6 @@ dialog p { color: var(--muted); font-size: 14px; line-height: 1.45; margin: 12px
 .dimension-comparison th, .dimension-comparison td { padding: 5px 4px; text-align: right; }
 .dimension-comparison th:first-child { text-align: left; }
 .dimension-comparison thead { color: var(--muted); border-bottom: 1px solid var(--line); }
+
+.saved-chat-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.saved-chat-heading .link-button { font-size: 12px; }

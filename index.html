@@ -25,7 +25,10 @@
       <section class="panel design-panel" aria-labelledby="design-title">
         <div class="design-heading"><h2 id="design-title">Design chat</h2><button class="link-button" id="new-design" type="button">New chat</button></div>
         <div class="saved-chat-picker" id="saved-chats" hidden>
-          <label for="chat-select">Saved chats</label>
+          <div class="saved-chat-heading">
+            <label for="chat-select">Saved chats</label>
+            <button class="link-button" id="export-chats" type="button">Export all chats</button>
+          </div>
           <select id="chat-select"></select>
         </div>
         <p class="status" id="save-status" role="status" hidden></p>

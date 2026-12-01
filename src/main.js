@@ -4,7 +4,7 @@ import { axes, bracket, bracketDescription, checkPhotoScale, portablePrompt, rea
 import { buildModel, encodeSTL } from './geometry.js';
 import { createViewer } from './viewer.js';
 import { subscriptionUI } from './subscription.js';
-import { addVersion, chatTitle, loadWorkspace, newChat, saveWorkspace } from './chat-history.js';
+import { addVersion, chatTitle, exportWorkspace, loadWorkspace, newChat, saveWorkspace } from './chat-history.js';
 
 const $ = id => document.getElementById(id);
 const description = $('description');
@@ -85,7 +85,7 @@ function refreshControls() {
   $('generate-label').textContent = busy ? 'Working…' : 'Send';
   $('load-sample').hidden = revising || Boolean(conversation.length);
   $('preview-jump').hidden = !revising;
-  for (const id of ['generate', 'apply-edits', 'load-sample', 'new-design', 'import-json', 'chat-select', 'version-select', 'compare-version', 'compare-source']) $(id).disabled = busy;
+  for (const id of ['generate', 'apply-edits', 'load-sample', 'new-design', 'import-json', 'chat-select', 'export-chats', 'version-select', 'compare-version', 'compare-source']) $(id).disabled = busy;
   for (const button of $('chat-messages').querySelectorAll('button')) button.disabled = busy;
   $('undo').disabled = busy || (chat?.versions[chat.selected]?.parent ?? -1) < 0;
   $('reset-view').disabled = !model || !viewer;
@@ -469,6 +469,13 @@ $('new-design').addEventListener('click', () => runAction(formStatus, async () =
   await openChat(newChat());
   description.focus();
 }));
+$('export-chats').addEventListener('click', () => {
+  if (busy || !chat) return;
+  persist();
+  const exportedAt = new Date();
+  const filename = 'printlab-chats-' + exportedAt.toISOString().slice(0, 10) + '.json';
+  saveFile(exportWorkspace(workspace, exportedAt), filename, 'application/json');
+});
 $('chat-select').addEventListener('change', event => {
   const next = workspace.chats.find(item => item.id === event.target.value);
   if (next) void runAction(formStatus, async () => {

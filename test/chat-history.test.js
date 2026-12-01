@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addVersion, chatTitle, loadWorkspace, newChat, saveWorkspace } from '../src/chat-history.js';
+import { addVersion, chatTitle, exportWorkspace, loadWorkspace, newChat, saveWorkspace } from '../src/chat-history.js';
 import { buildModel, overlayOffset } from '../src/geometry.js';
 import { bracket } from '../src/spec.js';
 
@@ -62,4 +62,31 @@ test('aligns the overlay in original design coordinates after the parts are cent
   assert.deepEqual(comparison.dimensions, current.dimensions);
   assert.deepEqual(comparison.positions, current.positions);
   assert.deepEqual(overlayOffset(current, comparison), [8, -2, 3]);
+});
+
+test('exports all chats with their drafts, model branches, and message links', () => {
+  const storage = fakeStorage();
+  const state = loadWorkspace(storage);
+  const shelf = newChat();
+  addVersion(shelf, bracket);
+  addVersion(shelf, { ...bracket, name: 'Wider bracket' });
+  shelf.messages = [{ role: 'user', text: 'Shelf joint' }, { role: 'assistant', text: 'Widened it.', version: 1 }];
+  shelf.draft = 'Try another width';
+  shelf.apiKey = 'not part of the archive';
+  saveWorkspace(storage, state, shelf);
+  const desk = newChat();
+  desk.messages = [{ role: 'user', text: 'Desk bracket' }];
+  saveWorkspace(storage, state, desk);
+
+  const archive = JSON.parse(exportWorkspace(loadWorkspace(storage), new Date('2026-12-01Z')));
+  assert.equal(archive.format, 'printlab-chat-archive');
+  assert.equal(archive.activeChat, desk.id);
+  assert.equal(archive.chats.length, 2);
+  const saved = archive.chats.find(item => item.id === shelf.id);
+  assert.equal(saved.title, 'Shelf joint');
+  assert.equal(saved.draft, shelf.draft);
+  assert.deepEqual(saved.messages, shelf.messages);
+  assert.deepEqual(saved.versions, shelf.versions);
+  assert.equal(saved.selected, 1);
+  assert.equal(Object.hasOwn(saved, 'apiKey'), false);
 });

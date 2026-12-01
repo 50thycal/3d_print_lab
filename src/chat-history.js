@@ -69,3 +69,22 @@ export function saveWorkspace(storage, workspace, chat) {
   workspace.active = chat.id;
   storage.setItem(key, JSON.stringify(workspace));
 }
+
+export function exportWorkspace(workspace, date = new Date()) {
+  return JSON.stringify({
+    format: 'printlab-chat-archive',
+    version: 1,
+    exportedAt: date.toISOString(),
+    activeChat: workspace.active,
+    chats: workspace.chats.map(chat => ({
+      id: chat.id,
+      title: chatTitle(chat),
+      updated: chat.updated,
+      messages: chat.messages,
+      versions: chat.versions,
+      selected: chat.selected,
+      draft: chat.draft,
+      measurement: chat.measurement,
+    })),
+  }, null, 2);
+}
