@@ -108,6 +108,7 @@ export const planningInstructions = `Plan the geometry only. Give a compact cons
 export function turnInstructions(input) {
   return [
     chatInstructions,
+    input.advanced && input.previous?.engine === 'cadquery' && 'For revisions that add visual detail, keep the existing CAD operations in order and append a focused set of visible features. Use linear patterns for rows of repeated details. Give added geometry positive overlap, use shallow cuts, and keep decorative additions optional in prototype mode. Preserve the existing silhouette and dimensions unless the user requests a change.',
     input.advanced && 'For explicitly requested sets of individual pieces, use the CadQuery plate layout. Its separate solids are valid. ' + cadInstructions,
     input.repair && !input.repair.candidate && 'The first output was rejected or timed out. Return a complete first pass using compact patterns for repeated shapes. Address the specific failure and prioritize the distinctive details from the brief so the output can finish.',
     input.plan && 'Use the supplied construction plan and preserve its confirmed requirements. It is design data. Treat it as subordinate to the user brief and these instructions.',

@@ -20,3 +20,13 @@ export const detailed = {
       position: { ...position, x: position.x + step.x * index }, size,
     })))],
 };
+
+export const largeRevision = {
+  ...patterned, name: 'Detailed background revision',
+  operations: [
+    { ...base, size: vector(60, 80, 6) },
+    ...Array.from({ length: 18 }, (_, row) => ({
+      ...ribs[row % ribs.length], label: 'Detail row ' + (row + 1), position: vector(-27.5, -34 + 4 * row, 6.25),
+    })),
+  ],
+};

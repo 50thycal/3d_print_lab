@@ -13,7 +13,7 @@ function matches(a, b) {
   return timingSafeEqual(digest(a), digest(b));
 }
 
-function ownerSession(header, secret, now) {
+export function ownerSession(header, secret, now) {
   const token = typeof header === 'string' && header.split(';').map(s => s.trim()).find(s => s.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
   const match = token && /^(\d{1,12}\.[\w-]{22})\.([\w-]{43})$/.exec(token);
   if (!match) return false;

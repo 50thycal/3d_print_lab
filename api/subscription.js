@@ -4,7 +4,7 @@ import { handleSubscription } from '../subscription/access.js';
 import { readModelId } from '../src/spec.js';
 
 export async function handleSubscriptionHttp(request, response, {
-  secret = process.env.PRINTLAB_OWNER_CODE, call = sandboxRequest, compile = compileCad,
+  secret = process.env.PRINTLAB_OWNER_CODE, call = sandboxRequest, compile = compileCad, cloud = Boolean(process.env.BLOB_READ_WRITE_TOKEN),
 } = {}) {
   response.setHeader('Cache-Control', 'no-store');
   const started = Date.now();
@@ -49,6 +49,7 @@ export async function handleSubscriptionHttp(request, response, {
     send({ result });
     return response.end();
   }
+  if (result.payload?.owner && cloud) result.payload.cloud = true;
   if (result.setCookie) response.setHeader('Set-Cookie', result.setCookie);
   return response.status(result.status).json(result.payload);
 }

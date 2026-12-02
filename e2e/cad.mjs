@@ -7,7 +7,9 @@ import { tmpdir } from 'node:os';
 import { extname, join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
-import { detailed, patterned } from './detailed-fixtures.mjs';
+import { detailed, patterned, largeRevision } from './detailed-fixtures.mjs';
+import { handleWorkspace } from '../api/workspace.js';
+import { processBuild } from '../subscription/workspace.js';
 import { handleSubscriptionHttp } from '../api/subscription.js';
 import { finishChatTurn } from '../src/spec.js';
 
@@ -33,6 +35,23 @@ const buriedEye = {
 };
 const compiled = [];
 const requests = [];
+const records = new Map();
+const dispatches = [];
+const assets = new Map();
+let cloud = false;
+const store = {
+  async read(path) { return structuredClone(records.get(path) ?? null); },
+  async write(path, data, etag) {
+    if (records.get(path)?.etag !== etag) return null;
+    records.set(path, { data: structuredClone(data), etag: crypto.randomUUID() });
+    return true;
+  },
+  async paths(prefix) { return { paths: [...records.keys()].filter(path => path.startsWith(prefix)), cursor: null }; },
+  async asset(path) { return assets.has(path) ? { stream: new Response(assets.get(path)).body } : null; },
+};
+async function enqueue(id, phase) {
+  if (!dispatches.some(task => task.id === id && task.phase === phase)) dispatches.push({ id, phase });
+}
 
 async function compile(design, selected) {
   const folder = await mkdtemp(join(tmpdir(), 'printlab-e2e-cad-'));
@@ -44,6 +63,16 @@ async function compile(design, selected) {
       'subscription/build-cad.py', input, output, selected === null ? '' : String(selected),
     ], { timeout: 65_000 });
     const result = JSON.parse(await readFile(output, 'utf8'));
+    if (result.status === 200 && selected == null) {
+      const step = await readFile(join(folder, 'output.step'));
+      if (cloud) {
+        const asset = String(requests.length).padStart(64, '0');
+        result.payload.asset = asset;
+        assets.set(`printlab/assets/${asset}.step`, step);
+        assets.set(`printlab/assets/${asset}.stl`, await readFile(join(folder, 'output.stl')));
+        assets.set(`printlab/assets/${asset}.preview.json`, JSON.stringify(result.payload));
+      } else result.payload.step = step.toString('base64');
+    }
     compiled.push({ status: result.status, code: result.payload.code, count: result.payload.solidCount, ...(!design.concept && { operations: design.operations.length, volume: result.payload.volume }) });
     return result;
   } finally {
@@ -52,6 +81,14 @@ async function compile(design, selected) {
 }
 
 async function fakeModel(action, input, progress) {
+  if (cloud && ['Background base', 'Background revision'].includes(input?.description)) {
+    requests.push(input);
+    progress('model', 'test-background');
+    if (input.stage === 'plan') return { status: 200, payload: { plan: 'Preserve the base and add engraved details.', model: 'test-planner' } };
+    const revision = input.description.endsWith('revision');
+    if (revision) assert.equal(input.previous.name, detailed.name);
+    return { status: 200, payload: { ...finishChatTurn({ reply: 'Background model ready.', design: revision ? largeRevision : detailed }, input), model: 'test-background' } };
+  }
   if (action === 'status') return { status: 200, payload: { connected: true, models: [] } };
   assert.equal(action, 'generate');
   const longDesign = input.description === detailed.name ? detailed : input.description === patterned.name ? patterned : null;
@@ -95,7 +132,7 @@ const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css
 const dist = resolve('dist');
 async function serve(request, response) {
   const pathname = new URL(request.url, 'https://localhost').pathname;
-  if (pathname === '/api/subscription') {
+  if (['/api/subscription', '/api/workspace'].includes(pathname)) {
     const chunks = [];
     for await (const chunk of request) chunks.push(chunk);
     if (chunks.length) request.body = JSON.parse(Buffer.concat(chunks).toString());
@@ -104,7 +141,8 @@ async function serve(request, response) {
       response.setHeader('Content-Type', 'application/json');
       return response.end(JSON.stringify(payload));
     };
-    return handleSubscriptionHttp(request, response, { secret, call: fakeModel, compile });
+    if (pathname === '/api/workspace') return handleWorkspace(request, response, { secret, store, enqueue });
+    return handleSubscriptionHttp(request, response, { secret, call: fakeModel, compile, cloud });
   }
   const filename = resolve(dist, '.' + (pathname === '/' ? '/index.html' : pathname));
   if (!filename.startsWith(dist + sep)) return response.writeHead(404).end();
@@ -201,6 +239,62 @@ try {
   await page.getByText(/connection to PrintLab dropped/).waitFor();
   assert.equal(await page.locator('#description').inputValue(), 'Connection test');
   console.log('PASS: timeout recovery, rejected-pattern repair, and connection-loss draft retention.');
+
+  cloud = true;
+  async function openCleanInstall() {
+    const session = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, ignoreHTTPSErrors: true });
+    const tab = await session.newPage();
+    await tab.goto(origin);
+    const denied = await tab.request.get(origin + '/api/workspace');
+    assert.equal(denied.status(), 401);
+    await tab.locator('#workspace-sign-in').click();
+    await tab.locator('#owner-code').fill(secret);
+    await tab.getByRole('button', { name: 'Unlock this browser' }).click();
+    await tab.waitForFunction(() => document.getElementById('open-settings').classList.contains('connected'));
+    await tab.locator('button[data-close="settings"]').click();
+    await tab.getByText(/Chats and model versions sync/).waitFor();
+    return { session, tab };
+  }
+  async function finishQueuedBuild() {
+    const phases = [];
+    for (let index = 0; index < dispatches.length; index++) {
+      const task = dispatches[index];
+      phases.push(task.phase);
+      await processBuild(task, { store, enqueue, call: fakeModel, compile });
+    }
+    dispatches.length = 0;
+    assert.deepEqual(phases, ['plan', 'build', 'compile']);
+  }
+  async function queueAndClose(installation, prompt) {
+    await installation.tab.locator('#description').fill(prompt);
+    await installation.tab.locator('#generate').click();
+    await installation.tab.getByText(/You can leave this screen/).waitFor();
+    await installation.session.close();
+    await finishQueuedBuild();
+  }
+  const first = await openCleanInstall();
+  await queueAndClose(first, 'Background base');
+  const second = await openCleanInstall();
+  await second.tab.getByText(detailed.name, { exact: true }).and(second.tab.locator('#preview-name')).waitFor();
+  await queueAndClose(second, 'Background revision');
+  const third = await openCleanInstall();
+  await third.tab.getByText(largeRevision.name, { exact: true }).and(third.tab.locator('#preview-name')).waitFor();
+  const revisionDownload = third.tab.waitForEvent('download');
+  await third.tab.locator('#export-step').click();
+  const revisionFile = await readFile(await (await revisionDownload).path());
+  assert.ok(revisionFile.length > 2_650_000, 'STEP should exceed the former combined preview budget.');
+  await third.tab.locator('#version-select').selectOption('0');
+  await third.tab.getByText(detailed.name, { exact: true }).and(third.tab.locator('#preview-name')).waitFor();
+  const downloadPending = third.tab.waitForEvent('download');
+  await third.tab.locator('#export-step').click();
+  const download = await downloadPending;
+  assert.match(download.suggestedFilename(), /\.step$/);
+  assert.match((await readFile(await download.path(), 'utf8')).slice(0, 40), /ISO-10303-21/);
+  const chat = [...records.values()].map(row => row.data).find(item => item.versions);
+  assert.equal(chat.versions.length, 2);
+  assert.equal(chat.messages.length, 4);
+  assert.equal([...records.values()].some(row => row.data.phase === 'finished' && row.data.input), false);
+  console.log('PASS: background builds finished with the browser closed, a clean install restored both model versions, and STEP downloaded separately.');
 
   console.log('PASS: 121 explicit CAD operations and their patterned equivalent reached the mobile preview.');
   console.log('PASS: mobile owner sign-in, photo and scale, planning, real CadQuery compile, one repair, visible preview, failed-repair fallback, and reload.');

@@ -1,3 +1,4 @@
+from OCP.BRepTools import BRepTools
 import base64
 import json
 import sys
@@ -130,16 +131,22 @@ def main(input_path, output_path, selected=""):
         selection = int(selected) if selected else None
         solid, dimensions, origin, count, omitted = build(json.loads(Path(input_path).read_text()), selection)
         stl, step = output.with_suffix(".stl"), output.with_suffix(".step")
-        # Bound response size while keeping STEP as the precise curved solid.
+        # Keep the fine export independent of the browser preview budget.
         solid.exportStl(str(stl), tolerance=0.10, angularTolerance=0.25, relative=False)
-        files = [("stl", stl)]
+        preview = stl
+        if stl.stat().st_size > 1_800_000:
+            preview = output.with_suffix(".preview.stl")
+            for tolerance, angle in ((0.20, 0.4), (0.40, 0.6), (0.80, 0.9), (1.60, 1.2)):
+                BRepTools.Clean_s(solid.wrapped)
+                solid.exportStl(str(preview), tolerance=tolerance, angularTolerance=angle, relative=False)
+                if preview.stat().st_size <= 1_800_000:
+                    break
+            else:
+                raise ValueError("The solid passed geometry checks, but its preview mesh exceeds the display budget even at reduced resolution.")
         if selection is None:
             solid.exportStep(str(step))
-            files.append(("step", step))
-        if sum(file.stat().st_size for _, file in files) > 2_650_000:
-            raise ValueError("This model is too detailed for one preview. Simplify the curve or split the design.")
-        data = {suffix: base64.b64encode(file.read_bytes()).decode() for suffix, file in files}
-        result = {"status": 200, "payload": {**data, "dimensions": dimensions, "origin": origin, "volume": solid.Volume(), "solidCount": count, "omittedOperations": omitted}}
+        data = {"stl": base64.b64encode(preview.read_bytes()).decode()}
+        result = {"status": 200, "payload": {**data, "dimensions": dimensions, "origin": origin, "volume": solid.Volume(), "solidCount": count, "omittedOperations": omitted, "reducedPreview": preview != stl}}
     except ValueError as error:
         code = "empty_solid" if isinstance(error, EmptySolidError) else "invalid_geometry"
         result = {"status": 422, "payload": {"error": str(error), "code": code}}

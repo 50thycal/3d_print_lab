@@ -1,0 +1,185 @@
+import { readDesignInput } from '../src/design-input.js';
+import { readDimensionChecks, readChatReply, readModelId } from '../src/spec.js';
+import { buildCadPreview } from '../src/cad-preview.js';
+import { addVersion } from '../src/chat-history.js';
+import { updateRecord } from './private-store.js';
+
+export const isId = value => typeof value === 'string' && /^[\w-]{1,80}$/.test(value);
+export const chatPath = id => 'printlab/chats/' + id + '.json';
+const jobPath = id => 'printlab/jobs/' + id + '.json';
+
+export function readWorkspaceChat(chat) {
+  if (!isId(chat?.id) || !Number.isFinite(chat.updated) ||
+      !Array.isArray(chat.messages) || !Array.isArray(chat.versions) ||
+      !Number.isInteger(chat.selected) || chat.selected < -1 || chat.selected >= chat.versions.length ||
+      JSON.stringify(chat).length > 1_500_000) throw new Error('This chat could not be saved. Check its archive format or size.');
+  return {
+    id: chat.id, updated: chat.updated, messages: chat.messages, versions: chat.versions, selected: chat.selected,
+    draft: typeof chat.draft === 'string' ? chat.draft.slice(0, 4000) : '',
+    measurement: typeof chat.measurement === 'string' ? chat.measurement.slice(0, 500) : '',
+    prototype: chat.prototype === true,
+  };
+}
+
+export const saveChat = (store, chat) => updateRecord(store, chatPath(chat.id), current =>
+  current?.pending || current?.updated > chat.updated ? current : { ...chat, ...(current?.lastJob && { lastJob: current.lastJob }) });
+
+export async function startBuild(store, enqueue, body) {
+  const chat = readWorkspaceChat(body.chat);
+  const id = body.id;
+  if (!isId(id)) throw new Error('Invalid build ID.');
+  const input = readDesignInput({ ...body.input, stage: 'build', advanced: true, repair: null, plan: null });
+  const planning = body.planning ? readDesignInput({
+    ...input, model: body.planning.model, effort: body.planning.effort, stage: 'plan',
+  }) : null;
+  const path = jobPath(id);
+  const existing = await store.read(path);
+  if (existing && existing.data.chatId !== chat.id) throw new Error('This build belongs to a different chat.');
+  if (!existing) await store.write(path, { chatId: chat.id, input, planning, phase: planning ? 'plan' : 'build' });
+  const stored = await updateRecord(store, chatPath(chat.id), current => {
+    if (current?.pending?.id === id || current?.lastJob === id) return current;
+    if (current?.pending) throw new Error('This chat already has a build in progress.');
+    if (current?.updated > chat.updated) throw new Error('This chat changed on another device. Reopen it and try again.');
+    return { ...chat, pending: { id, phase: planning ? 'plan' : 'build' } };
+  });
+  if (stored.lastJob !== id) await enqueue(id, existing?.data.phase ?? (planning ? 'plan' : 'build'));
+  return stored;
+}
+
+export async function resumeBuild(store, enqueue, chatId, id) {
+  if (!isId(chatId) || !isId(id)) throw new Error('Invalid build ID.');
+  const chat = (await store.read(chatPath(chatId)))?.data;
+  const job = (await store.read(jobPath(id)))?.data;
+  if (chat?.pending?.id === id && job?.chatId === chatId && Object.hasOwn(stageNames, job.phase)) {
+    await enqueue(id, job.phase);
+  }
+  return chat ?? null;
+}
+
+const stageNames = { plan: 'Planning', build: 'Designing', compile: 'Checking the 3D solid', repair: 'Repairing the design', recompile: 'Checking the revision' };
+const recoveryCodes = ['model_timeout', 'invalid_design_output'];
+const message = error => String(error?.message || 'The request did not complete.').slice(0, 300);
+
+function buildMessages(input, result) {
+  const photo = input.image && (input.photoGridMm ? `Reference photo on a ${input.photoGridMm} mm square grid attached.` : 'Reference photo attached.');
+  const turn = { role: 'user', text: [input.description, input.measurement && 'Measurements: ' + input.measurement, photo].filter(Boolean).join('\n') };
+  const response = { role: 'assistant', text: result.reply.reply, choices: result.reply.choices };
+  if (result.model) response.model = result.model;
+  if (result.planningModel) response.planningModel = result.planningModel;
+  if (result.issues?.length) response.issues = result.issues;
+  return [turn, response];
+}
+
+function asError(result) {
+  return Object.assign(new Error(result.payload?.error || 'The build did not complete.'), { code: result.payload?.code, status: result.status });
+}
+
+export async function processBuild({ id, phase } = {}, { store, enqueue, call, compile, deliveries = 1 }) {
+  if (!isId(id) || !Object.hasOwn(stageNames, phase)) return;
+  const path = jobPath(id);
+  const record = await store.read(path);
+  if (!record) return;
+  const job = record.data;
+  const chatKey = chatPath(job.chatId);
+  if (job.phase !== phase) {
+    if (Object.hasOwn(stageNames, job.phase)) await enqueue(id, job.phase);
+    return;
+  }
+  if ((await store.read(chatKey))?.data.pending?.id !== id) return;
+
+  const report = async (label, model) => updateRecord(store, chatKey, chat => chat?.pending?.id === id
+    ? { ...chat, pending: { id, phase, label, model: model ?? (phase === chat.pending.phase ? chat.pending.model : undefined) } } : chat);
+  await report(stageNames[phase]);
+  let activity = Promise.resolve();
+  let model;
+  const progress = (event, name) => {
+    if (event === 'model') model = readModelId(name);
+    const label = { reasoning: 'Reasoning through the design', replying: 'Preparing the CAD response' }[event];
+    if (!label && event !== 'model') return;
+    activity = activity.then(() => report(label ?? stageNames[phase], model)).catch(() => {});
+  };
+
+  const log = (status, detail = {}) => console.info(JSON.stringify({
+    event: 'printlab.background.finished', id, phase, status, model: readModelId(model ?? job.model), ...detail,
+  }));
+  const next = async (nextPhase, fields) => {
+    const updated = { ...job, ...fields, phase: nextPhase };
+    // Persist the stage result before publishing the next step. Redelivery can republish it.
+    if (await store.write(path, updated, record.etag)) {
+      await enqueue(id, nextPhase);
+      log('advanced', { nextPhase });
+    }
+  };
+  const finish = async ({ reply, candidate, issues }) => {
+    await activity;
+    await updateRecord(store, chatKey, chat => {
+      if (chat?.pending?.id !== id) return chat;
+      const output = { ...chat, versions: [...chat.versions], updated: Math.max(Date.now(), chat.updated + 1), lastJob: id, draft: '' };
+      delete output.pending;
+      const [turn, response] = buildMessages(job.input, { reply, issues, model: readModelId(model ?? job.model), planningModel: job.planningModel });
+      if (candidate) {
+        const version = addVersion(output, candidate.design, candidate.dimensionReport);
+        if (candidate.asset) output.versions[version] = { ...output.versions[version], asset: candidate.asset };
+        response.version = version;
+        if (phase === 'recompile') response.text += '\n\nPrintLab corrected the geometry after the first check.';
+        if (candidate.omittedLabels?.length) response.text += '\n\nOptional details omitted: ' + candidate.omittedLabels.join(', ') + '.';
+      }
+      output.messages = [...chat.messages, turn, response];
+      return output;
+    });
+    // Photos and rejected CAD stay in the job only while it is active.
+    await store.write(path, { chatId: job.chatId, phase: 'finished' }, record.etag);
+    log(issues?.length ? 'failed' : 'completed');
+  };
+  const fail = issues => finish({
+    reply: { reply: 'I couldn’t finish this build. The previous model is still available.', choices: ['Try a focused detail pass', 'Review the requested changes'] },
+    issues,
+  });
+
+  if (deliveries > 8) return fail(['The background worker could not finish after retrying. Try building again.']);
+
+  if (phase === 'plan') {
+    const planned = await call('generate', job.planning, progress);
+    await activity;
+    if (planned.status === 409 || planned.status === 503) throw asError(planned);
+    if (planned.status !== 200 && planned.payload?.code !== 'model_timeout') return fail([message(asError(planned))]);
+    const plan = planned.payload.plan;
+    return next('build', { planningModel: readModelId(planned.payload.model ?? model), checks: readDimensionChecks(planned.payload.checks), input: { ...job.input, ...(plan && { plan }) } });
+  }
+
+  if (phase === 'build' || phase === 'repair') {
+    try {
+      const result = await call('generate', job.input, progress);
+      await activity;
+      if (result.status !== 200) throw asError(result);
+      model = readModelId(result.payload.model) ?? model;
+      let reply;
+      try { reply = readChatReply(result.payload); }
+      catch (error) { throw Object.assign(error, { code: 'invalid_design_output' }); }
+      if (!reply.design) {
+        if (phase === 'repair') return fail([...job.input.repair.issues, reply.reply]);
+        return finish({ reply });
+      }
+      if (job.input.prototype) reply.design = { ...reply.design, concept: true, needsReview: true };
+      if (reply.design.engine !== 'cadquery') throw Object.assign(new Error('The builder returned a design without CAD operations.'), { code: 'invalid_design_output' });
+      return next(phase === 'repair' ? 'recompile' : 'compile', { reply, model, checks: job.checks?.length ? job.checks : readDimensionChecks(result.payload.checks) });
+    } catch (error) {
+      if (error.status === 409 || error.status === 503 || !error.status && !error.code) throw error;
+      const issues = [message(error)];
+      if (phase === 'build' && recoveryCodes.includes(error.code)) return next('repair', { input: { ...job.input, repair: { candidate: null, issues, checks: job.checks ?? [] } }, model });
+      return fail(issues);
+    }
+  }
+
+  const compiled = await compile(job.reply.design, null);
+  if (compiled.status === 503) throw asError(compiled);
+  console.info(JSON.stringify({ event: 'printlab.background.cad', id, phase, status: compiled.status, code: compiled.payload.code, reducedPreview: compiled.payload.reducedPreview }));
+  let issues;
+  if (compiled.status === 200) {
+    const candidate = await buildCadPreview(job.reply.design, job.checks, async () => compiled.payload);
+    issues = (candidate.dimensionReport ?? []).filter(row => row.issue).map(row => `${row.label}: expected ${row.target}, measured ${row.actual}. ${row.issue}`.slice(0, 300));
+    if (!issues.length) return finish({ reply: job.reply, candidate });
+  } else issues = [message(asError(compiled))];
+  if (phase === 'recompile') return fail(issues);
+  return next('repair', { input: { ...job.input, repair: { candidate: job.reply.design, issues: issues.slice(0, 12), checks: job.checks } } });
+}

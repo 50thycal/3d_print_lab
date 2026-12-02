@@ -67,7 +67,7 @@ export function saveWorkspace(storage, workspace, chat) {
   }
   chatsById.delete(chat.id);
   const chats = [...chatsById.values()];
-  if (chat.messages.length || chat.versions.length || chat.draft || chat.measurement) chats.unshift(chat);
+  if (chat.messages.length || chat.versions.length || chat.draft || chat.measurement || chat.pending) chats.unshift(chat);
   workspace.chats = chats.sort((a, b) => b.updated - a.updated);
   workspace.active = chat.id;
   storage.setItem(key, JSON.stringify(workspace));
@@ -91,4 +91,27 @@ export function exportWorkspace(workspace, date = new Date()) {
       ...(chat.prototype && { prototype: true }),
     })),
   }, null, 2);
+}
+
+export function importWorkspace(raw) {
+  const archive = JSON.parse(raw);
+  if (archive?.format !== 'printlab-chat-archive' || archive.version !== 1 || !Array.isArray(archive.chats) ||
+      !archive.chats.length) throw new Error('Choose a PrintLab chat backup JSON file.');
+  return archive.chats.map(chat => {
+    if (typeof chat?.id !== 'string' || !/^[\w-]{1,80}$/.test(chat.id) || !Array.isArray(chat.messages) ||
+        !Array.isArray(chat.versions) || !Number.isInteger(chat.selected) ||
+        chat.selected < -1 || chat.selected >= chat.versions.length) throw new Error('The backup contains an invalid chat.');
+    return {
+      id: chat.id, updated: Number.isFinite(chat.updated) ? chat.updated : Date.now(),
+      draft: typeof chat.draft === 'string' ? chat.draft.slice(0, 4000) : '',
+      measurement: typeof chat.measurement === 'string' ? chat.measurement.slice(0, 500) : '',
+      prototype: chat.prototype === true, selected: chat.selected,
+      messages: chat.messages.filter(item => ['assistant', 'user'].includes(item?.role) && typeof item.text === 'string'),
+      versions: chat.versions.map((version, index) => ({
+        design: validateDesign(version.design), parent: Number.isInteger(version.parent) && version.parent >= -1 && version.parent < index ? version.parent : -1,
+        dimensionReport: Array.isArray(version.dimensionReport) ? version.dimensionReport : [],
+        ...(/^[a-f0-9]{64}$/.test(version.asset) && { asset: version.asset }),
+      })),
+    };
+  });
 }

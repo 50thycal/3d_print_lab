@@ -6,7 +6,9 @@ import { buildCadPreview, decodeFile, readCadMesh } from './cad-preview.js';
 import { runDesignTurn } from './design-turn.js';
 import { createViewer } from './viewer.js';
 import { subscriptionUI } from './subscription.js';
-import { addVersion, chatTitle, exportWorkspace, loadWorkspace, newChat, saveWorkspace } from './chat-history.js';
+import { addVersion, chatTitle, exportWorkspace, importWorkspace, loadWorkspace, newChat, saveWorkspace } from './chat-history.js';
+
+import { cloudWorkspace, modelFile } from './cloud-workspace.js';
 
 const $ = id => document.getElementById(id);
 const description = $('description');
@@ -25,6 +27,14 @@ let workspace = { active: null, chats: [] };
 let chat;
 let comparison = null;
 let compared = -1;
+let owner = false;
+let workspaceEnabled = false;
+let cloudReady = false;
+let cloudLoading = false;
+let cloudTimer;
+let pollTimer;
+let submitting;
+let cloudWrites = Promise.resolve();
 
 function renderConversation() {
   const items = conversation.map(turn => {
@@ -88,7 +98,7 @@ function renderConversation() {
 function saveConversation(next) {
   conversation = next;
   chat.messages = next;
-  persist();
+  persist(true, true);
   renderConversation();
   refreshControls();
 }
@@ -112,22 +122,39 @@ function status(element, message = '', error = false) {
 function showConnection(connected) {
   $('open-settings').classList.toggle('connected', Boolean(connected || apiKey));
 }
-const subscription = subscriptionUI({ onChange: state => showConnection(state.connected) });
+const subscription = subscriptionUI({ onChange: state => {
+  showConnection(state.connected);
+  if (owner === Boolean(state.owner) && workspaceEnabled === Boolean(state.cloud)) return;
+  owner = Boolean(state.owner);
+  workspaceEnabled = Boolean(state.cloud);
+  cloudReady = false;
+  $('workspace-sign-in').hidden = owner;
+  if (owner && workspaceEnabled) void syncWorkspace();
+  else {
+    clearTimeout(pollTimer);
+    status($('save-status'));
+    refreshControls();
+  }
+} });
 
 function refreshControls() {
   const revising = mode === 'design';
   description.placeholder = conversation.length || revising ? 'Reply or ask for a change…' : 'I want to make connectors for a modular shelf…';
+  const pending = Boolean(chat?.pending || submitting?.chatId === chat?.id);
+  for (const field of [description, measurement]) field.disabled = pending;
   $('generate-label').textContent = busy ? 'Working…' : $('prototype-mode').checked ? 'Build concept' : 'Design part';
   $('load-sample').hidden = revising || Boolean(conversation.length);
   $('preview-jump').hidden = !revising;
   for (const id of ['generate', 'discuss', 'prototype-mode', 'apply-edits', 'load-sample', 'new-design', 'import-json', 'chat-select', 'export-chats', 'version-select', 'compare-version', 'compare-source']) $(id).disabled = busy;
+  for (const id of ['generate', 'discuss', 'prototype-mode', 'apply-edits', 'load-sample', 'import-json']) $(id).disabled ||= pending;
+  $('import-chats').disabled = busy;
   for (const button of document.querySelectorAll('#chat-messages button, #quick-replies button')) button.disabled = busy;
   $('undo').disabled = busy || (chat?.versions[chat.selected]?.parent ?? -1) < 0;
   $('reset-view').disabled = !model || !viewer;
   const mayExport = !busy && model && !model.design.concept && (!model.design.needsReview || $('confirm-dimensions').checked);
   $('export-stl').disabled = !mayExport;
   $('export-step').disabled = !mayExport;
-  $('export-step').hidden = !model?.step;
+  $('export-step').hidden = !model?.step && !model?.asset;
 }
 
 let highlightTurn = 0;
@@ -217,7 +244,7 @@ function renderFeatures() {
 }
 
 function renderSavedChats() {
-  const items = workspace.chats.map(item => new Option(chatTitle(item), item.id));
+  const items = workspace.chats.map(item => new Option(chatTitle(item) + (item.pending ? ' · Building' : ''), item.id));
   if (chat && !workspace.chats.some(item => item.id === chat.id)) {
     items.unshift(new Option('Current chat', chat.id));
   }
@@ -319,25 +346,149 @@ function showModel(preserveView = false) {
   refreshControls();
 }
 
-function persist(captureDraft = true) {
+function persist(captureDraft = true, sync = false) {
   if (captureDraft) {
+    const changed = chat.draft !== description.value || chat.measurement !== measurement.value || Boolean(chat.prototype) !== $('prototype-mode').checked;
+    if (changed) chat.updated = Date.now();
+    sync ||= changed;
     chat.draft = description.value;
     chat.measurement = measurement.value;
     chat.prototype = $('prototype-mode').checked;
   }
   try {
     saveWorkspace(localStorage, workspace, chat);
-    status($('save-status'));
+    if (!owner) status($('save-status'));
   } catch {
     status($('save-status'), 'This browser could not save your latest changes.', true);
   }
   renderSavedChats();
+  if (sync && cloudReady && !chat.pending && !submitting) queueCloudSave(chat);
+}
+
+function queueCloudSave(value) {
+  if (!value.messages.length && !value.versions.length && !value.draft && !value.measurement) return;
+  const snapshot = structuredClone(value);
+  cloudWrites = cloudWrites.then(async () => {
+    if (!owner) return;
+    const saved = await cloudWorkspace.save(snapshot);
+    if (saved.pending || saved.updated > snapshot.updated) await acceptCloudChat(saved);
+    status($('save-status'), 'Saved to your PrintLab workspace.');
+  }).catch(error => status($('save-status'), error.message, true));
+}
+
+async function acceptCloudChat(next) {
+  if (!next) return;
+  const index = workspace.chats.findIndex(item => item.id === next.id);
+  if (index >= 0) workspace.chats[index] = next;
+  else workspace.chats.push(next);
+  workspace.chats.sort((a, b) => b.updated - a.updated);
+  if (chat?.id === next.id) {
+    const changed = next.lastJob !== chat.lastJob || next.updated > chat.updated;
+    if (changed && !next.pending) {
+      const version = next.versions[next.selected];
+      if (version && (next.selected !== chat.selected || JSON.stringify(version) !== JSON.stringify(chat.versions[chat.selected]))) {
+        try {
+          model = await buildVersion(version);
+          mode = 'design';
+        } catch (error) {
+          status($('version-status'), error.message, true);
+        }
+      }
+      chat = next;
+      description.value = next.draft;
+      measurement.value = next.measurement;
+      $('prototype-mode').checked = next.prototype;
+      conversation = next.messages;
+      if (next.lastJob) status(formStatus);
+      renderConversation();
+      showModel(true);
+    } else {
+      chat.pending = next.pending;
+    }
+    persist(false);
+  } else {
+    try { localStorage.setItem('printlab-workspace-v1', JSON.stringify(workspace)); } catch { /* Cloud copy is intact. */ }
+    renderSavedChats();
+  }
+  showBuildStatus();
+}
+
+function showBuildStatus() {
+  const pending = chat?.pending;
+  const count = workspace.chats.filter(item => item.pending).length;
+  status($('build-status'), pending
+    ? `${pending.label ?? 'Queued for a background build'}${pending.model ? ' · ' + pending.model : ''}. You can leave this screen.`
+    : count ? `${count} ${count === 1 ? 'chat has a build' : 'chats have builds'} running in the background.` : '');
+  refreshControls();
+}
+
+function scheduleBuildPoll() {
+  clearTimeout(pollTimer);
+  if (!owner || document.hidden || !workspace.chats.some(item => item.pending)) return;
+  pollTimer = setTimeout(async () => {
+    try {
+      if (!busy) {
+        for (const item of workspace.chats.filter(item => item.pending)) await acceptCloudChat(await cloudWorkspace.status(item.id));
+      }
+    } catch (error) {
+      status($('save-status'), error.message, true);
+    } finally {
+      scheduleBuildPoll();
+    }
+  }, 3500);
+}
+
+async function syncWorkspace() {
+  if (!owner || !workspaceEnabled || cloudLoading || !chat) return;
+  if (busy) {
+    clearTimeout(cloudTimer);
+    cloudTimer = setTimeout(syncWorkspace, 300);
+    return;
+  }
+  cloudLoading = true;
+  try {
+    const local = [...workspace.chats];
+    const remote = await cloudWorkspace.list();
+    if (!owner) return;
+    const remoteIds = new Map(remote.map(item => [item.id, item]));
+    for (const item of remote) {
+      const current = local.find(value => value.id === item.id);
+      if (item.pending || !current || item.updated >= current.updated) await acceptCloudChat(item);
+      if (item.pending && !item.pending.label) {
+        const resumed = await cloudWorkspace.resume(item.id, item.pending.id).catch(() => null);
+        if (resumed) await acceptCloudChat(resumed);
+      }
+    }
+    cloudReady = true;
+    for (const item of local) {
+      if (!item.pending && (!remoteIds.has(item.id) || !remoteIds.get(item.id).pending && item.updated > remoteIds.get(item.id).updated)) queueCloudSave(item);
+    }
+    const recent = workspace.chats.find(item => item.pending) ?? workspace.chats[0];
+    if (!chat.messages.length && !chat.versions.length && !description.value && recent && recent.id !== chat.id) {
+      await runAction(formStatus, () => openChat(recent));
+    }
+    status($('save-status'), 'Chats and model versions sync to your PrintLab workspace.');
+    scheduleBuildPoll();
+  } catch (error) {
+    status($('save-status'), error.message, true);
+  } finally {
+    cloudLoading = false;
+  }
+}
+
+async function buildVersion(version) {
+  if (!version?.asset) return buildPreview(version?.design ?? bracket);
+  try {
+    return await buildCadPreview(version.design, [], async () => ({ ...await cloudWorkspace.preview(version.asset), omittedOperations: [] }));
+  } catch {
+    return buildPreview(version.design);
+  }
 }
 
 async function openChat(next) {
   const design = next.versions[next.selected]?.design;
-  const candidate = await buildPreview(design ?? bracket);
-  if (chat) persist();
+  const candidate = await buildVersion(next.versions[next.selected]);
+  if (chat && chat.id !== next.id) persist();
   chat = next;
   model = candidate;
   mode = design ? 'design' : 'sample';
@@ -353,12 +504,14 @@ async function openChat(next) {
   persist(false);
   renderConversation();
   showModel();
+  showBuildStatus();
 }
 
 function installModel(candidate) {
   const previous = model;
   const previousIndex = chat.selected;
   const next = addVersion(chat, candidate.design, candidate.dimensionReport);
+  if (candidate.asset) chat.versions[next].asset = candidate.asset;
   if (previousIndex !== next) {
     compared = comparison && previousIndex >= 0 ? previousIndex : -1;
     comparison = compared >= 0 ? previous : null;
@@ -378,21 +531,22 @@ async function buildPreview(design, checks = []) {
 
 async function setModel(design) {
   installModel(await buildPreview(design));
-  persist();
+  persist(true, true);
 }
 
 async function chooseVersion(index) {
   const oldIndex = chat.selected;
   if (!chat.versions[index] || index === oldIndex) return;
-  const next = await buildPreview(chat.versions[index].design);
+  const next = await buildVersion(chat.versions[index]);
   if (compared === index) {
     compared = oldIndex;
     comparison = model;
   }
   chat.selected = index;
+  chat.updated = Date.now();
   model = next;
   showModel(true);
-  persist();
+  persist(true, true);
 }
 
 async function runAction(element, callback) {
@@ -545,6 +699,34 @@ $('design-form').addEventListener('submit', event => {
     $('open-settings').click();
     return;
   }
+  if (!chat || busy || chat.pending) return;
+  if (withSubscription && workspaceEnabled && input.stage === 'build') {
+    void runAction(formStatus, async () => {
+      persist();
+      await cloudWrites;
+      if (chat.pending) return;
+      const job = submitting?.chatId === chat.id ? submitting : { id: crypto.randomUUID(), chatId: chat.id };
+      submitting = job;
+      refreshControls();
+      try {
+        const next = await cloudWorkspace.start(job.id, chat, { ...input, ...subscription.preferences('build') },
+          subscription.planningEnabled() ? subscription.preferences('plan') : null);
+        await acceptCloudChat(next);
+      } catch (error) {
+        const cached = await cloudWorkspace.status(job.chatId).catch(() => null);
+        if (cached?.pending?.id === job.id) {
+          const resumed = await cloudWorkspace.resume(job.chatId, job.id).catch(() => cached);
+          await acceptCloudChat(resumed);
+        } else if (cached?.lastJob === job.id) await acceptCloudChat(cached);
+        else throw error;
+      } finally {
+        submitting = null;
+        showBuildStatus();
+        scheduleBuildPoll();
+      }
+    });
+    return;
+  }
   void runAction(formStatus, async () => {
     const turn = userMessage(input);
     const earlier = conversation;
@@ -674,7 +856,7 @@ function compareWith(index) {
   return runAction($('version-status'), async () => {
     try {
       const reference = chat.versions[index];
-      const candidate = reference ? await buildPreview(reference.design) : null;
+      const candidate = reference ? await buildVersion(reference) : null;
       comparison = candidate;
       compared = candidate ? index : -1;
       viewer?.setModel(model, comparison, true);
@@ -713,8 +895,17 @@ $('apply-edits').addEventListener('click', () => runAction($('feature-status'), 
   await setModel(edited);
   status($('feature-status'), 'Changes applied.');
 }));
-$('export-stl').addEventListener('click', () => saveFile(encodeSTL(model), exportName() + '.stl', 'model/stl'));
-$('export-step').addEventListener('click', () => saveFile(decodeFile(model.step), exportName() + '.step', 'model/step'));
+async function download(format) {
+  if (!model.asset) {
+    saveFile(format === 'stl' ? encodeSTL(model) : decodeFile(model.step), exportName() + '.' + format, 'model/' + format);
+    return;
+  }
+  const name = exportName();
+  const response = await fetch(modelFile(model.asset, format));
+  if (!response.ok) throw new Error('The model file could not be downloaded. Try again.');
+  saveFile(await response.blob(), name + '.' + format, 'model/' + format);
+}
+for (const format of ['stl', 'step']) $('export-' + format).addEventListener('click', () => runAction($('version-status'), () => download(format)));
 $('export-json').addEventListener('click', () => saveFile(JSON.stringify(model.design, null, 2), exportName() + '.json', 'application/json'));
 
 $('open-bridge').addEventListener('click', () => {
@@ -750,6 +941,38 @@ $('import-json').addEventListener('click', () => runAction($('bridge-status'), a
   afterGeneration();
 }));
 
+$('workspace-sign-in').addEventListener('click', () => $('open-settings').click());
+$('import-chats').addEventListener('click', () => $('chat-backup').click());
+$('chat-backup').addEventListener('change', event => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  void runAction(formStatus, async () => {
+    const items = importWorkspace(await file.text());
+    for (const item of items) {
+      if (workspace.chats.some(existing => existing.id === item.id && (existing.pending || existing.updated >= item.updated))) continue;
+      workspace.chats = workspace.chats.filter(existing => existing.id !== item.id);
+      workspace.chats.push(item);
+      if (cloudReady) queueCloudSave(item);
+    }
+    persist(false);
+    const recent = [...items].sort((a, b) => b.updated - a.updated)[0];
+    await openChat(workspace.chats.find(item => item.id === recent.id));
+    status(formStatus, 'Chat backup imported.');
+  });
+});
+let draftTimer;
+for (const field of [description, measurement]) field.addEventListener('input', () => {
+  if (!chat || chat.pending) return;
+  clearTimeout(draftTimer);
+  const id = chat.id;
+  draftTimer = setTimeout(() => { if (chat?.id === id) persist(); }, 450);
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden && chat && !chat.pending) persist();
+  else if (!document.hidden && owner) void syncWorkspace();
+});
+
 try {
   viewer = createViewer($('viewport'));
 } catch {
@@ -761,6 +984,7 @@ void runAction(formStatus, async () => {
   const initial = workspace.chats.find(item => item.id === workspace.active) ?? newChat();
   try {
     await openChat(initial);
+    if (owner) setTimeout(syncWorkspace, 0);
   } catch (error) {
     if (!initial.versions.length) {
       status(viewerMessage, 'The geometry engine could not load.');

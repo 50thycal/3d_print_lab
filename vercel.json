@@ -8,6 +8,16 @@
     "api/subscription.js": {
       "maxDuration": 270,
       "includeFiles": "{subscription/*.mjs,subscription/build-cad.py,src/design-input.js,src/spec.js,src/cad-spec.js}"
+    },
+    "api/build-worker.js": {
+      "maxDuration": 300,
+      "includeFiles": "{subscription/*.mjs,subscription/build-cad.py,src/design-input.js,src/spec.js,src/cad-spec.js}",
+      "experimentalTriggers": [
+        {
+          "type": "queue/v2beta",
+          "topic": "printlab-builds-v1"
+        }
+      ]
     }
   },
   "headers": [

@@ -1,0 +1,53 @@
+import { Readable } from 'node:stream';
+import { pipeline } from 'node:stream/promises';
+import { ownerSession } from '../subscription/access.js';
+import { privateStore } from '../subscription/private-store.js';
+import { enqueueBuild } from '../subscription/queue.js';
+import { chatPath, isId, readWorkspaceChat, saveChat, startBuild, resumeBuild } from '../subscription/workspace.js';
+
+export async function handleWorkspace(request, response, {
+  store = process.env.BLOB_READ_WRITE_TOKEN ? privateStore : null, enqueue = enqueueBuild,
+  secret = process.env.PRINTLAB_OWNER_CODE,
+} = {}) {
+  response.setHeader('Cache-Control', 'private, no-store');
+  const json = (status, data) => response.status(status).json(data);
+  if (!secret || secret.length < 24 || !ownerSession(request.headers.cookie, secret, Math.floor(Date.now() / 1000))) return json(401, { error: 'Sign in to your PrintLab workspace first.' });
+  if (!store) return json(503, { error: 'Cloud history is unavailable.' });
+  try {
+    if (request.method === 'GET') {
+      const params = new URL(request.url, 'https://localhost').searchParams;
+      const asset = params.get('asset');
+      if (asset) {
+        if (!/^[a-f0-9]{64}$/.test(asset)) return json(400, { error: 'Invalid model file.' });
+        const format = params.get('format');
+        if (!['stl', 'step', 'preview.json'].includes(format)) return json(400, { error: 'Invalid file format.' });
+        const found = await store.asset(`printlab/assets/${asset}.${format}`);
+        if (!found?.stream) return json(404, { error: 'This model file is unavailable.' });
+        response.setHeader('Content-Type', format === 'preview.json' ? 'application/json' : 'application/octet-stream');
+        if (format !== 'preview.json') response.setHeader('Content-Disposition', `attachment; filename="printlab-part.${format}"`);
+        return await pipeline(Readable.fromWeb(found.stream), response);
+      }
+      const id = params.get('id');
+      if (id) {
+        if (!isId(id)) return json(400, { error: 'Invalid chat.' });
+        return json(200, { chat: (await store.read(chatPath(id)))?.data ?? null });
+      }
+      const result = await store.paths('printlab/chats/', params.get('cursor') || undefined);
+      return json(200, { ids: result.paths.map(path => path.slice('printlab/chats/'.length, -5)), cursor: result.cursor });
+    }
+    if (request.method !== 'POST') return json(405, { error: 'Method unavailable.' });
+    if (request.headers.origin !== 'https://' + request.headers.host || !request.headers['content-type']?.startsWith('application/json')) return json(403, { error: 'Open PrintLab directly and retry.' });
+    const { action } = request.body ?? {};
+    if (action === 'save') return json(200, { chat: await saveChat(store, readWorkspaceChat(request.body.chat)) });
+    if (action === 'resume') return json(200, { chat: await resumeBuild(store, enqueue, request.body.chatId, request.body.id) });
+    if (action === 'start') return json(202, { chat: await startBuild(store, enqueue, request.body) });
+    return json(400, { error: 'Unknown workspace action.' });
+  } catch (error) {
+    if (response.headersSent) return response.destroy(error);
+    console.warn(JSON.stringify({ event: 'printlab.workspace.failed', action: request.body?.action, kind: error?.name }));
+    const known = /^(This chat |Invalid build ID|Add a description|Choose a |Grid spacing|The existing design)/.test(error?.message);
+    return json(known ? 409 : 503, { error: known ? error.message : 'PrintLab could not save or load the cloud workspace. Please retry.' });
+  }
+}
+
+export default handleWorkspace;

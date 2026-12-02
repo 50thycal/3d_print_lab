@@ -195,6 +195,7 @@ export function subscriptionUI({ onChange }) {
   return {
     open: () => refresh(),
     connected: () => Boolean(state.connected),
+    preferences: stage => ({ model: modelFields[stage]?.value || null, effort: effortFields[stage]?.value || null }),
     planningEnabled: () => workflow.value !== 'single',
     compile: (design, featureIndex) => api('compile', { design, featureIndex }),
     generate: async (input, onProgress) => {
