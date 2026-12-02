@@ -1,5 +1,6 @@
 import Module from 'manifold-3d';
 import { axes, validateDesign } from './spec.js';
+import { checkDimensions } from './dimension-checks.js';
 
 let kernel;
 function getKernel(wasmUrl) {
@@ -21,7 +22,7 @@ function primitive(Manifold, { kind, size }) {
   }
 }
 
-export async function buildModel(input, wasmUrl) {
+export async function buildModel(input, wasmUrl, checks = []) {
   const design = validateDesign(input);
   if (!design.features.length) throw new Error(design.summary);
   const Manifold = await getKernel(wasmUrl);
@@ -63,7 +64,14 @@ export async function buildModel(input, wasmUrl) {
       const start = mesh.triVerts[i] * mesh.numProp;
       positions.set(mesh.vertProperties.subarray(start, start + 3), i * 3);
     }
-    return { design, dimensions, origin, volume: model.volume(), triangles: positions.length / 9, positions };
+    const result = { design, dimensions, origin, volume: model.volume(), triangles: positions.length / 9, positions };
+    if (checks.length) result.dimensionReport = checkDimensions(checks, result, (lower, upper) => {
+      const size = upper.map((value, i) => value - lower[i]);
+      if (size.some(value => value <= 0)) return true;
+      const probe = keep(keep(Manifold.cube(size)).translate(lower));
+      return keep(model.intersect(probe)).volume() > 0.0001;
+    });
+    return result;
   } finally {
     for (const object of allocated.reverse()) object.delete();
   }

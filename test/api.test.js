@@ -72,7 +72,7 @@ test('keeps a shelving clarification as a chat turn and supplies it on follow-up
   const result = await createDesign({ description: 'Start with the corner connector.', conversation, previous: bracket },
     key, (_, options) => {
       const body = JSON.parse(options.body);
-      assert.deepEqual(body.text.format.schema.required, ['reply', 'design', 'choices']);
+      assert.deepEqual(body.text.format.schema.required, ['reply', 'design', 'choices', 'checks']);
       const brief = JSON.parse(body.input[0].content[0].text);
       assert.deepEqual(brief.conversation, conversation);
       assert.deepEqual(brief.currentDesign, bracket);

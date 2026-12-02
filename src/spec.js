@@ -5,6 +5,47 @@ const vector = {
   type: 'object', additionalProperties: false, required: axes,
   properties: { x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' } },
 };
+const directions = ['+x', '-x', '+y', '-y', '+z', '-z'];
+const validLength = value => Number.isFinite(value) && value >= 0.2 && value <= 500;
+
+export function readDimensionChecks(input) {
+  if (!Array.isArray(input)) return [];
+  const checks = [];
+  for (const item of input.slice(0, 12)) {
+    if (typeof item?.label !== 'string' || !item.label.trim() || item.label.length > 70) continue;
+    const label = item.label.trim();
+    if (item.kind === 'overall' && axes.includes(item.axis) && validLength(item.target)) {
+      if (!checks.some(check => check.kind === 'overall' && check.axis === item.axis)) {
+        checks.push({ kind: 'overall', label, axis: item.axis, target: item.target });
+      }
+    }
+    if (item.kind !== 'socket' || !directions.includes(item.direction) ||
+        ![item.width, item.height, item.depth].every(validLength) ||
+        !axes.every(axis => Number.isFinite(item.mouth?.[axis]) && Math.abs(item.mouth[axis]) <= 750)) continue;
+    const mouth = Object.fromEntries(axes.map(axis => [axis, item.mouth[axis]]));
+    checks.push({ kind: 'socket', label, direction: item.direction, mouth, width: item.width, height: item.height, depth: item.depth });
+  }
+  return checks;
+}
+
+const numeric = { type: 'number' };
+const dimensionCheck = {
+  anyOf: [
+    {
+      type: 'object', additionalProperties: false, required: ['kind', 'label', 'axis', 'target'],
+      properties: { kind: { type: 'string', enum: ['overall'] }, label: text, axis: { type: 'string', enum: axes }, target: numeric },
+    },
+    {
+      type: 'object', additionalProperties: false,
+      required: ['kind', 'label', 'direction', 'mouth', 'width', 'height', 'depth'],
+      properties: {
+        kind: { type: 'string', enum: ['socket'] }, label: text, direction: { type: 'string', enum: directions },
+        mouth: vector, width: numeric, height: numeric, depth: numeric,
+      },
+    },
+  ],
+};
+
 const operation = {
   type: 'object', additionalProperties: false,
   required: ['label', 'kind', 'action', 'size', 'center', 'rotation'],
@@ -27,11 +68,12 @@ export const designSchema = {
 
 export const chatSchema = {
   type: 'object', additionalProperties: false,
-  required: ['reply', 'design', 'choices'],
+  required: ['reply', 'design', 'choices', 'checks'],
   properties: {
     reply: text,
     design: { anyOf: [designSchema, { type: 'null' }] },
     choices: { type: 'array', items: text },
+    checks: { type: 'array', items: dimensionCheck },
   },
 };
 
@@ -45,6 +87,7 @@ export const chatInstructions = `${geometryInstructions}
 You are PrintLab's design partner in an ongoing chat. Treat the supplied conversation as prior dialogue and the latest message as the current request. The currentDesign field is the authoritative geometry; past replies can describe older versions. Keep track of earlier requirements, corrections, and decisions. Reply directly in plain conversational language, usually under 100 words. You may discuss options or answer questions without changing the model.
 If there is too little information to model the right part, still move the project forward: acknowledge the goal, suggest a sensible first part or choice, and ask one or two focused questions that would unlock the next step. For a modular shelving system, start by finding out which joint or first connector to prototype and what material or stock dimensions it mates with. Avoid asking again for information that was already provided. If the user asks for a reasonable first-pass prototype, use labeled, reviewable assumptions where appropriate. Treat fit prototypes as provisional and avoid promising load capacity, mechanical strength, or physical fit. Explain any real limitation and suggest a safe next step.
 Before proposing a design or revision, check that it matches the requested purpose, dimensions, mating features and earlier decisions. Distinguish what the geometry represents from what requires a test print or physical measurement. When practical, suggest the smallest useful fit test.
+In checks, capture up to 12 independently measurable targets derived from the current brief or user-confirmed history. Extract explicit overall dimensions by axis and blind rectangular socket dimensions when the opening, depth, and arrangement were specified, including clearances or first-pass targets the user explicitly asked you to choose. Emit one check per required socket, including opposing and perpendicular sockets in a T. Each socket must have its own label, proposed mouth center in unshifted design coordinates (exact exterior face), and outward axis direction. For X-facing sockets width is along Y and height is along Z. For Y-facing sockets width is along X and height is along Z. For vertical sockets width is along X and height is along Y. Leave checks empty for unsupported or unknown targets, and explain which fit dimensions still need confirmation. Derive targets from the brief before designing. Never read target values back from your generated geometry or change targets just to match it. With a repair object, correct only the reported failures in the supplied candidate (or build it from the original brief if candidate is null), keep existing good features and all supplied checks exactly as given, and return a complete corrected design. The app measures the built solid independently. Do not claim that its checks passed.
 Always provide two or three distinct, concise choices phrased as messages the user can send as written. Make them specific to the current decision. For example, let the user pick a joint, ask which dimensions to measure, or request a quick fit prototype with stated assumptions. Never present invented measurements as user-confirmed or suggest choices that conflict with the brief or the limitations in your reply.
 Set design to null when discussing, clarifying, or unable to produce suitable geometry. Never send an empty feature list as a model. When creating or revising a preview, give a complete design in design and briefly explain what you modeled or changed in reply.`;
 
@@ -126,6 +169,7 @@ export function readChatReply(value) {
 export function finishChatTurn(value, input) {
   const result = readChatReply(value);
   if (result.design) result.design = checkPhotoScale(result.design, input);
+  if (Array.isArray(value?.checks)) result.checks = readDimensionChecks(value.checks);
   return result;
 }
 
@@ -160,13 +204,14 @@ export function readModelId(value) {
   return typeof value === 'string' && /^[A-Za-z0-9._-]{1,100}$/.test(value) ? value : null;
 }
 
-export function designPrompt({ description, measurement, image, previous, conversation = [], photoGrid }) {
+export function designPrompt({ description, measurement, image, previous, conversation = [], photoGrid, repair }) {
   return JSON.stringify({
     description: description || (image ? 'Use this photo as a design reference.' : 'Use the supplied measurements.'),
     knownMeasurements: measurement || null,
     referencePhoto: Boolean(image),
     ...(image && photoGrid && { referenceGrid: { squareSizeMm: 25.4, guidance: photoGridInstructions } }),
     currentDesign: previous || null,
+    ...(repair && { repair }),
     conversation,
   });
 }

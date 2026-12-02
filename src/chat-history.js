@@ -20,10 +20,13 @@ export function chatTitle(chat) {
   return title.length > 58 ? title.slice(0, 57) + '…' : title;
 }
 
-export function addVersion(chat, design) {
+export function addVersion(chat, design, dimensionReport) {
   const current = chat.versions[chat.selected];
-  if (current && JSON.stringify(current.design) === JSON.stringify(design)) return chat.selected;
-  chat.versions.push({ design, parent: chat.selected });
+  if (current && JSON.stringify(current.design) === JSON.stringify(design)) {
+    if (dimensionReport?.length) current.dimensionReport = dimensionReport;
+    return chat.selected;
+  }
+  chat.versions.push({ design, parent: chat.selected, ...(dimensionReport?.length && { dimensionReport }) });
   chat.selected = chat.versions.length - 1;
   return chat.selected;
 }

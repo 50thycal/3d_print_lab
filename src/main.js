@@ -2,6 +2,7 @@ import wasmUrl from '@cad-wasm?url';
 import './style.css';
 import { axes, bracket, bracketDescription, checkPhotoScale, portablePrompt, readChatHistory, readChatReply, replyChoices, validateDesign } from './spec.js';
 import { buildModel, encodeSTL } from './geometry.js';
+import { runDesignTurn } from './design-turn.js';
 import { createViewer } from './viewer.js';
 import { subscriptionUI } from './subscription.js';
 import { addVersion, chatTitle, exportWorkspace, loadWorkspace, newChat, saveWorkspace } from './chat-history.js';
@@ -33,6 +34,15 @@ function renderConversation() {
     const message = document.createElement('p');
     message.textContent = turn.text;
     item.append(sender, message);
+    if (Array.isArray(turn.issues) && turn.issues.length) {
+      const issues = document.createElement('ul');
+      for (const issue of turn.issues) {
+        const line = document.createElement('li');
+        line.textContent = issue;
+        issues.append(line);
+      }
+      item.append(issues);
+    }
     if (turn.role === 'assistant' && typeof turn.model === 'string') {
       const tag = document.createElement('small');
       tag.className = 'chat-model';
@@ -218,6 +228,17 @@ function showModel(preserveView = false) {
   $('model-check').textContent = 'One connected solid · ' + triangles.toLocaleString() + ' triangles';
   $('model-summary').textContent = design.summary;
   $('model-check').title = design.summary;
+  const report = chat?.versions[chat.selected]?.dimensionReport ?? [];
+  $('dimension-report').hidden = !report.length;
+  $('dimension-report-rows').replaceChildren(...report.map(({ label, target, actual }) => {
+    const row = document.createElement('tr');
+    for (const value of [label, target, actual]) {
+      const cell = document.createElement('td');
+      cell.textContent = value;
+      row.append(cell);
+    }
+    return row;
+  }));
   $('review').hidden = !design.needsReview;
   $('confirm-dimensions').checked = false;
   $('assumptions').replaceChildren(...design.assumptions.map(text => {
@@ -273,7 +294,7 @@ async function openChat(next) {
 function installModel(candidate) {
   const previous = model;
   const previousIndex = chat.selected;
-  const next = addVersion(chat, candidate.design);
+  const next = addVersion(chat, candidate.design, candidate.dimensionReport);
   if (previousIndex !== next) {
     compared = comparison && previousIndex >= 0 ? previousIndex : -1;
     comparison = compared >= 0 ? previous : null;
@@ -449,49 +470,55 @@ $('design-form').addEventListener('submit', event => {
     conversation = [...earlier, turn];
     renderConversation();
     let activeModel = null;
-    const progress = message => status(formStatus, activeModel ? `${message} · ${activeModel}` : message);
-    progress(withSubscription ? 'Connecting to ChatGPT…' : 'Waiting for GPT-5.4 mini to reply…');
-    let payload;
-    try {
+    const progress = (message, modelId) => {
+      if (modelId) activeModel = modelId;
+      status(formStatus, activeModel ? `${message} · ${activeModel}` : message);
+    };
+    const generate = async request => {
+      const prefix = request.repair ? 'Repair pass · ' : '';
+      activeModel = null;
       if (withSubscription) {
         let label = 'Connecting to ChatGPT…';
-        payload = await subscription.generate(input, (phase, modelId) => {
-          if (phase === 'model' && typeof modelId === 'string') activeModel = modelId;
+        progress(prefix + label);
+        return subscription.generate(request, (phase, modelId) => {
           label = {
             waiting: 'Waiting for ChatGPT to respond…',
             reasoning: 'ChatGPT is reasoning through your request…',
             replying: 'ChatGPT is preparing its reply…',
           }[phase] ?? label;
-          progress(label);
+          progress(prefix + label, phase === 'model' ? modelId : null);
         });
-      } else {
-        const response = await fetch('/api/design', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
-          body: JSON.stringify(input),
-        });
-        try { payload = await response.json(); } catch { throw new Error('The design service did not respond. Try again.'); }
-        if (!response.ok) throw new Error(payload.error || 'The design service could not complete the request.');
       }
-      const result = readChatReply(payload);
-      const submittedText = input.description;
-      if (description.value.trim() === submittedText) description.value = '';
-      const reply = { role: 'assistant', text: result.reply, choices: result.choices };
-      if (typeof payload.model === 'string') reply.model = activeModel = payload.model;
-      let previewError;
-      if (result.design) {
-        try {
-          progress('Building and checking the 3D preview…');
-          // Yield to the browser so the status can paint before the CAD operation.
+      progress(prefix + 'Waiting for GPT-5.4 mini to reply…');
+      const response = await fetch('/api/design', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
+        body: JSON.stringify(request),
+      });
+      let payload;
+      try { payload = await response.json(); }
+      catch { throw new Error('The design service did not respond. Try again.'); }
+      if (!response.ok) throw new Error(payload.error || 'The design service could not complete the request.');
+      return payload;
+    };
+    try {
+      const result = await runDesignTurn(input, {
+        generate, progress,
+        build: async (design, checks) => {
+          // Let the status paint before building geometry.
           await new Promise(resolve => setTimeout(resolve, 40));
-          reply.version = installModel(await buildModel(result.design, wasmUrl));
-        } catch (error) {
-          previewError = 'The preview could not update. ' + error.message + ' You can ask PrintLab to adjust the design.';
-        }
-      }
+          return buildModel(design, wasmUrl, checks);
+        },
+      });
+      if (description.value.trim() === input.description) description.value = '';
+      const reply = { role: 'assistant', text: result.reply.reply, choices: result.reply.choices };
+      if (result.repaired) reply.text += '\n\nPrintLab corrected the geometry after the first check.';
+      if (result.modelId) reply.model = result.modelId;
+      if (result.issues) reply.issues = result.issues;
+      if (result.candidate) reply.version = installModel(result.candidate);
       chat.updated = Date.now();
       saveConversation([...earlier, turn, reply]);
-      status(formStatus, previewError, Boolean(previewError));
+      status(formStatus);
     } catch (error) {
       conversation = earlier;
       renderConversation();

@@ -1,7 +1,7 @@
-import { readChatHistory, readModelId, validateDesign } from './spec.js';
+import { readChatHistory, readDimensionChecks, readModelId, validateDesign } from './spec.js';
 
 export function readDesignInput(body) {
-  const { description = '', measurement = '', image = null, previous = null, conversation = [], model = null, photoGrid = false } = body ?? {};
+  const { description = '', measurement = '', image = null, previous = null, conversation = [], model = null, photoGrid = false, repair = null } = body ?? {};
   if (typeof description !== 'string' || description.length > 4000 ||
       typeof measurement !== 'string' || measurement.length > 500 ||
       (!description.trim() && !measurement.trim() && !image)) {
@@ -15,8 +15,17 @@ export function readDesignInput(body) {
     throw new Error('Choose a valid model in AI settings.');
   }
   const history = readChatHistory(conversation);
+  if (repair !== null && (!Array.isArray(repair?.issues) || repair.issues.length < 1 || repair.issues.length > 12 ||
+      repair.issues.some(issue => typeof issue !== 'string' || !issue.trim() || issue.length > 320))) {
+    throw new Error('Could not read the failed dimension checks.');
+  }
   try {
-    return { description, measurement, image, previous: previous ? validateDesign(previous) : null, conversation: history, model, photoGrid: Boolean(image && photoGrid === true) };
+    const repairInput = repair && {
+      candidate: repair.candidate ? validateDesign(repair.candidate) : null,
+      issues: repair.issues,
+      checks: readDimensionChecks(repair.checks),
+    };
+    return { description, measurement, image, previous: previous ? validateDesign(previous) : null, conversation: history, model, photoGrid: Boolean(image && photoGrid === true), repair: repairInput };
   } catch {
     throw new Error('The existing design could not be read. Start a new design or load another revision.');
   }

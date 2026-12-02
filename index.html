@@ -111,6 +111,14 @@
           </div>
           <button class="button download" type="button" id="export-stl" disabled>Download STL <span aria-hidden="true">↓</span></button>
         </div>
+        <div class="dimension-comparison" id="dimension-report" hidden>
+          <table>
+            <caption>Dimension checks passed</caption>
+            <thead><tr><th scope="col">Feature</th><th scope="col">Target</th><th scope="col">Measured</th></tr></thead>
+            <tbody id="dimension-report-rows"></tbody>
+          </table>
+          <p class="field-note">Socket dimensions are opening width × height × depth. Check fit on the physical part.</p>
+        </div>
         <div class="dimension-comparison" id="dimension-comparison" hidden>
           <table>
             <caption>Overall dimensions (mm)</caption>
