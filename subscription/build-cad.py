@@ -48,6 +48,10 @@ def place(op, label):
         raise ValueError(f"{label} could not form geometry. {hint}") from None
 
 
+class EmptySolidError(ValueError):
+    pass
+
+
 def apply_operation(before, shape, cut, label, connected_detail):
     if before is None:
         if shape.isValid() and shape.Volume() > 0:
@@ -56,11 +60,14 @@ def apply_operation(before, shape, cut, label, connected_detail):
     for tolerance in (None, 0.005):
         try:
             result = before.cut(shape, tol=tolerance) if cut else before.fuse(shape, tol=tolerance)
-            change = abs(result.Volume() - before.Volume())
+            volume = result.Volume()
+            change = abs(volume - before.Volume())
             valid = result.isValid()
             connected = not connected_detail or len(result.Solids()) == len(before.Solids())
         except Exception:
             continue
+        if cut and volume <= 1e-8:
+            raise EmptySolidError(f"{label} removed the entire part. Limit the cut to the intended area or omit it if it is decorative.")
         if change < 0.00001:
             hint = "Move the cut into existing material." if cut else "Move the feature so some of it extends beyond the existing surface."
             raise ValueError(f"{label} did not change the solid. {hint}")
@@ -128,7 +135,8 @@ def main(input_path, output_path, selected=""):
         data = {suffix: base64.b64encode(file.read_bytes()).decode() for suffix, file in files}
         result = {"status": 200, "payload": {**data, "dimensions": dimensions, "origin": origin, "volume": solid.Volume(), "solidCount": count, "omittedOperations": omitted}}
     except ValueError as error:
-        result = {"status": 422, "payload": {"error": str(error)}}
+        code = "empty_solid" if isinstance(error, EmptySolidError) else "invalid_geometry"
+        result = {"status": 422, "payload": {"error": str(error), "code": code}}
     output.write_text(json.dumps(result))
 
 

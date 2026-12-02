@@ -3,9 +3,10 @@ import { sandboxRequest } from '../subscription/sandbox.js';
 import { handleSubscription } from '../subscription/access.js';
 import { readModelId } from '../src/spec.js';
 
-export default async function handler(request, response) {
+export async function handleSubscriptionHttp(request, response, {
+  secret = process.env.PRINTLAB_OWNER_CODE, call = sandboxRequest, compile = compileCad,
+} = {}) {
   response.setHeader('Cache-Control', 'no-store');
-  const secret = process.env.PRINTLAB_OWNER_CODE;
   const started = Date.now();
   let streaming = false;
   const send = event => response.write(JSON.stringify(event) + '\n');
@@ -29,7 +30,7 @@ export default async function handler(request, response) {
     send({ phase, model });
   };
   const result = await handleSubscription(request, {
-    secret: secret?.length >= 24 ? secret : undefined, call: sandboxRequest, compile: compileCad, onProgress,
+    secret: secret?.length >= 24 ? secret : undefined, call, compile, onProgress,
   });
   if (request.method === 'POST' && request.body?.action === 'generate' && (result.status === 200 || reportedModel)) {
     log('finished', {
@@ -37,10 +38,21 @@ export default async function handler(request, response) {
       code: ['model_timeout', 'usage_limit', 'model_failed', 'invalid_design_output'].includes(result.payload?.code) ? result.payload.code : undefined,
     });
   }
+  if (request.method === 'POST' && request.body?.action === 'compile' && [200, 422, 503].includes(result.status)) {
+    const { code } = result.payload;
+    console.info(JSON.stringify({
+      event: 'printlab.cad.finished', status: result.status, durationMs: Date.now() - started,
+      code: ['empty_solid', 'invalid_geometry', 'compile_timeout'].includes(code) ? code : undefined,
+    }));
+  }
   if (streaming) {
     send({ result });
     return response.end();
   }
   if (result.setCookie) response.setHeader('Set-Cookie', result.setCookie);
   return response.status(result.status).json(result.payload);
+}
+
+export default function handler(request, response) {
+  return handleSubscriptionHttp(request, response);
 }

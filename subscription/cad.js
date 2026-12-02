@@ -42,7 +42,7 @@ export async function compileCad(design, selected) {
       cmd: 'timeout', args: ['65', 'python', script, input, output, selected === null || selected === undefined ? '' : String(selected)],
       env: { PYTHONPATH: posix.join(root, 'packages') },
     });
-    if (run.exitCode === 124) return { status: 422, payload: { error: 'The CAD build took too long. Simplify the design.' } };
+    if (run.exitCode === 124) return { status: 422, payload: { error: 'The CAD build took too long. Simplify the design.', code: 'compile_timeout' } };
     if (run.exitCode !== 0) throw new Error('The CAD worker could not build this design.');
     const result = await sandbox.readFileToBuffer({ path: output });
     return JSON.parse(result.toString('utf8'));

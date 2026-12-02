@@ -1,0 +1,157 @@
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:https';
+import { tmpdir } from 'node:os';
+import { extname, join, resolve, sep } from 'node:path';
+import { promisify } from 'node:util';
+import { chromium } from 'playwright';
+import { handleSubscriptionHttp } from '../api/subscription.js';
+import { finishChatTurn } from '../src/spec.js';
+
+const run = promisify(execFile);
+const secret = 'printlab-e2e-local-owner-secret';
+const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAABlBMVEUAAAD///+l2Z/dAAAACklEQVQI12NgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==', 'base64');
+const vector = (x, y, z) => ({ x, y, z });
+const atOrigin = { action: 'add', position: vector(0, 0, 0), rotation: vector(0, 0, 0) };
+const part = {
+  engine: 'cadquery', layout: 'single', name: 'Curved concept', summary: 'A curved token prototype.',
+  needsReview: true, assumptions: ['Dimensions are provisional.'],
+  operations: [{ ...atOrigin, kind: 'sweep', label: 'Curved body', radius: 3, points: [
+    vector(-8, -1, 3), vector(-3, 2, 3), vector(4, 1, 3), vector(9, -1, 3),
+  ] }],
+};
+const badCut = {
+  ...atOrigin, action: 'cut', kind: 'box', label: 'Flatten underside',
+  position: vector(0, 0, 3), size: vector(40, 20, 20),
+};
+const buriedEye = {
+  ...atOrigin, optional: true, kind: 'sphere', label: 'Hidden eye',
+  position: vector(-3, 2, 3), radius: 0.4,
+};
+const compiled = [];
+const requests = [];
+
+async function compile(design, selected) {
+  const folder = await mkdtemp(join(tmpdir(), 'printlab-e2e-cad-'));
+  try {
+    const input = join(folder, 'input.json');
+    const output = join(folder, 'output.json');
+    await writeFile(input, JSON.stringify(design));
+    await run(process.env.PRINTLAB_PYTHON || 'python3', [
+      'subscription/build-cad.py', input, output, selected === null ? '' : String(selected),
+    ], { timeout: 65_000 });
+    const result = JSON.parse(await readFile(output, 'utf8'));
+    compiled.push({ status: result.status, code: result.payload.code, count: result.payload.solidCount });
+    return result;
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
+async function fakeModel(action, input, progress) {
+  if (action === 'status') return { status: 200, payload: { connected: true, models: [] } };
+  assert.equal(action, 'generate');
+  assert.equal(input.prototype, true);
+  assert.equal(input.photoGridMm, 12.7);
+  assert.match(input.image, /^data:image\/jpeg;base64,/);
+  requests.push(input);
+  const model = input.stage === 'plan' ? 'test-planner' : 'test-builder';
+  progress('model', model);
+  if (input.stage === 'plan') return { status: 200, payload: { model, plan: 'Create a curved body.' } };
+  const operations = !input.repair || input.description.startsWith('Fail')
+    ? [...part.operations, badCut] : [...part.operations, buriedEye];
+  if (input.repair) assert.match(input.repair.issues[0], /Flatten underside.*removed the entire part/);
+  return {
+    status: 200,
+    payload: { ...finishChatTurn({ reply: 'Here is the concept.', design: { ...part, operations } }, input), model },
+  };
+}
+
+const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm' };
+const dist = resolve('dist');
+async function serve(request, response) {
+  const pathname = new URL(request.url, 'https://localhost').pathname;
+  if (pathname === '/api/subscription') {
+    const chunks = [];
+    for await (const chunk of request) chunks.push(chunk);
+    if (chunks.length) request.body = JSON.parse(Buffer.concat(chunks).toString());
+    response.status = status => { response.statusCode = status; return response; };
+    response.json = payload => {
+      response.setHeader('Content-Type', 'application/json');
+      return response.end(JSON.stringify(payload));
+    };
+    return handleSubscriptionHttp(request, response, { secret, call: fakeModel, compile });
+  }
+  const filename = resolve(dist, '.' + (pathname === '/' ? '/index.html' : pathname));
+  if (!filename.startsWith(dist + sep)) return response.writeHead(404).end();
+  try {
+    const file = await readFile(filename);
+    response.writeHead(200, { 'Content-Type': mime[extname(filename)] ?? 'application/octet-stream' }).end(file);
+  } catch {
+    response.writeHead(404).end();
+  }
+}
+
+const temporary = await mkdtemp(join(tmpdir(), 'printlab-e2e-tls-'));
+let server;
+let browser;
+try {
+  const key = join(temporary, 'key.pem');
+  const cert = join(temporary, 'cert.pem');
+  await run('openssl', ['req', '-x509', '-nodes', '-days', '1', '-newkey', 'rsa:2048', '-subj', '/CN=localhost', '-keyout', key, '-out', cert]);
+  server = createServer({ key: await readFile(key), cert: await readFile(cert) }, (req, res) => {
+    serve(req, res).catch(error => {
+      console.error(error);
+      res.writeHead(500).end();
+    });
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const origin = 'https://127.0.0.1:' + server.address().port;
+  browser = await chromium.launch({
+    executablePath: process.env.PRINTLAB_CHROMIUM,
+    args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
+  });
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, ignoreHTTPSErrors: true });
+  await page.goto(origin);
+  await page.locator('#open-settings').click();
+  await page.locator('#owner-code').fill(secret);
+  await page.getByRole('button', { name: 'Unlock this browser' }).click();
+  await page.waitForFunction(() => document.getElementById('open-settings').classList.contains('connected'));
+  await page.locator('button[data-close="settings"]').click();
+  await page.locator('#prototype-mode').check();
+  await page.locator('#chat-attachments summary').click();
+  await page.locator('#photo').setInputFiles({ name: 'reference.png', mimeType: 'image/png', buffer: photo });
+  await page.locator('#photo-preview').waitFor();
+  await page.locator('#photo-on-grid').check();
+  await page.locator('#grid-unit').selectOption('in');
+  await page.locator('#grid-size').fill('0.5');
+
+  await page.locator('#description').fill('Repair my curved prototype.');
+  await page.locator('#generate').click();
+  await page.getByText(/leaves out these optional details.*Hidden eye/i).waitFor({ timeout: 60_000 });
+  assert.equal(await page.locator('#preview-name').textContent(), part.name);
+  assert.equal(await page.locator('#export-stl').isDisabled(), true);
+  assert.equal(await page.locator('#viewport canvas').count(), 1);
+  assert.deepEqual(compiled, [
+    { status: 422, code: 'empty_solid', count: undefined },
+    { status: 200, code: undefined, count: 1 },
+  ]);
+
+  await page.locator('#description').fill('Fail both attempts while keeping my last model.');
+  await page.locator('#generate').click();
+  await page.getByText(/Flatten underside.*removed the entire part/).waitFor({ timeout: 60_000 });
+  assert.equal(await page.locator('#preview-name').textContent(), part.name);
+  assert.equal(requests.filter(input => input.repair).length, 2);
+  assert.equal(compiled.filter(result => result.code === 'empty_solid').length, 3);
+  await page.reload();
+  await page.waitForFunction(name => document.getElementById('preview-name').textContent === name, part.name);
+  assert.equal(await page.locator('#export-stl').isDisabled(), true);
+  console.log('PASS: mobile owner sign-in, photo and scale, planning, real CadQuery compile, one repair, visible preview, failed-repair fallback, and reload.');
+} finally {
+  await browser?.close();
+  server?.close();
+  await rm(temporary, { recursive: true, force: true });
+}

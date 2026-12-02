@@ -28,6 +28,10 @@ npm run build
 
 Vercel serves the Vite app. The browser builds the validated feature model with Manifold and renders it with Three.js. The optional `/api/design` function forwards a caller-provided API key only to OpenAI. When a ChatGPT subscription is connected, generation uses the separate subscription route and does not switch to API billing on errors.
 
+### CAD browser regression
+
+Run `npm run test:e2e` with OpenSSL, Python with `cadquery==2.7.0`, and Chromium installed via `npx playwright install chromium`. You can point to local executables with `PRINTLAB_PYTHON` and `PRINTLAB_CHROMIUM`. The test runs over loopback HTTPS, exercises the owner session and upload, and uses the real CadQuery compiler with repeatable AI responses. It covers successful repair, a failed second attempt, and reopening the last valid preview.
+
 ## Vercel subscription setup
 
 1. Define a high-entropy `PRINTLAB_OWNER_CODE` (at least 24 characters) in the Vercel project's Production environment and deploy. Keep its value private. Rotating it invalidates existing owner-browser sessions.
@@ -35,4 +39,3 @@ Vercel serves the Vite app. The browser builds the validated feature model with 
 3. Return to PrintLab. Once it shows the account as connected, **Send** uses the signed-in ChatGPT plan.
 
 The single-owner subscription route starts a private, named Vercel Sandbox only after browser authorization. It launches the pinned official Codex App Server over stdio. Codex manages and refreshes its credentials in the sandbox, whose private filesystem persists between sessions. PrintLab never reads those credentials or forwards them as API tokens. There are no exposed sandbox ports, and each design uses an ephemeral read-only thread. As with any Codex session, plan/credit limits still apply. The public sample and manual export still work without authentication. See [Codex App Server](https://learn.chatgpt.com/docs/app-server) and [Vercel Sandbox](https://vercel.com/docs/sandbox).
-
