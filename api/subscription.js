@@ -32,7 +32,7 @@ export async function handleSubscriptionHttp(request, response, {
   const result = await handleSubscription(request, {
     secret: secret?.length >= 24 ? secret : undefined, call, compile, onProgress,
   });
-  if (request.method === 'POST' && request.body?.action === 'generate' && (result.status === 200 || reportedModel)) {
+  if (request.method === 'POST' && request.body?.action === 'generate' && (result.status === 200 || result.status === 400 || reportedModel)) {
     log('finished', {
       status: result.status, model: readModelId(result.payload?.model) ?? reportedModel, durationMs: Date.now() - started,
       code: ['model_timeout', 'usage_limit', 'model_failed', 'invalid_design_output'].includes(result.payload?.code) ? result.payload.code : undefined,

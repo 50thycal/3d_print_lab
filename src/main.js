@@ -1,6 +1,6 @@
 import wasmUrl from '@cad-wasm?url';
 import './style.css';
-import { axes, bracket, bracketDescription, checkPhotoScale, portablePrompt, readChatHistory, readChatReply, readDimensionChecks, replyChoices, validateDesign } from './spec.js';
+import { axes, bracket, bracketDescription, checkPhotoScale, portablePrompt, readChatHistory, readDimensionChecks, replyChoices, validateDesign } from './spec.js';
 import { buildModel, encodeSTL } from './geometry.js';
 import { buildCadPreview, decodeFile, readCadMesh } from './cad-preview.js';
 import { runDesignTurn } from './design-turn.js';
@@ -581,7 +581,7 @@ $('design-form').addEventListener('submit', event => {
       let payload;
       try { payload = await response.json(); }
       catch { throw new Error('The design service did not respond. Try again.'); }
-      if (!response.ok) throw new Error(payload.error || 'The design service could not complete the request.');
+      if (!response.ok) throw Object.assign(new Error(payload.error || 'The design service could not complete the request.'), { code: payload.code });
       return payload;
     };
     try {
@@ -589,23 +589,23 @@ $('design-form').addEventListener('submit', event => {
       let plannedChecks = [];
       if (withSubscription && input.stage === 'build') input.advanced = true;
       if (input.advanced && subscription.planningEnabled()) {
-        const proposal = await generate({ ...input, stage: 'plan' });
-        if (typeof proposal.plan === 'string') {
+        let proposal;
+        try { proposal = await generate({ ...input, stage: 'plan' }); }
+        catch (error) {
+          if (error.code !== 'model_timeout') throw error;
+          progress('Planning timed out. Starting a direct CAD build…');
+        }
+        if (typeof proposal?.plan === 'string') {
           input.plan = proposal.plan;
           planningModel = proposal.model;
           plannedChecks = readDimensionChecks(proposal.checks);
         }
       }
-      const result = await runDesignTurn(input, {
+      const result = await runDesignTurn({ ...input, plannedChecks }, {
         generate: async request => {
           const response = await generate(request);
           if (input.stage === 'discuss') return { ...response, design: null };
-          const reply = readChatReply(response);
-          return {
-            ...response,
-            design: reply.design && input.prototype ? { ...reply.design, concept: true, needsReview: true } : reply.design,
-            checks: plannedChecks.length ? plannedChecks : response.checks,
-          };
+          return { ...response, checks: plannedChecks.length ? plannedChecks : response.checks };
         }, progress,
         build: async (design, checks) => {
           // Let the status paint before building geometry.

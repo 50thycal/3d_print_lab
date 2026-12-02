@@ -1,9 +1,13 @@
 const $ = id => document.getElementById(id);
 
+function generationError(data, fallback) {
+  return Object.assign(new Error(data?.error || fallback), { code: data?.code });
+}
+
 async function readGeneration(response, onProgress) {
   if (!response.body || !response.headers.get('Content-Type')?.includes('application/x-ndjson')) {
     const data = await response.json().catch(() => null);
-    if (!response.ok || !data) throw new Error(data?.error || 'The ChatGPT worker did not respond.');
+    if (!response.ok || !data) throw generationError(data, 'The ChatGPT worker did not respond.');
     return data;
   }
   const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -20,7 +24,7 @@ async function readGeneration(response, onProgress) {
         if (event.phase) onProgress(event.phase, event.model);
         if (event.result) {
           const { status, payload } = event.result;
-          if (status !== 200) throw new Error(payload?.error || 'ChatGPT could not complete the request.');
+          if (status !== 200) throw generationError(payload, 'ChatGPT could not complete the request.');
           return payload;
         }
       }
@@ -99,8 +103,15 @@ export function subscriptionUI({ onChange }) {
       body: JSON.stringify({ action, ...payload }),
     } : { credentials: 'same-origin', cache: 'no-store' };
     if (onProgress) options.headers.Accept = 'application/x-ndjson';
+    if (onProgress) {
+      try {
+        return await readGeneration(await fetch('/api/subscription', options), onProgress);
+      } catch (error) {
+        if (error instanceof TypeError) throw new Error('The connection to PrintLab dropped before the reply arrived. Your draft is still here.');
+        throw error;
+      }
+    }
     const response = await fetch('/api/subscription', options);
-    if (onProgress) return readGeneration(response, onProgress);
     const data = await response.json().catch(() => null);
     if (!response.ok || !data) throw new Error(data?.error || 'ChatGPT sign-in is temporarily unavailable.');
     return data;

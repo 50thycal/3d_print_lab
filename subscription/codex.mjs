@@ -203,7 +203,7 @@ export class Codex {
     if (input.image && selected && !selected.acceptsPhoto) {
       return [422, { error: 'This model does not accept photos. Choose Automatic or a photo-capable model in AI settings.' }];
     }
-    const desiredEffort = input.effort ?? (input.stage === 'plan' ? 'high' : input.stage === 'build' ? 'medium' : 'low');
+    const desiredEffort = input.effort ?? (input.repair && !input.repair.candidate ? 'low' : input.stage === 'plan' ? 'high' : input.stage === 'build' ? 'medium' : 'low');
     if (input.effort && chosen?.efforts.length && !chosen.efforts.includes(input.effort)) {
       return [422, { error: 'The selected model does not support that reasoning effort. Use its Automatic effort or choose another.' }];
     }
@@ -238,7 +238,10 @@ export class Codex {
         }
         return [200, { plan: raw.plan, checks: readDimensionChecks(raw.checks), model }];
       }
-      return [200, { ...finishChatTurn(raw, input), model }];
+      try { return [200, { ...finishChatTurn(raw, input), model }]; }
+      catch (error) {
+        return [422, { error: String(error.message).slice(0, 300), model, code: 'invalid_design_output' }];
+      }
     } finally {
       if (threadId && this.child) await this.rpc('thread/unsubscribe', { threadId }, 1500).catch(() => {});
       await rm(cwd, { recursive: true, force: true });

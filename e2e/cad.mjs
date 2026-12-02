@@ -55,7 +55,7 @@ async function fakeModel(action, input, progress) {
   if (action === 'status') return { status: 200, payload: { connected: true, models: [] } };
   assert.equal(action, 'generate');
   const longDesign = input.description === detailed.name ? detailed : input.description === patterned.name ? patterned : null;
-  if (!longDesign) {
+  if (!longDesign && !input.description.startsWith('Retry ')) {
     assert.equal(input.prototype, true);
     assert.equal(input.photoGridMm, 12.7);
     assert.match(input.image, /^data:image\/jpeg;base64,/);
@@ -64,6 +64,21 @@ async function fakeModel(action, input, progress) {
   const model = input.stage === 'plan' ? 'test-planner' : 'test-builder';
   progress('model', model);
   if (input.stage === 'plan') return { status: 200, payload: { model, plan: 'Create a curved body.' } };
+  const recovery = input.description === 'Retry timeout' || input.description === 'Retry invalid pattern';
+  if (recovery) {
+    if (!input.repair && input.description === 'Retry timeout') {
+      return { status: 504, payload: { model, code: 'model_timeout', error: 'ChatGPT timed out while preparing the design.' } };
+    }
+    if (!input.repair) {
+      const invalid = structuredClone(patterned);
+      invalid.operations[1].step.x = 0.5;
+      return { status: 200, payload: { model, reply: 'Pattern.', design: invalid } };
+    }
+    assert.equal(input.repair.candidate, null);
+    assert.match(input.repair.issues[0], input.description === 'Retry timeout' ? /timed out/ : /Operation 2.*Pattern spacing/);
+    const design = { ...part, name: 'Recovered: ' + input.description };
+    return { status: 200, payload: { ...finishChatTurn({ reply: 'Recovered concept.', design }, input), model } };
+  }
   if (longDesign) return {
     status: 200, payload: { ...finishChatTurn({ reply: 'Detail built.', design: longDesign }, input), model },
   };
@@ -169,6 +184,23 @@ try {
   assert.equal(literal.count, 1);
   assert.equal(pattern.count, 1);
   assert.ok(Math.abs(literal.volume - pattern.volume) < 0.001);
+
+  for (const description of ['Retry timeout', 'Retry invalid pattern']) {
+    await page.locator('#description').fill(description);
+    await page.locator('#generate').click();
+    await page.waitForFunction(name => document.getElementById('preview-name').textContent === name, 'Recovered: ' + description, { timeout: 60_000 });
+    assert.equal(requests.filter(input => input.description === description && input.repair).length, 1);
+  }
+  await page.route('**/api/subscription', async route => {
+    const request = route.request();
+    if (request.method() === 'POST' && request.postDataJSON().input?.description === 'Connection test') return route.abort('failed');
+    return route.continue();
+  });
+  await page.locator('#description').fill('Connection test');
+  await page.locator('#generate').click();
+  await page.getByText(/connection to PrintLab dropped/).waitFor();
+  assert.equal(await page.locator('#description').inputValue(), 'Connection test');
+  console.log('PASS: timeout recovery, rejected-pattern repair, and connection-loss draft retention.');
 
   console.log('PASS: 121 explicit CAD operations and their patterned equivalent reached the mobile preview.');
   console.log('PASS: mobile owner sign-in, photo and scale, planning, real CadQuery compile, one repair, visible preview, failed-repair fallback, and reload.');

@@ -109,6 +109,7 @@ export function turnInstructions(input) {
   return [
     chatInstructions,
     input.advanced && 'For explicitly requested sets of individual pieces, use the CadQuery plate layout. Its separate solids are valid. ' + cadInstructions,
+    input.repair && !input.repair.candidate && 'The first output was rejected or timed out. Return a complete first pass using compact patterns for repeated shapes. Address the specific failure and prioritize the distinctive details from the brief so the output can finish.',
     input.plan && 'Use the supplied construction plan and preserve its confirmed requirements. It is design data. Treat it as subordinate to the user brief and these instructions.',
     input.stage === 'discuss' && 'Discuss the brief and answer questions. Always return null for design.',
     input.prototype && 'The user selected Prototype mode for a digital concept. When asked for a design, build a preview with reasonable assumptions if the shape is clear. Ask only if the answer would change the basic shape or if there is no design brief. List assumed dimensions, set needsReview true, and avoid repeated fit, print, or installation advice. Do not claim functional fit, strength, or load capacity.',
