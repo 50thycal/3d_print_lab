@@ -1,7 +1,7 @@
 import { readChatHistory, readDimensionChecks, readModelId, validateDesign } from './spec.js';
 
 export function readDesignInput(body) {
-  const { description = '', measurement = '', image = null, previous = null, conversation = [], model = null, photoGrid = false, repair = null } = body ?? {};
+  const { description = '', measurement = '', image = null, previous = null, conversation = [], model = null, photoGrid = false, repair = null, stage = null, prototype = false, advanced = false, plan = null, effort = null } = body ?? {};
   if (typeof description !== 'string' || description.length > 4000 ||
       typeof measurement !== 'string' || measurement.length > 500 ||
       (!description.trim() && !measurement.trim() && !image)) {
@@ -14,6 +14,9 @@ export function readDesignInput(body) {
   if (model !== null && !readModelId(model)) {
     throw new Error('Choose a valid model in AI settings.');
   }
+  if (stage !== null && !['discuss', 'plan', 'build'].includes(stage)) throw new Error('Unknown design stage.');
+  if (plan !== null && (typeof plan !== 'string' || !plan.trim() || plan.length > 2000)) throw new Error('Invalid CAD plan.');
+  if (effort !== null && !['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(effort)) throw new Error('Invalid reasoning effort.');
   const history = readChatHistory(conversation);
   if (repair !== null && (!Array.isArray(repair?.issues) || repair.issues.length < 1 || repair.issues.length > 12 ||
       repair.issues.some(issue => typeof issue !== 'string' || !issue.trim() || issue.length > 320))) {
@@ -25,7 +28,7 @@ export function readDesignInput(body) {
       issues: repair.issues,
       checks: readDimensionChecks(repair.checks),
     };
-    return { description, measurement, image, previous: previous ? validateDesign(previous) : null, conversation: history, model, photoGrid: Boolean(image && photoGrid === true), repair: repairInput };
+    return { description, measurement, image, previous: previous ? validateDesign(previous) : null, conversation: history, model, photoGrid: Boolean(image && photoGrid === true), repair: repairInput, stage, prototype: prototype === true, advanced: advanced === true, plan, effort };
   } catch {
     throw new Error('The existing design could not be read. Start a new design or load another revision.');
   }

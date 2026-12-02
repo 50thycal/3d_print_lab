@@ -1,0 +1,41 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { buildCadPreview } from '../src/cad-preview.js';
+import { validateDesign, finishChatTurn } from '../src/spec.js';
+
+const at = (x, y, z) => ({ x, y, z });
+const placed = { position: at(0, 0, 0), rotation: at(0, 0, 0), action: 'add' };
+const cad = {
+  engine: 'cadquery', name: 'Thread concept', summary: 'Continuous thread.', needsReview: false, assumptions: [],
+  operations: [
+    { ...placed, kind: 'cylinder', label: 'Core', radius: 4, height: 24 },
+    { ...placed, kind: 'thread', label: 'Thread', position: at(0, 0, 2), rootRadius: 4, pitch: 3.2, length: 19.2, crestHeight: 1.15, leftHanded: false },
+  ],
+};
+test('prototype geometry retains its source and review status on reopen', () => {
+  const turn = finishChatTurn({ reply: 'A concept.', design: cad }, { stage: 'build', prototype: true });
+  assert.equal(turn.design.concept, true);
+  assert.equal(turn.design.needsReview, true);
+  assert.deepEqual(validateDesign(JSON.parse(JSON.stringify(turn.design))), turn.design);
+  assert.equal(finishChatTurn({ reply: 'A concept.', design: cad }, { stage: 'discuss' }).design, null);
+});
+test('rejects arbitrary CAD operations and expensive thread input before compilation', () => {
+  const changed = structuredClone(cad);
+  changed.operations[1].pitch = 0.2;
+  assert.throws(() => validateDesign(changed), /unsupported operations/);
+  changed.operations[1].kind = 'python';
+  assert.throws(() => validateDesign(changed), /unsupported operations/);
+});
+test('a CadQuery preview reads the STL positions and checks the kernel dimensions', async () => {
+  const data = Buffer.alloc(134);
+  data.writeUInt32LE(1, 80);
+  data.writeFloatLE(4, 96);
+  const checks = [{ kind: 'overall', label: 'Overall height', axis: 'z', target: 24 }];
+  const result = await buildCadPreview(cad, checks, async design => {
+    assert.deepEqual(design, cad);
+    return { stl: data.toString('base64'), step: 'U1RFUA==', dimensions: [10, 10, 24], origin: [0, 0, 0], volume: 999 };
+  });
+  assert.equal(result.positions[0], 4);
+  assert.equal(result.triangles, 1);
+  assert.equal(result.dimensionReport[0].issue, null);
+});

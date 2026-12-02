@@ -88,6 +88,7 @@ export function exportWorkspace(workspace, date = new Date()) {
       selected: chat.selected,
       draft: chat.draft,
       measurement: chat.measurement,
+      ...(chat.prototype && { prototype: true }),
     })),
   }, null, 2);
 }

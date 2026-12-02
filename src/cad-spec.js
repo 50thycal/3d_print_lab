@@ -1,0 +1,79 @@
+const number = { type: 'number' };
+const text = { type: 'string' };
+const vector = {
+  type: 'object', additionalProperties: false, required: ['x', 'y', 'z'],
+  properties: { x: number, y: number, z: number },
+};
+const shapes = {
+  box: { size: vector },
+  cylinder: { radius: number, height: number },
+  cone: { radius: number, tipRadius: number, height: number },
+  sphere: { radius: number },
+  thread: { rootRadius: number, crestHeight: number, pitch: number, length: number, leftHanded: { type: 'boolean' } },
+  sweep: { radius: number, points: { type: 'array', items: vector } },
+};
+const definitions = Object.entries(shapes).map(([kind, attributes]) => {
+  const properties = {
+    kind: { type: 'string', enum: [kind] },
+    label: text, action: { type: 'string', enum: ['add', 'cut'] },
+    position: vector, rotation: vector, ...attributes,
+  };
+  return { type: 'object', additionalProperties: false, required: Object.keys(properties), properties };
+});
+const properties = {
+  engine: { type: 'string', enum: ['cadquery'] }, name: text, summary: text, needsReview: { type: 'boolean' },
+  assumptions: { type: 'array', items: text },
+  operations: { type: 'array', items: { anyOf: definitions } },
+};
+export const cadSchema = { type: 'object', additionalProperties: false, required: Object.keys(properties), properties };
+
+export const cadInstructions = `For a real helix or smoothly curved hook, use the CAD design variant (engine cadquery). You may combine its operations in order. Position and Euler rotation apply to each operation after creation. A box is centered in XYZ. Cylinders and cones are centered on XY and start at Z=0. A sphere is centered at the origin. A thread starts at Z=0, runs along +Z, and adds a continuous helical ridge only (no core); add a cylinder of rootRadius first, with enough axial length to cover the thread, and overlap it with the ridge. The compiler determines the ridge profile from pitch. A sweep follows 2–12 XYZ points through a smooth spline with a circular section of the specified radius. Add an overlap where the sweep meets the rest of the part. Supply complete operations with stable labels across revisions. Use the standard design variant for elementary shapes. Preserve the current engine on revisions unless geometry requires an upgrade.`;
+
+const invalid = () => { throw new Error('The CAD design contains unsupported operations or dimensions.'); };
+const bounded = (value, min, max) => {
+  if (!Number.isFinite(value) || value < min || value > max) invalid();
+  return value;
+};
+const words = (value, max) => {
+  if (typeof value !== 'string' || !value.trim() || value.length > max) invalid();
+  return value.trim();
+};
+const coordinates = (value, min, max) => Object.fromEntries(
+  ['x', 'y', 'z'].map(axis => [axis, bounded(value?.[axis], min, max)]),
+);
+
+export function validateCadDesign(value) {
+  if (value?.engine !== 'cadquery' || !Array.isArray(value.operations) || !value.operations.length ||
+      value.operations.length > 24 || !Array.isArray(value.assumptions) ||
+      value.assumptions.length > 10 || typeof value.needsReview !== 'boolean') invalid();
+  const operations = value.operations.map((operation, index) => {
+    const { kind, action } = operation ?? {};
+    if (!Object.hasOwn(shapes, kind) || !['add', 'cut'].includes(action) || (!index && action !== 'add')) invalid();
+    const result = {
+      kind, action, label: words(operation.label, 70),
+      position: coordinates(operation.position, -500, 500),
+      rotation: coordinates(operation.rotation, -360, 360),
+    };
+    for (const [key, schema] of Object.entries(shapes[kind])) {
+      if (schema.type === 'number') result[key] = bounded(operation[key], key === 'tipRadius' ? 0 : 0.2, 500);
+    }
+    if (kind === 'box') result.size = coordinates(operation.size, 0.2, 500);
+    if (kind === 'cone' && result.radius === result.tipRadius) invalid();
+    if (kind === 'thread') {
+      if (typeof operation.leftHanded !== 'boolean' || result.length / result.pitch > 20 ||
+          result.crestHeight > result.pitch * 2 || result.crestHeight > result.rootRadius * 2) invalid();
+      result.leftHanded = operation.leftHanded;
+    }
+    if (kind === 'sweep') {
+      if (!Array.isArray(operation.points) || operation.points.length < 2 || operation.points.length > 12) invalid();
+      result.points = operation.points.map(point => coordinates(point, -500, 500));
+    }
+    return result;
+  });
+  const assumptions = value.assumptions.map(item => words(item, 240));
+  return {
+    engine: 'cadquery', name: words(value.name, 80), summary: words(value.summary, 650),
+    needsReview: value.needsReview || assumptions.length > 0, assumptions, operations,
+    ...(value.concept === true && { concept: true }),
+  };
+}

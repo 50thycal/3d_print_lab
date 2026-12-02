@@ -65,10 +65,15 @@
           </div>
 
           </details>
+          <div class="mode-settings">
+            <label class="checkbox-label"><input type="checkbox" id="prototype-mode"> Prototype mode</label>
+            <p class="field-note">Use reasonable assumptions for a digital concept.</p>
+          </div>
           <button type="submit" class="button primary generate" id="generate"><span id="generate-label">Send</span><span aria-hidden="true">↗</span></button>
           <p class="status" role="status" id="form-status" hidden></p>
           <a class="preview-jump" id="preview-jump" href="#preview-title" hidden>View current model ↓</a>
           <div class="brief-footer">
+            <button type="submit" class="link-button" id="discuss">Discuss only</button>
             <button type="button" class="link-button" id="load-sample">Try sample bracket</button>
             <button type="button" class="link-button" id="open-bridge">Import from ChatGPT</button>
           </div>
@@ -109,6 +114,7 @@
             <div id="model-dimensions">—</div>
             <p id="model-check">Waiting for geometry</p>
           </div>
+          <button class="button outline compact" type="button" id="export-step" hidden>Download STEP</button>
           <button class="button download" type="button" id="export-stl" disabled>Download STL <span aria-hidden="true">↓</span></button>
         </div>
         <div class="dimension-comparison" id="dimension-report" hidden>
@@ -117,7 +123,7 @@
             <thead><tr><th scope="col">Feature</th><th scope="col">Target</th><th scope="col">Measured</th></tr></thead>
             <tbody id="dimension-report-rows"></tbody>
           </table>
-          <p class="field-note">Socket dimensions are opening width × height × depth. Check fit on the physical part.</p>
+          <p class="field-note" id="dimension-report-note"></p>
         </div>
         <div class="dimension-comparison" id="dimension-comparison" hidden>
           <table>
@@ -129,7 +135,7 @@
           </table>
         </div>
         <div class="review" id="review" hidden>
-          <strong>Check the measurements</strong>
+          <strong id="review-title">Check the measurements</strong>
           <p id="model-summary"></p>
           <ul id="assumptions"></ul>
           <label class="checkbox-label"><input id="confirm-dimensions" type="checkbox"> I’ve checked the estimated dimensions.</label>
@@ -163,8 +169,21 @@
         <button class="link-button" id="subscription-lock" type="button">Lock browser</button>
       </div>
       <div id="subscription-model-settings" class="model-settings" hidden>
-        <label for="subscription-model">Design model</label>
-        <select id="subscription-model" aria-describedby="subscription-model-note"></select>
+        <label for="build-workflow">Design workflow</label>
+        <select id="build-workflow">
+          <option value="staged">Plan then build</option>
+          <option value="single">Single model pass</option>
+        </select>
+        <label for="chat-model-select">Conversation model</label>
+        <select id="chat-model-select"></select>
+        <label for="plan-model-select">Planning model</label>
+        <select id="plan-model-select"></select>
+        <label for="plan-effort">Planning effort</label>
+        <select id="plan-effort"></select>
+        <label for="subscription-model">Build model</label>
+        <select id="subscription-model"></select>
+        <label for="build-effort">Build effort</label>
+        <select id="build-effort"></select>
         <p class="field-note" id="subscription-model-note"></p>
       </div>
       <div class="device-login" id="device-login" hidden>

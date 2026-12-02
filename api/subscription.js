@@ -1,3 +1,4 @@
+import { compileCad } from '../subscription/cad.js';
 import { sandboxRequest } from '../subscription/sandbox.js';
 import { handleSubscription } from '../subscription/access.js';
 import { readModelId } from '../src/spec.js';
@@ -11,7 +12,7 @@ export default async function handler(request, response) {
   const logModel = readModelId(request.body?.input?.model);
   let reportedModel = null;
   const log = (event, detail) => console.info(JSON.stringify({
-    event: 'printlab.design.' + event, provider: 'codex', requestedModel: logModel, ...detail,
+    event: 'printlab.design.' + event, provider: 'codex', requestedModel: logModel, stage: ['discuss', 'plan', 'build'].includes(request.body?.input?.stage) ? request.body.input.stage : undefined, ...detail,
   }));
   const onProgress = (phase, model) => {
     if (phase === 'model' && model && model !== reportedModel) {
@@ -27,7 +28,7 @@ export default async function handler(request, response) {
     send({ phase, model });
   };
   const result = await handleSubscription(request, {
-    secret: secret?.length >= 24 ? secret : undefined, call: sandboxRequest, onProgress,
+    secret: secret?.length >= 24 ? secret : undefined, call: sandboxRequest, compile: compileCad, onProgress,
   });
   if (request.method === 'POST' && request.body?.action === 'generate' && (result.status === 200 || reportedModel)) {
     log('finished', { status: result.status, model: readModelId(result.payload?.model) ?? reportedModel });

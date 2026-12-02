@@ -12,8 +12,9 @@ function sources() {
     readFile(join(process.cwd(), 'subscription/codex.mjs'), 'utf8'),
     readFile(join(process.cwd(), 'src/spec.js'), 'utf8'),
     readFile(join(process.cwd(), 'src/design-input.js'), 'utf8'),
-  ]).then(([worker, codex, spec, input]) => ({
-    'worker.mjs': worker, 'codex.mjs': codex, 'spec.mjs': spec,
+    readFile(join(process.cwd(), 'src/cad-spec.js'), 'utf8'),
+  ]).then(([worker, codex, spec, input, cad]) => ({
+    'worker.mjs': worker, 'codex.mjs': codex, 'spec.mjs': spec.replace("'./cad-spec.js'", "'./cad-spec.mjs'"), 'cad-spec.mjs': cad,
     'design-input.mjs': input.replace("'./spec.js'", "'./spec.mjs'"),
   }));
   return sourceFiles;

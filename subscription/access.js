@@ -1,3 +1,4 @@
+import { validateCadDesign } from '../src/cad-spec.js';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { readDesignInput } from '../src/design-input.js';
 
@@ -19,7 +20,7 @@ function ownerSession(header, secret, now) {
   return Number(match[1].split('.')[0]) > now && matches(match[2], signature(match[1], secret));
 }
 
-export async function handleSubscription(request, { secret, now = Math.floor(Date.now() / 1000), call, onProgress } = {}) {
+export async function handleSubscription(request, { secret, now = Math.floor(Date.now() / 1000), call, compile, onProgress } = {}) {
   const { method, body, headers } = request;
   if (!['GET', 'POST'].includes(method)) return { status: 405, payload: { error: 'Method unavailable.' } };
   if (method === 'GET' && (!secret || !ownerSession(headers.cookie, secret, now))) {
@@ -43,12 +44,22 @@ export async function handleSubscription(request, { secret, now = Math.floor(Dat
   if (action === 'lock') {
     return { status: 200, payload: { available: true, owner: false }, setCookie: cookie('', 0) };
   }
-  const allowed = method === 'GET' ? ['status'] : ['connect', 'cancel', 'disconnect', 'generate'];
+  const allowed = method === 'GET' ? ['status'] : ['connect', 'cancel', 'disconnect', 'generate', 'compile'];
   if (!allowed.includes(action)) return { status: 400, payload: { error: 'Unknown ChatGPT action.' } };
   let input;
   if (action === 'generate') {
     try { input = readDesignInput(body.input); }
     catch (error) { return { status: 400, payload: { error: error.message } }; }
+  }
+  if (action === 'compile') {
+    let design;
+    try { design = validateCadDesign(body.design); }
+    catch (error) { return { status: 400, payload: { error: error.message } }; }
+    try { return await compile(design); }
+    catch (error) {
+      console.warn('PrintLab CAD worker unavailable', { kind: error?.code ?? error?.name, message: error?.message });
+      return { status: 503, payload: { error: 'The CadQuery worker is temporarily unavailable. Try again.' } };
+    }
   }
   try {
     const result = await call(action, input, onProgress);

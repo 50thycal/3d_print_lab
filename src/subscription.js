@@ -38,10 +38,18 @@ export function subscriptionUI({ onChange }) {
   let poll;
   const feedback = $('subscription-status');
   const panel = $('settings');
-  const modelSelect = $('subscription-model');
-  const modelKey = 'printlab-subscription-model';
-  let preferredModel = '';
-  try { preferredModel = localStorage.getItem(modelKey) || ''; } catch { /* Storage is optional. */ }
+  const modelFields = {
+    discuss: $('chat-model-select'), plan: $('plan-model-select'), build: $('subscription-model'),
+  };
+  const workflow = $('build-workflow');
+  const effortFields = { plan: $('plan-effort'), build: $('build-effort') };
+  function preference(field, value) {
+    const key = field.id === 'subscription-model' ? 'printlab-subscription-model' : 'printlab-' + field.id;
+    try {
+      if (value !== undefined) localStorage.setItem(key, value);
+      return localStorage.getItem(key) || '';
+    } catch { return ''; }
+  }
 
   function status(message, error = false) {
     feedback.textContent = message;
@@ -59,15 +67,27 @@ export function subscriptionUI({ onChange }) {
     for (const button of document.querySelectorAll('.subscription-settings button')) button.disabled = busy;
     const catalog = state.models ?? [];
     $('subscription-model-settings').hidden = !state.connected;
-    modelSelect.replaceChildren(
-      new Option('Automatic (Codex default)', ''),
-      ...catalog.map(model => new Option(model.label + (model.acceptsPhoto ? '' : ' · Text only'), model.id)),
-    );
-    modelSelect.value = catalog.some(model => model.id === preferredModel) ? preferredModel : '';
-    $('subscription-model-note').textContent = preferredModel && !modelSelect.value
-      ? 'Your saved model is unavailable. Using the Codex default.'
-      : catalog.length ? 'Applies to your next message.' : 'Model choices are temporarily unavailable. Using the Codex default.';
-    modelSelect.disabled = busy;
+    workflow.value = preference(workflow) === 'single' ? 'single' : 'staged';
+    workflow.disabled = busy;
+    for (const [stage, field] of Object.entries(modelFields)) {
+      const selected = preference(field);
+      field.replaceChildren(
+        new Option({ discuss: 'Automatic (prefer Terra)', plan: 'Automatic (prefer Astra)', build: 'Automatic (prefer Sol)' }[stage], ''),
+        ...catalog.map(model => new Option(model.label + (model.acceptsPhoto ? '' : ' · Text only'), model.id)),
+      );
+      field.value = catalog.some(model => model.id === selected) ? selected : '';
+      field.disabled = busy || (stage === 'plan' && workflow.value === 'single');
+      const effort = effortFields[stage];
+      if (!effort) continue;
+      const available = catalog.find(model => model.id === field.value)?.efforts ?? [];
+      effort.replaceChildren(new Option(stage === 'plan' ? 'Automatic (prefer high)' : 'Automatic (prefer medium)', ''),
+        ...available.map(level => new Option(level, level)));
+      effort.value = available.includes(preference(effort)) ? preference(effort) : '';
+      effort.disabled = field.disabled || !available.length;
+    }
+    $('subscription-model-note').textContent = catalog.length
+      ? 'Model and effort can vary by stage. PrintLab uses your ChatGPT plan.'
+      : 'Model choices are temporarily unavailable. Automatic uses the Codex default.';
     clearTimeout(poll);
     if (state.login && panel.open && !busy) poll = setTimeout(() => refresh(true), 4500);
     onChange(state);
@@ -130,11 +150,12 @@ export function subscriptionUI({ onChange }) {
     }
   }
 
-  modelSelect.addEventListener('change', () => {
-    preferredModel = modelSelect.value;
-    try { localStorage.setItem(modelKey, preferredModel); } catch { /* Storage is optional. */ }
-    draw();
-  });
+  for (const field of [workflow, ...Object.values(modelFields), ...Object.values(effortFields)]) {
+    field.addEventListener('change', () => {
+      preference(field, field.value);
+      draw();
+    });
+  }
   $('owner-form').addEventListener('submit', event => {
     event.preventDefault();
     const field = $('owner-code');
@@ -163,13 +184,16 @@ export function subscriptionUI({ onChange }) {
   return {
     open: () => refresh(),
     connected: () => Boolean(state.connected),
+    planningEnabled: () => workflow.value !== 'single',
+    compile: design => api('compile', { design }),
     generate: async (input, onProgress) => {
-      const model = modelSelect.value || null;
+      const model = modelFields[input.stage ?? 'build']?.value || null;
+      const effort = effortFields[input.stage]?.value || null;
       if (input.image && state.models?.some(entry => entry.id === model && !entry.acceptsPhoto)) {
         throw new Error('Choose Automatic or a photo-capable model in AI settings to send this photo.');
       }
       try {
-        return await api('generate', { input: { ...input, model } }, onProgress);
+        return await api('generate', { input: { ...input, model, effort } }, onProgress);
       } catch (error) {
         void refresh(true);
         throw error;

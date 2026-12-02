@@ -7,7 +7,7 @@
     },
     "api/subscription.js": {
       "maxDuration": 180,
-      "includeFiles": "{subscription/*.mjs,src/design-input.js,src/spec.js}"
+      "includeFiles": "{subscription/*.mjs,subscription/build-cad.py,src/design-input.js,src/spec.js,src/cad-spec.js}"
     }
   },
   "headers": [

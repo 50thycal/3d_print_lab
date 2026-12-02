@@ -1,4 +1,4 @@
-import { chatInstructions, chatSchema, designPrompt, finishChatTurn, readModelId } from '../src/spec.js';
+import { turnInstructions, chatSchema, designPrompt, finishChatTurn, readModelId } from '../src/spec.js';
 
 import { readDesignInput } from '../src/design-input.js';
 
@@ -9,7 +9,7 @@ export async function createDesign(body, authorization, send = fetch) {
   if (!key) return [401, { error: 'Connect an OpenAI API key to generate a design here.' }];
   let input;
   try {
-    input = readDesignInput(body);
+    input = readDesignInput({ ...body, advanced: false });
   } catch (error) {
     return [400, { error: error.message }];
   }
@@ -23,7 +23,7 @@ export async function createDesign(body, authorization, send = fetch) {
       headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
       signal: AbortSignal.timeout(48_000),
       body: JSON.stringify({
-        model: requestModel, instructions: chatInstructions, store: false,
+        model: requestModel, instructions: turnInstructions(input), store: false,
         reasoning: { effort: 'low' }, max_output_tokens: 6000,
         input: [{ role: 'user', content }],
         text: { format: { type: 'json_schema', name: 'printlab_chat', strict: true, schema: chatSchema } },

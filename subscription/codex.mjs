@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { chatInstructions, chatSchema, designPrompt, finishChatTurn, readModelId } from './spec.mjs';
+import { advancedChatSchema, chatSchema, designPrompt, finishChatTurn, planSchema, planningInstructions, readDimensionChecks, readModelId, turnInstructions } from './spec.mjs';
 
 const settings = {
   'features.shell_tool': false, 'features.shell_snapshot': false,
@@ -123,7 +123,8 @@ export class Codex {
           id: entry.model,
           label: String(entry.displayName || entry.model).slice(0, 100),
           acceptsPhoto: !Array.isArray(entry.inputModalities) || entry.inputModalities.includes('image'),
-          effort: entry.supportedReasoningEfforts?.some(option => option.reasoningEffort === 'low') ? 'low' : entry.defaultReasoningEffort,
+          efforts: (entry.supportedReasoningEfforts ?? []).map(option => option.reasoningEffort),
+          defaultEffort: entry.defaultReasoningEffort,
         }))).catch(() => {
       if (this.modelCatalog?.promise === promise) this.modelCatalog = null;
       return [];
@@ -139,7 +140,7 @@ export class Codex {
       this.login = null;
       return {
         connected: true, plan: account.planType ?? null,
-        ...(includeModels && { models: (await this.models()).map(({ id, label, acceptsPhoto }) => ({ id, label, acceptsPhoto })) }),
+        ...(includeModels && { models: (await this.models()).map(({ id, label, acceptsPhoto, efforts }) => ({ id, label, acceptsPhoto, efforts })) }),
       };
     }
     const login = this.login && this.login.expiresAt > Date.now() ? this.login.public : null;
@@ -180,11 +181,27 @@ export class Codex {
 
   async design(input, onProgress) {
     if (!(await this.status()).connected) return [401, { error: 'Connect ChatGPT in AI settings first.' }];
-    const selected = input.model && (await this.models()).find(model => model.id === input.model);
+    const catalog = input.model || input.stage ? await this.models() : [];
+    const preference = {
+      discuss: ['gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.1-sol'],
+      plan: ['gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.2-sol', 'gpt-6.1-sol'],
+      build: ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6.2-astra', 'gpt-6-astra'],
+    }[input.stage] ?? [];
+    const compatible = catalog.filter(model => !input.image || model.acceptsPhoto);
+    const selected = input.model ? catalog.find(model => model.id === input.model)
+      : preference.map(id => compatible.find(model => model.id === id)).find(Boolean);
+    const chosen = selected ?? (!input.model && input.stage ? compatible[0] : null);
     if (input.model && !selected) return [422, { error: 'This model is unavailable. Choose Automatic or another model in AI settings.' }];
     if (input.image && selected && !selected.acceptsPhoto) {
       return [422, { error: 'This model does not accept photos. Choose Automatic or a photo-capable model in AI settings.' }];
     }
+    const desiredEffort = input.effort ?? (input.stage === 'plan' ? 'high' : input.stage === 'build' ? 'medium' : 'low');
+    if (input.effort && chosen?.efforts.length && !chosen.efforts.includes(input.effort)) {
+      return [422, { error: 'The selected model does not support that reasoning effort. Use its Automatic effort or choose another.' }];
+    }
+    const effort = chosen?.efforts.includes(desiredEffort) ? desiredEffort
+      : chosen?.defaultEffort ?? (!input.stage ? 'low' : undefined);
+    const outputSchema = input.stage === 'plan' ? planSchema : input.advanced ? advancedChatSchema : chatSchema;
     const cwd = await mkdtemp(join(this.workspace, 'design-'));
     let threadId;
     try {
@@ -196,24 +213,29 @@ export class Codex {
         message.push({ type: 'localImage', path });
       }
       const started = await this.rpc('thread/start', {
-        ...(selected && { model: selected.id }),
-        cwd, baseInstructions: chatInstructions, approvalPolicy: 'never', sandbox: 'read-only', ephemeral: true,
+        ...(chosen && { model: chosen.id }),
+        cwd, baseInstructions: input.stage === 'plan' ? planningInstructions : turnInstructions(input), approvalPolicy: 'never', sandbox: 'read-only', ephemeral: true,
       });
       threadId = started.thread.id;
       const threadModel = readModelId(started.model);
       onProgress?.('model', threadModel);
-      const { text, reroutedModel } = await this.runTurn(threadId, message, selected ? selected.effort : 'low', onProgress);
-      return [200, {
-        ...finishChatTurn(JSON.parse(text), input),
-        model: reroutedModel ?? threadModel,
-      }];
+      const { text, reroutedModel } = await this.runTurn(threadId, message, effort, onProgress, outputSchema);
+      const raw = JSON.parse(text);
+      const model = reroutedModel ?? threadModel;
+      if (input.stage === 'plan') {
+        if (typeof raw.plan !== 'string' || !raw.plan.trim() || raw.plan.length > 2000) {
+          return [422, { error: 'The planner did not return a usable CAD plan.' }];
+        }
+        return [200, { plan: raw.plan, checks: readDimensionChecks(raw.checks), model }];
+      }
+      return [200, { ...finishChatTurn(raw, input), model }];
     } finally {
       if (threadId && this.child) await this.rpc('thread/unsubscribe', { threadId }, 1500).catch(() => {});
       await rm(cwd, { recursive: true, force: true });
     }
   }
 
-  async runTurn(threadId, input, effort, onProgress) {
+  async runTurn(threadId, input, effort, onProgress, outputSchema) {
     const messages = [];
     const completions = new Map();
     const reroutes = new Map();
@@ -259,7 +281,7 @@ export class Codex {
     this.events.on('stopped', stopped);
     try {
       const started = await this.rpc('turn/start', {
-        threadId, input, outputSchema: chatSchema, effort,
+        threadId, input, outputSchema, effort,
       });
       expected = started.turn.id;
       if (completions.has(expected)) settle(null, completions.get(expected));

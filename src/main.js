@@ -1,7 +1,8 @@
 import wasmUrl from '@cad-wasm?url';
 import './style.css';
-import { axes, bracket, bracketDescription, checkPhotoScale, portablePrompt, readChatHistory, readChatReply, replyChoices, validateDesign } from './spec.js';
+import { axes, bracket, bracketDescription, checkPhotoScale, portablePrompt, readChatHistory, readChatReply, readDimensionChecks, replyChoices, validateDesign } from './spec.js';
 import { buildModel, encodeSTL } from './geometry.js';
+import { buildCadPreview, decodeFile } from './cad-preview.js';
 import { runDesignTurn } from './design-turn.js';
 import { createViewer } from './viewer.js';
 import { subscriptionUI } from './subscription.js';
@@ -43,10 +44,10 @@ function renderConversation() {
       }
       item.append(issues);
     }
-    if (turn.role === 'assistant' && typeof turn.model === 'string') {
+    if (turn.role === 'assistant' && (turn.model || turn.planningModel)) {
       const tag = document.createElement('small');
       tag.className = 'chat-model';
-      tag.textContent = turn.model;
+      tag.textContent = turn.planningModel ? `Plan: ${turn.planningModel} · Build: ${turn.model ?? 'unknown'}` : turn.model;
       item.append(tag);
     }
     if (turn.role === 'assistant' && Number.isInteger(turn.version) && chat?.versions[turn.version]) {
@@ -116,24 +117,35 @@ const subscription = subscriptionUI({ onChange: state => showConnection(state.co
 function refreshControls() {
   const revising = mode === 'design';
   description.placeholder = conversation.length || revising ? 'Reply or ask for a change…' : 'I want to make connectors for a modular shelf…';
-  $('generate-label').textContent = busy ? 'Working…' : 'Send';
+  $('generate-label').textContent = busy ? 'Working…' : $('prototype-mode').checked ? 'Build concept' : 'Design part';
   $('load-sample').hidden = revising || Boolean(conversation.length);
   $('preview-jump').hidden = !revising;
-  for (const id of ['generate', 'apply-edits', 'load-sample', 'new-design', 'import-json', 'chat-select', 'export-chats', 'version-select', 'compare-version', 'compare-source']) $(id).disabled = busy;
+  for (const id of ['generate', 'discuss', 'prototype-mode', 'apply-edits', 'load-sample', 'new-design', 'import-json', 'chat-select', 'export-chats', 'version-select', 'compare-version', 'compare-source']) $(id).disabled = busy;
   for (const button of document.querySelectorAll('#chat-messages button, #quick-replies button')) button.disabled = busy;
   $('undo').disabled = busy || (chat?.versions[chat.selected]?.parent ?? -1) < 0;
   $('reset-view').disabled = !model || !viewer;
-  $('export-stl').disabled = busy || !model || (model.design.needsReview && !$('confirm-dimensions').checked);
+  const mayExport = !busy && model && !model.design.concept && (!model.design.needsReview || $('confirm-dimensions').checked);
+  $('export-stl').disabled = !mayExport;
+  $('export-step').disabled = !mayExport;
+  $('export-step').hidden = !model?.step;
 }
 
 function renderFeatures() {
-  const { features } = model.design;
+  const advanced = model.design.engine === 'cadquery';
+  const features = advanced ? model.design.operations : model.design.features;
+  $('apply-edits').hidden = advanced;
   $('feature-count').textContent = String(features.length);
   $('feature-list').replaceChildren(...features.map((feature, index) => {
     const item = document.createElement('details');
     const summary = document.createElement('summary');
     summary.textContent = feature.label + (feature.action === 'cut' ? ' · Cut' : '');
     item.append(summary);
+    if (advanced) {
+      const kind = document.createElement('p');
+      kind.textContent = feature.kind;
+      item.append(kind);
+      return item;
+    }
     const inputs = document.createElement('div');
     inputs.className = 'feature-grid';
     for (const group of ['size', 'center', 'rotation']) {
@@ -228,6 +240,9 @@ function showModel(preserveView = false) {
   $('model-check').textContent = 'One connected solid · ' + triangles.toLocaleString() + ' triangles';
   $('model-summary').textContent = design.summary;
   $('model-check').title = design.summary;
+  $('dimension-report-note').textContent = design.engine === 'cadquery'
+    ? 'CadQuery checks overall dimensions. Verify mating features separately.'
+    : 'Socket dimensions are opening width × height × depth. Check fit on the physical part.';
   const report = chat?.versions[chat.selected]?.dimensionReport ?? [];
   $('dimension-report').hidden = !report.length;
   $('dimension-report-rows').replaceChildren(...report.map(({ label, target, actual }) => {
@@ -239,7 +254,9 @@ function showModel(preserveView = false) {
     }
     return row;
   }));
-  $('review').hidden = !design.needsReview;
+  $('review').hidden = !design.needsReview && !design.concept;
+  $('review-title').textContent = design.concept ? 'Concept preview' : 'Check the measurements';
+  $('confirm-dimensions').closest('label').hidden = Boolean(design.concept);
   $('confirm-dimensions').checked = false;
   $('assumptions').replaceChildren(...design.assumptions.map(text => {
     const listItem = document.createElement('li');
@@ -261,6 +278,7 @@ function persist(captureDraft = true) {
   if (captureDraft) {
     chat.draft = description.value;
     chat.measurement = measurement.value;
+    chat.prototype = $('prototype-mode').checked;
   }
   try {
     saveWorkspace(localStorage, workspace, chat);
@@ -273,7 +291,7 @@ function persist(captureDraft = true) {
 
 async function openChat(next) {
   const design = next.versions[next.selected]?.design;
-  const candidate = await buildModel(design ?? bracket, wasmUrl);
+  const candidate = await buildPreview(design ?? bracket);
   if (chat) persist();
   chat = next;
   model = candidate;
@@ -283,6 +301,7 @@ async function openChat(next) {
   conversation = chat.messages;
   description.value = chat.draft || '';
   measurement.value = chat.measurement || '';
+  $('prototype-mode').checked = Boolean(chat.prototype);
   clearPhoto();
   $('chat-attachments').open = Boolean(measurement.value);
   status($('version-status'));
@@ -306,15 +325,21 @@ function installModel(candidate) {
   return next;
 }
 
+async function buildPreview(design, checks = []) {
+  return design.engine === 'cadquery'
+    ? buildCadPreview(design, checks, subscription.compile)
+    : buildModel(design, wasmUrl, checks);
+}
+
 async function setModel(design) {
-  installModel(await buildModel(design, wasmUrl));
+  installModel(await buildPreview(design));
   persist();
 }
 
 async function chooseVersion(index) {
   const oldIndex = chat.selected;
   if (!chat.versions[index] || index === oldIndex) return;
-  const next = await buildModel(chat.versions[index].design, wasmUrl);
+  const next = await buildPreview(chat.versions[index].design);
   if (compared === index) {
     compared = oldIndex;
     comparison = model;
@@ -455,6 +480,8 @@ for (const button of document.querySelectorAll('[data-close]')) {
 $('design-form').addEventListener('submit', event => {
   event.preventDefault();
   const input = currentInput();
+  input.stage = event.submitter?.id === 'discuss' ? 'discuss' : 'build';
+  input.prototype = $('prototype-mode').checked;
   if (!input.description && !input.measurement && !input.image) {
     status(formStatus, 'Write a message or add measurements or a reference photo.', true);
     return;
@@ -475,7 +502,9 @@ $('design-form').addEventListener('submit', event => {
       status(formStatus, activeModel ? `${message} · ${activeModel}` : message);
     };
     const generate = async request => {
-      const prefix = request.repair ? 'Repair pass · ' : '';
+      const prefix = request.repair ? 'Repair pass · ' : ({
+        plan: 'Planning · ', build: 'Designing · ', discuss: 'Discussing · ',
+      }[request.stage] ?? '');
       activeModel = null;
       if (withSubscription) {
         let label = 'Connecting to ChatGPT…';
@@ -502,18 +531,40 @@ $('design-form').addEventListener('submit', event => {
       return payload;
     };
     try {
+      let planningModel;
+      let plannedChecks = [];
+      if (withSubscription && input.stage === 'build') input.advanced = true;
+      if (input.advanced && subscription.planningEnabled()) {
+        const proposal = await generate({ ...input, stage: 'plan' });
+        if (typeof proposal.plan === 'string') {
+          input.plan = proposal.plan;
+          planningModel = proposal.model;
+          plannedChecks = readDimensionChecks(proposal.checks);
+        }
+      }
       const result = await runDesignTurn(input, {
-        generate, progress,
+        generate: async request => {
+          const response = await generate(request);
+          if (input.stage === 'discuss') return { ...response, design: null };
+          const reply = readChatReply(response);
+          return {
+            ...response,
+            design: reply.design && input.prototype ? { ...reply.design, concept: true, needsReview: true } : reply.design,
+            checks: plannedChecks.length ? plannedChecks : response.checks,
+          };
+        }, progress,
         build: async (design, checks) => {
           // Let the status paint before building geometry.
           await new Promise(resolve => setTimeout(resolve, 40));
-          return buildModel(design, wasmUrl, checks);
+          if (design.engine === 'cadquery') progress('Building the solid in CadQuery…');
+          return buildPreview(design, checks);
         },
       });
       if (description.value.trim() === input.description) description.value = '';
       const reply = { role: 'assistant', text: result.reply.reply, choices: result.reply.choices };
       if (result.repaired) reply.text += '\n\nPrintLab corrected the geometry after the first check.';
       if (result.modelId) reply.model = result.modelId;
+      if (planningModel) reply.planningModel = planningModel;
       if (result.issues) reply.issues = result.issues;
       if (result.candidate) reply.version = installModel(result.candidate);
       chat.updated = Date.now();
@@ -565,7 +616,7 @@ function compareWith(index) {
   return runAction($('version-status'), async () => {
     try {
       const reference = chat.versions[index];
-      const candidate = reference ? await buildModel(reference.design, wasmUrl) : null;
+      const candidate = reference ? await buildPreview(reference.design) : null;
       comparison = candidate;
       compared = candidate ? index : -1;
       viewer?.setModel(model, comparison, true);
@@ -586,6 +637,7 @@ $('chat-messages').addEventListener('click', event => {
   });
 });
 $('reset-view').addEventListener('click', () => viewer?.reset());
+$('prototype-mode').addEventListener('change', () => { persist(); refreshControls(); });
 $('confirm-dimensions').addEventListener('change', refreshControls);
 $('feature-list').addEventListener('keydown', event => {
   if (event.key === 'Enter' && event.target.matches('input')) $('apply-edits').click();
@@ -604,6 +656,7 @@ $('apply-edits').addEventListener('click', () => runAction($('feature-status'), 
   status($('feature-status'), 'Changes applied.');
 }));
 $('export-stl').addEventListener('click', () => saveFile(encodeSTL(model), exportName() + '.stl', 'model/stl'));
+$('export-step').addEventListener('click', () => saveFile(decodeFile(model.step), exportName() + '.step', 'model/step'));
 $('export-json').addEventListener('click', () => saveFile(JSON.stringify(model.design, null, 2), exportName() + '.json', 'application/json'));
 
 $('open-bridge').addEventListener('click', () => {
