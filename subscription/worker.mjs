@@ -58,13 +58,19 @@ async function serve() {
         return json(res, status, data);
       }
       return json(res, 200, await codex[action]());
-    } catch {
+    } catch (failure) {
+      const code = failure?.code;
       const error = {
         connect: 'Could not start device sign-in. Check that device code authorization is enabled in ChatGPT Security settings.',
-        generate: 'ChatGPT could not complete that design. Check plan usage or try a simpler brief.',
+        generate: ({
+          model_timeout: 'ChatGPT timed out while preparing the design.',
+          usage_limit: 'ChatGPT reported a usage or rate limit.',
+        }[code] ?? 'ChatGPT could not return a complete design.'),
       }[action] ?? 'The ChatGPT connection could not be updated. Try again.';
-      if (res.headersSent) return res.end(JSON.stringify({ result: { status: 502, payload: { error } } }) + '\n');
-      return json(res, 502, { error });
+      const status = code === 'model_timeout' ? 504 : code === 'usage_limit' ? 429 : 502;
+      const payload = { error, ...(action === 'generate' && { code: code === 'model_timeout' || code === 'usage_limit' ? code : 'model_failed' }) };
+      if (res.headersSent) return res.end(JSON.stringify({ result: { status, payload } }) + '\n');
+      return json(res, status, payload);
     } finally {
       active = false;
     }
@@ -97,7 +103,7 @@ function call(payload) {
       } catch (error) { reject(error); }
     });
     req.on('error', reject);
-    req.setTimeout(90_000, () => req.destroy(new Error('Worker timed out.')));
+    req.setTimeout(155_000, () => req.destroy(new Error('Worker timed out.')));
     req.end(payload);
   });
 }

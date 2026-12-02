@@ -59,7 +59,11 @@
           <input id="camera" tabindex="-1" type="file" accept="image/*" capture="environment" class="visually-hidden">
           <button type="button" class="link-button camera" id="take-photo">Take a photo</button>
           <div class="photo-grid-option">
-            <label><input type="checkbox" id="photo-on-grid"> Photo on a 1-inch grid</label>
+            <label><input type="checkbox" id="photo-on-grid"> Photo on a measured grid</label>
+            <div id="grid-spacing" class="grid-spacing" hidden>
+              <label>Square size <input id="grid-size" type="number" inputmode="decimal" step="any" min="0.001" placeholder="e.g. 10"></label>
+              <label>Unit <select id="grid-unit"><option value="mm">mm</option><option value="cm">cm</option><option value="in">inches</option></select></label>
+            </div>
             <p class="field-note">Lay the part flat and shoot from directly above, with several grid lines visible. Add a measured thickness or fit dimension if it matters.</p>
             <a class="link-button" href="/photo-grid.html" target="_blank" rel="noopener">Print a 1-inch grid ↗</a>
           </div>
@@ -107,6 +111,7 @@
             <span><i aria-hidden="true"></i><b id="overlay-active"></b></span>
             <span><i aria-hidden="true"></i><b id="overlay-other"></b></span>
           </div>
+          <div class="feature-selection viewport-badge" id="feature-selection" role="status" hidden></div>
           <div class="view-instructions">Drag to orbit · Scroll or pinch to zoom</div>
         </div>
         <div class="model-footer">

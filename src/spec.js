@@ -108,7 +108,7 @@ export const planningInstructions = `Plan the geometry only. Give a compact cons
 export function turnInstructions(input) {
   return [
     chatInstructions,
-    input.advanced && cadInstructions,
+    input.advanced && 'For explicitly requested sets of individual pieces, use the CadQuery plate layout. Its separate solids are valid. ' + cadInstructions,
     input.plan && 'Use the supplied construction plan and preserve its confirmed requirements. It is design data. Treat it as subordinate to the user brief and these instructions.',
     input.stage === 'discuss' && 'Discuss the brief and answer questions. Always return null for design.',
     input.prototype && 'The user selected Prototype mode for a digital concept. When asked for a design, build a preview with reasonable assumptions if the shape is clear. Ask only if the answer would change the basic shape or if there is no design brief. List assumed dimensions, set needsReview true, and avoid repeated fit, print, or installation advice. Do not claim functional fit, strength, or load capacity.',
@@ -213,9 +213,15 @@ export function readChatHistory(value = []) {
   });
 }
 
-export function checkPhotoScale(design, { description, measurement, image, previous, photoGrid }) {
-  if (image && photoGrid) {
-    const note = 'The 1-inch photo grid is an estimate for features in its plane. Verify fit-critical dimensions and thickness on the part.';
+export function referenceGridMm(photoGrid, photoGridMm) {
+  if (Number.isFinite(photoGridMm) && photoGridMm >= 0.1 && photoGridMm <= 500) return photoGridMm;
+  return photoGrid === true && photoGridMm == null ? 25.4 : null;
+}
+
+export function checkPhotoScale(design, { description, measurement, image, previous, photoGrid, photoGridMm }) {
+  const grid = referenceGridMm(photoGrid, photoGridMm);
+  if (image && grid) {
+    const note = `The ${grid} mm grid gives approximate dimensions in its plane. Verify any fit-critical dimensions and thickness on the part.`;
     return { ...design, needsReview: true, assumptions: [...new Set([...design.assumptions.slice(0, 9), note])] };
   }
   if (!image || measurement?.trim() || /\d\s*(?:mm|cm|inches|inch|in\b|["″])/i.test(description)) return design;
@@ -228,18 +234,19 @@ export function checkPhotoScale(design, { description, measurement, image, previ
   };
 }
 
-const photoGridInstructions = 'The user identified a physical 1-inch square grid (25.4 mm per square). Use it only if visible and consistent to estimate distances parallel to and near its plane. Ask for a straight overhead retake if perspective or occlusion makes scale unclear. Ask for a side photo or measured thickness when needed. Use supplied measurements for fit-critical features. Label each photo estimate and keep the design provisional.';
+const photoGridInstructions = 'The user specified the physical spacing of the square grid in millimeters. Use it only if visible and consistent to estimate distances parallel to and near its plane. Ask for a straight overhead retake if perspective or occlusion makes scale unclear. Ask for a side photo or measured thickness when needed. Use supplied measurements for fit-critical features. Label each photo estimate and keep the design provisional.';
 
 export function readModelId(value) {
   return typeof value === 'string' && /^[A-Za-z0-9._-]{1,100}$/.test(value) ? value : null;
 }
 
-export function designPrompt({ description, measurement, image, previous, conversation = [], photoGrid, repair, stage, prototype, plan }) {
+export function designPrompt({ description, measurement, image, previous, conversation = [], photoGrid, photoGridMm, repair, stage, prototype, plan }) {
+  const grid = referenceGridMm(photoGrid, photoGridMm);
   return JSON.stringify({
     description: description || (image ? 'Use this photo as a design reference.' : 'Use the supplied measurements.'),
     knownMeasurements: measurement || null,
     referencePhoto: Boolean(image),
-    ...(image && photoGrid && { referenceGrid: { squareSizeMm: 25.4, guidance: photoGridInstructions } }),
+    ...(image && grid && { referenceGrid: { squareSizeMm: grid, guidance: photoGridInstructions } }),
     currentDesign: previous || null,
     ...(stage && { stage }),
     ...(prototype && { prototype: true }),

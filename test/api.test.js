@@ -105,3 +105,18 @@ test('uses the 1-inch grid only with an attached photo and keeps estimates provi
   assert.equal(textStatus, 200);
   assert.equal(withoutPhoto.design.needsReview, false);
 });
+
+test('passes custom square spacing in millimeters and rejects invalid scale', async () => {
+  const input = { description: 'Use the grid for rough scale.', image: photo, photoGridMm: 12.7 };
+  const [status, result] = await createDesign(input, key, async (_, options) => {
+    const inputText = JSON.parse(options.body).input[0].content[0].text;
+    assert.equal(JSON.parse(inputText).referenceGrid.squareSizeMm, 12.7);
+    return Response.json({
+      status: 'completed',
+      output: [{ content: [{ type: 'output_text', text: JSON.stringify(bracket) }] }],
+    });
+  });
+  assert.equal(status, 200);
+  assert.match(result.design.assumptions.at(-1), /12.7 mm grid/);
+  assert.equal((await createDesign({ ...input, photoGridMm: -2 }, key, () => assert.fail('Invalid grid reached the model')))[0], 400);
+});

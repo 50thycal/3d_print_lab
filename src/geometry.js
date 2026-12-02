@@ -22,7 +22,17 @@ function primitive(Manifold, { kind, size }) {
   }
 }
 
-export async function buildModel(input, wasmUrl, checks = []) {
+function toPositions(solid) {
+  const mesh = solid.getMesh();
+  const positions = new Float32Array(3 * mesh.triVerts.length);
+  for (let i = 0; i < mesh.triVerts.length; i++) {
+    const start = mesh.triVerts[i] * mesh.numProp;
+    positions.set(mesh.vertProperties.subarray(start, start + 3), i * 3);
+  }
+  return positions;
+}
+
+export async function buildModel(input, wasmUrl, checks = [], featureIndex = null) {
   const design = validateDesign(input);
   if (!design.features.length) throw new Error(design.summary);
   const Manifold = await getKernel(wasmUrl);
@@ -33,17 +43,20 @@ export async function buildModel(input, wasmUrl, checks = []) {
   }
   try {
     let model;
-    for (const feature of design.features) {
+    let selected;
+    for (const [index, feature] of design.features.entries()) {
       const base = keep(primitive(Manifold, feature));
       const oriented = keep(base.rotate(vector(feature.rotation)));
       const placed = keep(oriented.translate(vector(feature.center)));
       if (!model) {
         model = placed;
+        if (index === featureIndex) selected = placed;
         continue;
       }
       const next = keep(feature.action === 'cut' ? model.subtract(placed) : model.add(placed));
       const delta = Math.abs(next.volume() - model.volume());
       if (delta < 0.00001) throw new Error(`“${feature.label}” didn't change the solid. Check its position and dimensions.`);
+      if (index === featureIndex) selected = keep(feature.action === 'cut' ? model.subtract(next) : next.subtract(model));
       model = next;
     }
     if (model.isEmpty() || model.volume() <= 0) throw new Error('The features leave no printable solid.');
@@ -57,13 +70,12 @@ export async function buildModel(input, wasmUrl, checks = []) {
       throw new Error('The finished model must be between 0.2 and 500 mm on each axis.');
     }
     const origin = [0.5 * (min[0] + max[0]), 0.5 * (min[1] + max[1]), min[2]];
-    const seated = keep(model.translate(origin.map(value => -value)));
-    const mesh = seated.getMesh();
-    const positions = new Float32Array(3 * mesh.triVerts.length);
-    for (let i = 0; i < mesh.triVerts.length; i++) {
-      const start = mesh.triVerts[i] * mesh.numProp;
-      positions.set(mesh.vertProperties.subarray(start, start + 3), i * 3);
+    if (selected) {
+      if (design.features[featureIndex].action === 'add') selected = keep(selected.intersect(model));
+      return { positions: toPositions(keep(selected.translate(origin.map(value => -value)))) };
     }
+    const seated = keep(model.translate(origin.map(value => -value)));
+    const positions = toPositions(seated);
     const result = { design, dimensions, origin, volume: model.volume(), triangles: positions.length / 9, positions };
     if (checks.length) result.dimensionReport = checkDimensions(checks, result, (lower, upper) => {
       const size = upper.map((value, i) => value - lower[i]);

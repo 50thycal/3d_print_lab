@@ -13,7 +13,7 @@ if [ ! -f "$1/ready" ]; then
 fi
 `;
 
-export async function compileCad(design) {
+export async function compileCad(design, selected) {
   const [sandbox, compiler] = await Promise.all([
     Sandbox.getOrCreate({
       name: 'printlab-cadquery', persistent: true, runtime: 'python3.13',
@@ -21,6 +21,9 @@ export async function compileCad(design) {
     }),
     readFile(join(process.cwd(), 'subscription/build-cad.py')),
   ]);
+  if (sandbox.expiresAt && sandbox.expiresAt.getTime() - Date.now() < 90_000) {
+    await sandbox.extendTimeout(120_000).catch(() => {});
+  }
   const root = posix.join(sandbox.cwd, '.printlab-cadquery');
   const task = posix.join(root, randomUUID());
   const setup = await sandbox.runCommand('mkdir', ['-p', task]);
@@ -36,7 +39,7 @@ export async function compileCad(design) {
     const ready = await sandbox.runCommand('flock', [posix.join(root, 'setup.lock'), 'bash', '-c', install, 'printlab', root]);
     if (ready.exitCode !== 0) throw new Error('Could not install the CAD worker.');
     const run = await sandbox.runCommand({
-      cmd: 'timeout', args: ['45', 'python', script, input, output],
+      cmd: 'timeout', args: ['65', 'python', script, input, output, selected === null || selected === undefined ? '' : String(selected)],
       env: { PYTHONPATH: posix.join(root, 'packages') },
     });
     if (run.exitCode === 124) return { status: 422, payload: { error: 'The CAD build took too long. Simplify the design.' } };

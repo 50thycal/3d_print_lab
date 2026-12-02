@@ -47,6 +47,9 @@ export async function sandboxRequest(action, input, onProgress) {
     name: sandboxName, persistent: true, resources: { vcpus: 1 },
     timeout: 10 * 60_000, keepLastSnapshots: { count: 1 },
   }));
+  if (action === 'generate' && sandbox.expiresAt && sandbox.expiresAt.getTime() - Date.now() < 155_000) {
+    await sandbox.extendTimeout(180_000).catch(() => {});
+  }
   const root = posix.join(sandbox.cwd, '.printlab-codex');
   const version = createHash('sha256').update(JSON.stringify(files)).digest('hex').slice(0, 18);
   const sourceDir = posix.join(root, version);

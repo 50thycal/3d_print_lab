@@ -2,7 +2,7 @@ import wasmUrl from '@cad-wasm?url';
 import './style.css';
 import { axes, bracket, bracketDescription, checkPhotoScale, portablePrompt, readChatHistory, readChatReply, readDimensionChecks, replyChoices, validateDesign } from './spec.js';
 import { buildModel, encodeSTL } from './geometry.js';
-import { buildCadPreview, decodeFile } from './cad-preview.js';
+import { buildCadPreview, decodeFile, readCadMesh } from './cad-preview.js';
 import { runDesignTurn } from './design-turn.js';
 import { createViewer } from './viewer.js';
 import { subscriptionUI } from './subscription.js';
@@ -99,7 +99,7 @@ function userMessage(input) {
     text: [
       input.description,
       input.measurement && 'Measurements: ' + input.measurement,
-      input.image && (input.photoGrid ? 'Reference photo on a 1-inch grid attached.' : 'Reference photo attached.'),
+      input.image && (input.photoGridMm ? `Reference photo on a ${input.photoGridMm} mm square grid attached.` : 'Reference photo attached.'),
     ].filter(Boolean).join('\n'),
   };
 }
@@ -130,6 +130,38 @@ function refreshControls() {
   $('export-step').hidden = !model?.step;
 }
 
+let highlightTurn = 0;
+let selectedFeature = null;
+const highlightCache = new WeakMap();
+
+async function selectFeature(feature, index) {
+  const request = ++highlightTurn;
+  selectedFeature = index;
+  viewer?.setHighlight(null);
+  const badge = $('feature-selection');
+  badge.hidden = !feature;
+  if (!feature) return;
+  const name = feature.label + (feature.action === 'cut' ? ' · Removed material' : '');
+  badge.textContent = name + ' · Highlighting…';
+  const selectedModel = model;
+  if (!highlightCache.has(selectedModel)) highlightCache.set(selectedModel, new Map());
+  const cache = highlightCache.get(selectedModel);
+  try {
+    if (!cache.has(index)) {
+      const shape = selectedModel.design.engine === 'cadquery'
+        ? subscription.compile(selectedModel.design, index).then(result => readCadMesh(result.stl))
+        : buildModel(selectedModel.design, wasmUrl, [], index);
+      cache.set(index, shape.catch(error => { cache.delete(index); throw error; }));
+    }
+    const highlight = await cache.get(index);
+    if (request !== highlightTurn || model !== selectedModel) return;
+    viewer?.setHighlight(highlight);
+    badge.textContent = highlight.positions.length ? name : name + ' · No visible material';
+  } catch {
+    if (request === highlightTurn) badge.textContent = name + ' · Highlight unavailable';
+  }
+}
+
 function renderFeatures() {
   const advanced = model.design.engine === 'cadquery';
   const features = advanced ? model.design.operations : model.design.features;
@@ -137,9 +169,21 @@ function renderFeatures() {
   $('feature-count').textContent = String(features.length);
   $('feature-list').replaceChildren(...features.map((feature, index) => {
     const item = document.createElement('details');
+    item.name = 'model-features';
     const summary = document.createElement('summary');
     summary.textContent = feature.label + (feature.action === 'cut' ? ' · Cut' : '');
     item.append(summary);
+    item.addEventListener('toggle', () => {
+      if (!item.isConnected) return;
+      if (item.open) void selectFeature(feature, index);
+      else if (selectedFeature === index) void selectFeature(null, null);
+    });
+    const jump = document.createElement('button');
+    jump.type = 'button';
+    jump.className = 'link-button';
+    jump.textContent = 'View in 3D preview';
+    jump.addEventListener('click', () => $('viewport').scrollIntoView({ block: 'center' }));
+    item.append(jump);
     if (advanced) {
       const kind = document.createElement('p');
       kind.textContent = feature.kind;
@@ -237,7 +281,7 @@ function showModel(preserveView = false) {
   const { design, dimensions, triangles } = model;
   $('preview-name').textContent = mode === 'sample' ? design.name + ' · Sample' : design.name;
   $('model-dimensions').textContent = dimensions.map(n => Number(n.toFixed(2))).join(' × ') + ' mm';
-  $('model-check').textContent = 'One connected solid · ' + triangles.toLocaleString() + ' triangles';
+  $('model-check').textContent = ((model.solidCount ?? 1) > 1 ? model.solidCount + ' separate solids' : 'One connected solid') + ' · ' + triangles.toLocaleString() + ' triangles';
   $('model-summary').textContent = design.summary;
   $('model-check').title = design.summary;
   $('dimension-report-note').textContent = design.engine === 'cadquery'
@@ -263,6 +307,7 @@ function showModel(preserveView = false) {
     listItem.textContent = text;
     return listItem;
   }));
+  void selectFeature(null, null);
   $('features').hidden = false;
   status($('feature-status'));
   renderFeatures();
@@ -407,6 +452,7 @@ function clearPhoto() {
   photoRequest++;
   image = null;
   $('photo-on-grid').checked = false;
+  $('grid-spacing').hidden = true;
   $('photo-preview').removeAttribute('src');
   $('photo-preview').hidden = true;
   $('photo-drop').hidden = false;
@@ -417,7 +463,9 @@ function clearPhoto() {
 function currentInput() {
   return {
     description: description.value.trim(), measurement: measurement.value.trim(), image,
-    photoGrid: Boolean(image && $('photo-on-grid').checked),
+    photoGridMm: image && $('photo-on-grid').checked
+      ? Math.round($('grid-size').valueAsNumber * { mm: 1, cm: 10, in: 25.4 }[$('grid-unit').value] * 100000) / 100000
+      : null,
     previous: mode === 'design' ? model.design : null, conversation: readChatHistory(conversation),
   };
 }
@@ -438,6 +486,7 @@ function exportName() {
   return chat?.versions.length > 1 ? name + '-v' + (chat.selected + 1) : name;
 }
 
+$('photo-on-grid').addEventListener('change', () => { $('grid-spacing').hidden = !$('photo-on-grid').checked; });
 $('take-photo').addEventListener('click', () => $('camera').click());
 for (const id of ['photo', 'camera']) $(id).addEventListener('change', event => addPhoto(event.target.files[0]));
 $('remove-photo').addEventListener('click', clearPhoto);
@@ -480,6 +529,11 @@ for (const button of document.querySelectorAll('[data-close]')) {
 $('design-form').addEventListener('submit', event => {
   event.preventDefault();
   const input = currentInput();
+  if (input.photoGridMm !== null && !(input.photoGridMm >= 0.1 && input.photoGridMm <= 500)) {
+    status(formStatus, 'Enter the width of one grid square and choose its unit.', true);
+    $('grid-size').focus();
+    return;
+  }
   input.stage = event.submitter?.id === 'discuss' ? 'discuss' : 'build';
   input.prototype = $('prototype-mode').checked;
   if (!input.description && !input.measurement && !input.image) {

@@ -20,6 +20,14 @@ const settings = {
 
 export const deviceURL = 'https://auth.openai.com/codex/device';
 
+function codexFailure(error) {
+  const category = typeof error?.codexErrorInfo === 'string' ? error.codexErrorInfo : '';
+  const message = typeof error?.message === 'string' ? error.message : '';
+  const code = category === 'usageLimitExceeded' || error?.code === 429 ||
+    /usage limit|rate limit|quota exceeded|credits exhausted/i.test(message) ? 'usage_limit' : 'model_failed';
+  return Object.assign(new Error('Codex did not complete the request.'), { code });
+}
+
 export class Codex {
   constructor(root, binary) {
     this.home = join(root, 'codex-home');
@@ -103,7 +111,7 @@ export class Codex {
       return;
     }
     if (Object.hasOwn(message, 'id')) {
-      const error = message.error ? new Error('Codex rejected the request.') : null;
+      const error = message.error ? codexFailure(message.error) : null;
       this.pending.get(message.id)?.settle(error, message.result);
       return;
     }
@@ -220,7 +228,9 @@ export class Codex {
       const threadModel = readModelId(started.model);
       onProgress?.('model', threadModel);
       const { text, reroutedModel } = await this.runTurn(threadId, message, effort, onProgress, outputSchema);
-      const raw = JSON.parse(text);
+      let raw;
+      try { raw = JSON.parse(text); }
+      catch { return [502, { error: 'ChatGPT returned incomplete CAD data. Try a smaller group of parts.', code: 'invalid_design_output' }]; }
       const model = reroutedModel ?? threadModel;
       if (input.stage === 'plan') {
         if (typeof raw.plan !== 'string' || !raw.plan.trim() || raw.plan.length > 2000) {
@@ -252,7 +262,7 @@ export class Codex {
     });
     completed.catch(() => {});
     let expected;
-    const timer = setTimeout(() => settle(new Error('ChatGPT did not complete the design.')), 70_000);
+    const timer = setTimeout(() => settle(Object.assign(new Error('ChatGPT took too long.'), { code: 'model_timeout' })), 115_000);
     const item = value => {
       if (value?.threadId === threadId && value.item?.type === 'agentMessage') messages.push(value);
     };
@@ -286,7 +296,7 @@ export class Codex {
       expected = started.turn.id;
       if (completions.has(expected)) settle(null, completions.get(expected));
       const final = await completed;
-      if (final.status !== 'completed') throw new Error('ChatGPT did not complete the design.');
+      if (final.status !== 'completed') throw codexFailure(final.error);
       const candidates = [...(final.items ?? []), ...messages.filter(v => v.turnId === expected).map(v => v.item)]
         .filter(value => value.type === 'agentMessage' && value.phase !== 'commentary' && value.text);
       const output = candidates.findLast(value => value.phase === 'final_answer') ?? candidates.at(-1);

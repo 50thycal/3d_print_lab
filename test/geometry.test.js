@@ -73,3 +73,13 @@ test('rejects disconnected solids and cutters that do not touch the model', asyn
   missed.features[2].center.x += 100;
   await assert.rejects(buildModel(missed), /didn't change the solid/);
 });
+
+test('a selected cut highlights the removed material in the finished preview coordinates', async () => {
+  const selected = await buildModel(bracket, undefined, [], 2);
+  const built = await buildModel(bracket);
+  assert.ok(selected.positions.length > 0);
+  assert.ok(selected.positions.length < built.positions.length);
+  const z = Array.from(selected.positions).filter((_, index) => index % 3 === 2);
+  assert.equal(Math.min(...z), 0);
+  assert.equal(Math.max(...z), 5);
+});

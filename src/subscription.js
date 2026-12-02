@@ -185,7 +185,7 @@ export function subscriptionUI({ onChange }) {
     open: () => refresh(),
     connected: () => Boolean(state.connected),
     planningEnabled: () => workflow.value !== 'single',
-    compile: design => api('compile', { design }),
+    compile: (design, featureIndex) => api('compile', { design, featureIndex }),
     generate: async (input, onProgress) => {
       const model = modelFields[input.stage ?? 'build']?.value || null;
       const effort = effortFields[input.stage]?.value || null;

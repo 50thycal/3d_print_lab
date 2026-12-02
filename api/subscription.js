@@ -6,6 +6,7 @@ import { readModelId } from '../src/spec.js';
 export default async function handler(request, response) {
   response.setHeader('Cache-Control', 'no-store');
   const secret = process.env.PRINTLAB_OWNER_CODE;
+  const started = Date.now();
   let streaming = false;
   const send = event => response.write(JSON.stringify(event) + '\n');
   const wantsProgress = request.headers.accept === 'application/x-ndjson';
@@ -31,7 +32,10 @@ export default async function handler(request, response) {
     secret: secret?.length >= 24 ? secret : undefined, call: sandboxRequest, compile: compileCad, onProgress,
   });
   if (request.method === 'POST' && request.body?.action === 'generate' && (result.status === 200 || reportedModel)) {
-    log('finished', { status: result.status, model: readModelId(result.payload?.model) ?? reportedModel });
+    log('finished', {
+      status: result.status, model: readModelId(result.payload?.model) ?? reportedModel, durationMs: Date.now() - started,
+      code: ['model_timeout', 'usage_limit', 'model_failed', 'invalid_design_output'].includes(result.payload?.code) ? result.payload.code : undefined,
+    });
   }
   if (streaming) {
     send({ result });

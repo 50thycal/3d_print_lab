@@ -39,6 +39,11 @@ export function createViewer(container) {
   });
   const activeOutline = new LineBasicMaterial({ color: '#cbea79', depthTest: false, transparent: true, opacity: 0.72 });
   const otherOutline = new LineBasicMaterial({ color: '#67dcff', depthTest: false, transparent: true, opacity: 0.82 });
+  const selectionFill = new MeshStandardMaterial({ color: '#ff962e', emissive: '#692505', transparent: true, opacity: 0.52, depthTest: false, depthWrite: false });
+  const selectionEdge = new LineBasicMaterial({ color: '#ffd19a', depthTest: false, transparent: true, opacity: 0.92 });
+  let activeModel;
+  let activeHighlight;
+  let highlightObjects = [];
   const direction = new Vector3(1.15, -1.45, 1.13).normalize();
   const framingCenter = new Vector3();
 
@@ -82,9 +87,22 @@ export function createViewer(container) {
     mesh.renderOrder = order;
     edges.renderOrder = order + 2;
     world.add(mesh, edges);
+    return [mesh, edges];
+  }
+
+  function setHighlight(feature) {
+    for (const item of highlightObjects) {
+      item.geometry.dispose();
+      world.remove(item);
+    }
+    activeHighlight = feature;
+    highlightObjects = feature?.positions.length ? addMesh(feature, selectionFill, selectionEdge, undefined, 10) : [];
+    render();
   }
 
   function setModel(model, comparison, preserveView = false) {
+    const highlighted = model === activeModel ? activeHighlight : null;
+    activeModel = model;
     const viewDirection = preserveView ? camera.position.clone().sub(controls.target).normalize() : direction;
     for (const item of [...world.children]) {
       item.geometry.dispose();
@@ -110,8 +128,10 @@ export function createViewer(container) {
     grid.rotation.x = Math.PI / 2;
     grid.position.z = -0.02;
     world.add(grid);
+    highlightObjects = [];
+    setHighlight(highlighted);
     frame(viewDirection);
   }
 
-  return { setModel, reset };
+  return { setModel, setHighlight, reset };
 }

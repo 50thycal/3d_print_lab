@@ -36,7 +36,7 @@ export async function runDesignTurn(input, { generate, build, progress }) {
     if (!revised.design) outcome.issues.unshift(...first.issues);
     if (!outcome.issues.length) return { reply: revised, modelId, candidate: outcome.candidate, repaired: true };
   } catch (error) {
-    outcome = { issues: [...first.issues, 'The repair request did not complete.'] };
+    outcome = { issues: [...first.issues, 'Repair: ' + String(error.message || 'The request did not complete.').slice(0, 240)] };
   }
 
   reply = {
