@@ -83,3 +83,13 @@ test('a selected cut highlights the removed material in the finished preview coo
   assert.equal(Math.min(...z), 0);
   assert.equal(Math.max(...z), 5);
 });
+
+test('a design with more than 100 explicit basic features builds and preserves all features', async () => {
+  const v = (x, y, z) => ({ x, y, z });
+  const box = (label, size, center) => ({ label, kind: 'box', action: 'add', size, center, rotation: v(0, 0, 0) });
+  const additions = Array.from({ length: 120 }, (_, n) =>
+    box('Rib ' + (n + 1), v(2, 2, 1.5), v(-27.5 + 5 * (n % 12), -18 + 4 * Math.floor(n / 12), 6.25)));
+  const result = await buildModel({ ...bracket, features: [box('Base', v(60, 45, 6), v(0, 0, 3)), ...additions] });
+  assert.equal(result.design.features.length, 121);
+  assert.deepEqual(result.dimensions, [60, 45, 7]);
+});

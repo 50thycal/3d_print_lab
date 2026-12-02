@@ -3,10 +3,10 @@
   "outputDirectory": "dist",
   "functions": {
     "api/design.js": {
-      "maxDuration": 60
+      "maxDuration": 120
     },
     "api/subscription.js": {
-      "maxDuration": 180,
+      "maxDuration": 270,
       "includeFiles": "{subscription/*.mjs,subscription/build-cad.py,src/design-input.js,src/spec.js,src/cad-spec.js}"
     }
   },

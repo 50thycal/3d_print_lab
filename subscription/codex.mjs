@@ -227,7 +227,7 @@ export class Codex {
       threadId = started.thread.id;
       const threadModel = readModelId(started.model);
       onProgress?.('model', threadModel);
-      const { text, reroutedModel } = await this.runTurn(threadId, message, effort, onProgress, outputSchema);
+      const { text, reroutedModel } = await this.runTurn(threadId, message, effort, onProgress, outputSchema, input.stage === 'build' ? 160_000 : 115_000);
       let raw;
       try { raw = JSON.parse(text); }
       catch { return [502, { error: 'ChatGPT returned incomplete CAD data. Try a smaller group of parts.', code: 'invalid_design_output' }]; }
@@ -245,7 +245,7 @@ export class Codex {
     }
   }
 
-  async runTurn(threadId, input, effort, onProgress, outputSchema) {
+  async runTurn(threadId, input, effort, onProgress, outputSchema, timeout) {
     const messages = [];
     const completions = new Map();
     const reroutes = new Map();
@@ -262,7 +262,7 @@ export class Codex {
     });
     completed.catch(() => {});
     let expected;
-    const timer = setTimeout(() => settle(Object.assign(new Error('ChatGPT took too long.'), { code: 'model_timeout' })), 115_000);
+    const timer = setTimeout(() => settle(Object.assign(new Error('ChatGPT took too long.'), { code: 'model_timeout' })), timeout);
     const item = value => {
       if (value?.threadId === threadId && value.item?.type === 'agentMessage') messages.push(value);
     };

@@ -21,10 +21,10 @@ export async function createDesign(body, authorization, send = fetch) {
     const result = await send('https://api.openai.com/v1/responses', {
       method: 'POST',
       headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-      signal: AbortSignal.timeout(48_000),
+      signal: AbortSignal.timeout(95_000),
       body: JSON.stringify({
         model: requestModel, instructions: turnInstructions(input), store: false,
-        reasoning: { effort: 'low' }, max_output_tokens: 6000,
+        reasoning: { effort: 'low' }, max_output_tokens: 24000,
         input: [{ role: 'user', content }],
         text: { format: { type: 'json_schema', name: 'printlab_chat', strict: true, schema: chatSchema } },
       }),

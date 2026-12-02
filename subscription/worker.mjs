@@ -103,7 +103,7 @@ function call(payload) {
       } catch (error) { reject(error); }
     });
     req.on('error', reject);
-    req.setTimeout(155_000, () => req.destroy(new Error('Worker timed out.')));
+    req.setTimeout(205_000, () => req.destroy(new Error('Worker timed out.')));
     req.end(payload);
   });
 }

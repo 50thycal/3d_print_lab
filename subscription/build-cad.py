@@ -14,6 +14,12 @@ def make_shape(op):
     kind = op["kind"]
     if kind == "box":
         return cq.Workplane().box(*xyz(op["size"])).val()
+    if kind == "linearPattern":
+        box = cq.Workplane().box(*xyz(op["size"])).val()
+        step = xyz(op["step"])
+        return cq.Compound.makeCompound([
+            box.translate(tuple(component * index for component in step)) for index in range(op["count"])
+        ])
     if kind == "cylinder":
         return cq.Solid.makeCylinder(op["radius"], op["height"])
     if kind == "cone":

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { extname, join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
+import { detailed, patterned } from './detailed-fixtures.mjs';
 import { handleSubscriptionHttp } from '../api/subscription.js';
 import { finishChatTurn } from '../src/spec.js';
 
@@ -43,7 +44,7 @@ async function compile(design, selected) {
       'subscription/build-cad.py', input, output, selected === null ? '' : String(selected),
     ], { timeout: 65_000 });
     const result = JSON.parse(await readFile(output, 'utf8'));
-    compiled.push({ status: result.status, code: result.payload.code, count: result.payload.solidCount });
+    compiled.push({ status: result.status, code: result.payload.code, count: result.payload.solidCount, ...(!design.concept && { operations: design.operations.length, volume: result.payload.volume }) });
     return result;
   } finally {
     await rm(folder, { recursive: true, force: true });
@@ -53,13 +54,19 @@ async function compile(design, selected) {
 async function fakeModel(action, input, progress) {
   if (action === 'status') return { status: 200, payload: { connected: true, models: [] } };
   assert.equal(action, 'generate');
-  assert.equal(input.prototype, true);
-  assert.equal(input.photoGridMm, 12.7);
-  assert.match(input.image, /^data:image\/jpeg;base64,/);
+  const longDesign = input.description === detailed.name ? detailed : input.description === patterned.name ? patterned : null;
+  if (!longDesign) {
+    assert.equal(input.prototype, true);
+    assert.equal(input.photoGridMm, 12.7);
+    assert.match(input.image, /^data:image\/jpeg;base64,/);
+  }
   requests.push(input);
   const model = input.stage === 'plan' ? 'test-planner' : 'test-builder';
   progress('model', model);
   if (input.stage === 'plan') return { status: 200, payload: { model, plan: 'Create a curved body.' } };
+  if (longDesign) return {
+    status: 200, payload: { ...finishChatTurn({ reply: 'Detail built.', design: longDesign }, input), model },
+  };
   const operations = !input.repair || input.description.startsWith('Fail')
     ? [...part.operations, badCut] : [...part.operations, buriedEye];
   if (input.repair) assert.match(input.repair.issues[0], /Flatten underside.*removed the entire part/);
@@ -149,6 +156,21 @@ try {
   await page.reload();
   await page.waitForFunction(name => document.getElementById('preview-name').textContent === name, part.name);
   assert.equal(await page.locator('#export-stl').isDisabled(), true);
+  await page.locator('#prototype-mode').uncheck();
+  for (const design of [detailed, patterned]) {
+    await page.locator('#description').fill(design.name);
+    await page.locator('#generate').click();
+    await page.getByText(design.name, { exact: true }).and(page.locator('#preview-name')).waitFor({ timeout: 75_000 });
+    assert.equal(await page.locator('#feature-count').textContent(), String(design.operations.length));
+    assert.equal(await page.locator('#export-stl').isEnabled(), true);
+  }
+  const [literal, pattern] = compiled.slice(-2);
+  assert.equal(literal.operations, 121);
+  assert.equal(literal.count, 1);
+  assert.equal(pattern.count, 1);
+  assert.ok(Math.abs(literal.volume - pattern.volume) < 0.001);
+
+  console.log('PASS: 121 explicit CAD operations and their patterned equivalent reached the mobile preview.');
   console.log('PASS: mobile owner sign-in, photo and scale, planning, real CadQuery compile, one repair, visible preview, failed-repair fallback, and reload.');
 } finally {
   await browser?.close();
