@@ -39,3 +39,19 @@ test('a CadQuery preview reads the STL positions and checks the kernel dimension
   assert.equal(result.triangles, 1);
   assert.equal(result.dimensionReport[0].issue, null);
 });
+
+test('a prototype saves only the operations in the compiled solid and names omissions', async () => {
+  const data = Buffer.alloc(134);
+  data.writeUInt32LE(1, 80);
+  const design = { ...cad, concept: true, operations: [
+    ...cad.operations, { ...placed, kind: 'sphere', label: 'Left eye', radius: 1, optional: true },
+  ] };
+  const saved = validateDesign(design);
+  assert.equal(saved.operations[2].optional, true);
+  const result = await buildCadPreview(saved, [], async () => ({
+    stl: data.toString('base64'), dimensions: [8, 8, 24], origin: [0, 0, 0], volume: 999, omittedOperations: [2],
+  }));
+  assert.deepEqual(result.omittedLabels, ['Left eye']);
+  assert.deepEqual(result.design.operations, saved.operations.slice(0, 2));
+  assert.equal(result.design.concept, true);
+});

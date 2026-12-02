@@ -36,31 +36,56 @@ def make_shape(op):
     raise ValueError("Unsupported CAD operation.")
 
 
+def place(op, label):
+    try:
+        shape = make_shape(op)
+        for axis, angle in enumerate(xyz(op["rotation"])):
+            if angle:
+                shape = shape.rotate((0, 0, 0), tuple(int(i == axis) for i in range(3)), angle)
+        return shape.translate(xyz(op["position"]))
+    except Exception:
+        hint = "Use a gentler curve or smaller profile radius." if op["kind"] == "sweep" else "Check its dimensions and placement."
+        raise ValueError(f"{label} could not form geometry. {hint}") from None
+
+
+def apply_operation(before, shape, cut, label, connected_detail):
+    if before is None:
+        if shape.isValid() and shape.Volume() > 0:
+            return shape
+        raise ValueError(f"{label} could not form a valid solid.")
+    for tolerance in (None, 0.005):
+        try:
+            result = before.cut(shape, tol=tolerance) if cut else before.fuse(shape, tol=tolerance)
+            change = abs(result.Volume() - before.Volume())
+            valid = result.isValid()
+            connected = not connected_detail or len(result.Solids()) == len(before.Solids())
+        except Exception:
+            continue
+        if change < 0.00001:
+            hint = "Move the cut into existing material." if cut else "Move the feature so some of it extends beyond the existing surface."
+            raise ValueError(f"{label} did not change the solid. {hint}")
+        if valid and connected:
+            return result
+    raise ValueError(f"{label} could not join cleanly. Move it away from a tangent edge and increase overlap.")
+
+
 def build(design, selection=None):
     result = None
     selected = None
+    omitted = []
     for index, op in enumerate(design["operations"]):
         label = f'Operation {index + 1} “{op["label"]}” ({op["kind"]})'
-        try:
-            shape = make_shape(op)
-            for axis, angle in enumerate(xyz(op["rotation"])):
-                if angle:
-                    shape = shape.rotate((0, 0, 0), tuple(int(i == axis) for i in range(3)), angle)
-            shape = shape.translate(xyz(op["position"]))
-        except Exception:
-            hint = "Use a gentler curve or smaller profile radius." if op["kind"] == "sweep" else "Check its dimensions and placement."
-            raise ValueError(f"{label} could not form geometry. {hint}") from None
         before = result
         cut = op["action"] == "cut"
+        optional = bool(before is not None and design.get("concept") and not cut and op.get("optional"))
         try:
-            result = shape if before is None else before.cut(shape) if cut else before.fuse(shape)
-        except Exception:
-            raise ValueError(f"{label} failed during the CAD boolean. Try moving it away from a tangent edge.") from None
-        if before is not None and abs(result.Volume() - before.Volume()) < 0.00001:
-            hint = "Move the cut into existing material." if cut else "Move the feature so some of it extends beyond the existing surface."
-            raise ValueError(f"{label} did not change the solid. {hint}")
-        if not result.isValid():
-            raise ValueError(f"{label} left invalid geometry. Increase overlap or simplify the shape.")
+            shape = place(op, label)
+            result = apply_operation(before, shape, cut, label, optional)
+        except ValueError:
+            if not optional or index == selection:
+                raise
+            omitted.append(index)
+            continue
         if index == selection:
             selected = (before.cut(result) if cut else shape.cut(before)) if before is not None else shape
 
@@ -83,14 +108,14 @@ def build(design, selection=None):
         result = selected
     if not result or result.Volume() <= 0:
         raise ValueError("This feature has no visible volume in the finished model.")
-    return result.translate(tuple(-value for value in origin)), dimensions, origin, count
+    return result.translate(tuple(-value for value in origin)), dimensions, origin, count, omitted
 
 
 def main(input_path, output_path, selected=""):
     output = Path(output_path)
     try:
         selection = int(selected) if selected else None
-        solid, dimensions, origin, count = build(json.loads(Path(input_path).read_text()), selection)
+        solid, dimensions, origin, count, omitted = build(json.loads(Path(input_path).read_text()), selection)
         stl, step = output.with_suffix(".stl"), output.with_suffix(".step")
         # Bound response size while keeping STEP as the precise curved solid.
         solid.exportStl(str(stl), tolerance=0.10, angularTolerance=0.25, relative=False)
@@ -101,7 +126,7 @@ def main(input_path, output_path, selected=""):
         if sum(file.stat().st_size for _, file in files) > 2_650_000:
             raise ValueError("This model is too detailed for one preview. Simplify the curve or split the design.")
         data = {suffix: base64.b64encode(file.read_bytes()).decode() for suffix, file in files}
-        result = {"status": 200, "payload": {**data, "dimensions": dimensions, "origin": origin, "volume": solid.Volume(), "solidCount": count}}
+        result = {"status": 200, "payload": {**data, "dimensions": dimensions, "origin": origin, "volume": solid.Volume(), "solidCount": count, "omittedOperations": omitted}}
     except ValueError as error:
         result = {"status": 422, "payload": {"error": str(error)}}
     output.write_text(json.dumps(result))

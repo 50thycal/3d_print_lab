@@ -620,7 +620,11 @@ $('design-form').addEventListener('submit', event => {
       if (result.modelId) reply.model = result.modelId;
       if (planningModel) reply.planningModel = planningModel;
       if (result.issues) reply.issues = result.issues;
-      if (result.candidate) reply.version = installModel(result.candidate);
+      if (result.candidate) {
+        const omitted = result.candidate.omittedLabels;
+        if (omitted?.length) reply.text += '\n\nThe concept preview leaves out these optional details that could not join the CAD solid: ' + omitted.join(', ') + '.';
+        reply.version = installModel(result.candidate);
+      }
       chat.updated = Date.now();
       saveConversation([...earlier, turn, reply]);
       status(formStatus);

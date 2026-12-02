@@ -19,7 +19,12 @@ export function readCadMesh(encoded) {
 
 export async function buildCadPreview(design, checks, compile) {
   const built = await compile(design);
-  const result = { design, dimensions: built.dimensions, origin: built.origin, volume: built.volume,
+  const omitted = design.concept && Array.isArray(built.omittedOperations) ? new Set(built.omittedOperations) : new Set();
+  const omittedLabels = design.operations.filter((_, index) => omitted.has(index)).map(op => op.label);
+  const effectiveDesign = omittedLabels.length
+    ? { ...design, operations: design.operations.filter((_, index) => !omitted.has(index)) }
+    : design;
+  const result = { design: effectiveDesign, omittedLabels, dimensions: built.dimensions, origin: built.origin, volume: built.volume,
     ...readCadMesh(built.stl), step: built.step, solidCount: built.solidCount ?? 1 };
   // Use the CAD kernel bounds. The existing socket probe requires a Manifold boolean.
   if (checks.length) result.dimensionReport = checkDimensions(checks.filter(check => check.kind === 'overall'), result);
