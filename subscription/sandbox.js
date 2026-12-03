@@ -41,14 +41,15 @@ async function atStage(stage, callback) {
 }
 
 export async function sandboxRequest(action, input, onProgress) {
+  const deadline = AbortSignal.timeout(action === 'generate' ? 225_000 : 65_000);
   if (action === 'generate') onProgress?.('connecting');
   const files = await atStage('read-source', sources);
   const sandbox = await atStage('open-sandbox', () => Sandbox.getOrCreate({
     name: sandboxName, persistent: true, resources: { vcpus: 1 },
-    timeout: 10 * 60_000, keepLastSnapshots: { count: 1 },
+    timeout: 10 * 60_000, signal: deadline, keepLastSnapshots: { count: 1 },
   }));
-  if (action === 'generate' && sandbox.expiresAt && sandbox.expiresAt.getTime() - Date.now() < 205_000) {
-    await sandbox.extendTimeout(225_000).catch(() => {});
+  if (action === 'generate' && sandbox.expiresAt && sandbox.expiresAt.getTime() - Date.now() < 250_000) {
+    await sandbox.extendTimeout(270_000, { signal: deadline }).catch(() => {});
   }
   const root = posix.join(sandbox.cwd, '.printlab-codex');
   const version = createHash('sha256').update(JSON.stringify(files)).digest('hex').slice(0, 18);
@@ -57,7 +58,7 @@ export async function sandboxRequest(action, input, onProgress) {
   const id = randomUUID();
   const requestPath = posix.join(root, id + '.request');
   const responsePath = posix.join(root, id + '.response');
-  const initialized = await sandbox.runCommand('mkdir', ['-p', sourceDir]);
+  const initialized = await sandbox.runCommand('mkdir', ['-p', sourceDir], { signal: deadline });
   if (initialized.exitCode !== 0) throw new Error('Could not prepare the ChatGPT worker.');
   try {
     await sandbox.writeFiles([
@@ -65,18 +66,18 @@ export async function sandboxRequest(action, input, onProgress) {
         path: posix.join(sourceDir, name), content: Buffer.from(content), mode: 0o600,
       })),
       { path: requestPath, content: Buffer.from(JSON.stringify({ action, input })), mode: 0o600 },
-    ]);
+    ], { signal: deadline });
     // Starting again is safe. A single OS lock protects the worker and its account.
     await sandbox.runCommand({
       cmd: 'flock', args: ['-n', '-F', posix.join(root, 'worker.lock'), 'bash', '-c', installAndRun, 'printlab', root, script],
-      detached: true,
+      detached: true, signal: deadline,
     });
     if (action === 'generate') onProgress?.('waiting');
     const command = await sandbox.runCommand({
-      cmd: 'node', args: [script, 'send', root, requestPath, responsePath], detached: true,
+      cmd: 'node', args: [script, 'send', root, requestPath, responsePath], detached: true, signal: deadline,
     });
     const logsAbort = new AbortController();
-    const follow = onProgress && (async () => {
+    if (onProgress) void (async () => {
       for await (const log of command.logs({ signal: logsAbort.signal })) {
         if (log.stream !== 'stdout') continue;
         const line = log.data.trim();
@@ -88,13 +89,21 @@ export async function sandboxRequest(action, input, onProgress) {
         }
       }
     })().catch(() => { /* Generation can still succeed if log streaming fails. */ });
-    const call = await command.wait().finally(() => logsAbort.abort());
-    await follow;
+    const call = await command.wait({ signal: deadline }).finally(() => logsAbort.abort());
     if (call.exitCode !== 0) throw new Error('The ChatGPT worker did not respond.');
-    const result = await sandbox.readFileToBuffer({ path: responsePath });
+    const result = await sandbox.readFileToBuffer({ path: responsePath }, { signal: deadline });
     if (!result) throw new Error('No response from the ChatGPT worker.');
     return JSON.parse(result.toString('utf8'));
+  } catch (error) {
+    if (action === 'generate' && deadline.aborted) {
+      // The sandbox may have saved its response before the command monitor lost contact.
+      const saved = await sandbox.readFileToBuffer({ path: responsePath }, { signal: AbortSignal.timeout(5000) }).catch(() => null);
+      try { if (saved) return JSON.parse(saved.toString('utf8')); }
+      catch { /* A partial response cannot be used. */ }
+      return { status: 504, payload: { code: 'model_timeout', error: 'The ChatGPT worker did not return before its deadline.' } };
+    }
+    throw error;
   } finally {
-    await sandbox.runCommand('rm', ['-f', requestPath, responsePath]).catch(() => {});
+    await sandbox.runCommand('rm', ['-f', requestPath, responsePath], { signal: AbortSignal.timeout(5000) }).catch(() => {});
   }
 }

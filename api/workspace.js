@@ -4,7 +4,7 @@ import { compactChat, expandChat, isVersionId, readVersionDesign, saveVersion } 
 import { ownerSession } from '../subscription/access.js';
 import { privateStore } from '../subscription/private-store.js';
 import { enqueueBuild } from '../subscription/queue.js';
-import { chatPath, isId, readWorkspaceChat, saveChat, startBuild, resumeBuild } from '../subscription/workspace.js';
+import { chatPath, isId, readWorkspaceChat, saveChat, startBuild, resumeBuild, recoverBuild, stopBuild } from '../subscription/workspace.js';
 
 export async function handleWorkspace(request, response, {
   store = process.env.BLOB_READ_WRITE_TOKEN ? privateStore : null, enqueue = enqueueBuild,
@@ -40,9 +40,10 @@ export async function handleWorkspace(request, response, {
         if (!isId(id)) return json(400, { error: 'Invalid chat.' });
         const path = chatPath(id);
         const record = await store.read(path);
-        const chat = await clientChat(record?.data ?? null);
-        if (references && record && chat !== record.data) await store.write(path, chat, record.etag);
-        return json(200, { chat });
+        const chat = await recoverBuild(store, enqueue, record?.data ?? null);
+        const presented = await clientChat(chat);
+        if (references && record && chat === record.data && presented !== chat) await store.write(path, presented, record.etag);
+        return json(200, { chat: presented });
       }
       const result = await store.paths('printlab/chats/', params.get('cursor') || undefined);
       return json(200, { ids: result.paths.map(path => path.slice('printlab/chats/'.length, -5)), cursor: result.cursor });
@@ -52,6 +53,7 @@ export async function handleWorkspace(request, response, {
     const { action } = request.body ?? {};
     if (action === 'version') return json(200, { version: await saveVersion(store, request.body.version) });
     if (action === 'save') return json(200, { chat: await clientChat(await saveChat(store, readWorkspaceChat(request.body.chat))) });
+    if (action === 'stop') return json(200, { chat: await clientChat(await stopBuild(store, request.body.chatId, request.body.id)) });
     if (action === 'resume') return json(200, { chat: await clientChat(await resumeBuild(store, enqueue, request.body.chatId, request.body.id)) });
     if (action === 'start') return json(202, { chat: await clientChat(await startBuild(store, enqueue, request.body)) });
     return json(400, { error: 'Unknown workspace action.' });

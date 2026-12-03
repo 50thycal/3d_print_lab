@@ -4,13 +4,13 @@ const privateAccess = { access: 'private' };
 
 export const privateStore = {
   async read(path) {
-    const found = await get(path, { ...privateAccess, useCache: false });
+    const found = await get(path, { ...privateAccess, useCache: false, abortSignal: AbortSignal.timeout(12_000) });
     return found ? { data: await new Response(found.stream).json(), etag: found.blob.etag } : null;
   },
   async write(path, data, etag) {
     try {
       return await put(path, JSON.stringify(data), {
-        ...privateAccess, contentType: 'application/json', addRandomSuffix: false,
+        ...privateAccess, contentType: 'application/json', addRandomSuffix: false, abortSignal: AbortSignal.timeout(12_000),
         ...(etag && { ifMatch: etag, allowOverwrite: true }),
       });
     } catch (error) {

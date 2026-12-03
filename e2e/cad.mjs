@@ -325,6 +325,13 @@ try {
   assert.equal(chat.versions.length, 3);
   assert.ok(chat.versions.every(version => version.ref && !version.design));
   assert.equal(chat.messages.length, 6);
+  await fourth.tab.locator('#description').fill('Make a small bean.');
+  await fourth.tab.locator('#generate').click();
+  await fourth.tab.getByRole('button', { name: 'Stop waiting' }).click();
+  await fourth.tab.getByText('Build stopped. Your draft is ready to retry.').waitFor();
+  assert.equal(await fourth.tab.locator('#description').inputValue(), 'Make a small bean.');
+  assert.equal(await fourth.tab.locator('#generate').isEnabled(), true);
+  console.log('PASS: Stop waiting restores the draft and unlocks the build button.');
   console.log('PASS: CAD patch, independent versions, portable backup, and valid export without a browser preview.');
   assert.equal([...records.values()].some(row => row.data.phase === 'finished' && row.data.input), false);
   console.log('PASS: background builds finished with the browser closed, a clean install restored both model versions, and STEP downloaded separately.');

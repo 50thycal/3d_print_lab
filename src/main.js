@@ -420,7 +420,9 @@ function showBuildStatus() {
   const count = workspace.chats.filter(item => item.pending).length;
   status($('build-status'), pending
     ? `${pending.label ?? 'Queued for a background build'}${pending.model ? ' · ' + pending.model : ''}. You can leave this screen.`
-    : count ? `${count} ${count === 1 ? 'chat has a build' : 'chats have builds'} running in the background.` : '');
+    : chat?.buildError ?? (count ? `${count} ${count === 1 ? 'chat has a build' : 'chats have builds'} running in the background.` : ''),
+    Boolean(!pending && chat?.buildError));
+  $('stop-build').hidden = !pending || !owner;
   refreshControls();
 }
 
@@ -821,6 +823,12 @@ $('design-form').addEventListener('submit', event => {
     }
   });
 });
+
+$('stop-build').addEventListener('click', () => runAction(formStatus, async () => {
+  const pending = chat?.pending;
+  if (pending) await acceptCloudChat(await cloudWorkspace.stop(chat.id, pending.id));
+  scheduleBuildPoll();
+}));
 
 $('load-sample').addEventListener('click', () => runAction(formStatus, async () => {
   measurement.value = '64 mm overall width, 5 mm hole diameter';

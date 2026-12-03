@@ -34,6 +34,7 @@ export const cloudWorkspace = {
   status: async id => (await workspaceRequest('?id=' + encodeURIComponent(id))).chat,
   save: async chat => (await workspaceRequest('', { action: 'save', chat: await prepareChat(chat) })).chat,
   start: async (id, chat, input, planning) => (await workspaceRequest('', { action: 'start', id, chat: await prepareChat(chat), input: { ...input, previous: null }, planning })).chat,
+  stop: async (chatId, id) => (await workspaceRequest('', { action: 'stop', chatId, id })).chat,
   resume: async (chatId, id) => (await workspaceRequest('', { action: 'resume', chatId, id })).chat,
   version: async ref => (await workspaceRequest('?version=' + encodeURIComponent(ref))).design,
   preview: asset => workspaceRequest('?asset=' + asset + '&format=preview.json'),

@@ -7,6 +7,10 @@ import { updateRecord } from './private-store.js';
 export const isId = value => typeof value === 'string' && /^[\w-]{1,80}$/.test(value);
 export const chatPath = id => 'printlab/chats/' + id + '.json';
 const jobPath = id => 'printlab/jobs/' + id + '.json';
+const stageWindow = 6 * 60_000;
+const attemptOf = pending => pending?.attempt ?? 0;
+const sameTask = (chat, id, attempt) => chat?.pending?.id === id && attemptOf(chat.pending) === attempt;
+const expired = (chat, now) => chat?.pending && now - (chat.pending.started ?? chat.updated) >= stageWindow;
 
 export function readWorkspaceChat(chat) {
   if (!isId(chat?.id) || !Number.isFinite(chat.updated) ||
@@ -24,7 +28,7 @@ export function readWorkspaceChat(chat) {
 export async function saveChat(store, chat) {
   const compact = await compactChat(store, chat);
   return updateRecord(store, chatPath(chat.id), current =>
-    current?.pending || current?.updated > chat.updated ? current : { ...compact, ...(current?.lastJob && { lastJob: current.lastJob }) });
+    current?.pending || current?.updated > chat.updated ? current : { ...compact, ...(current?.lastJob && { lastJob: current.lastJob }), ...(current?.buildError && { buildError: current.buildError }) });
 }
 
 export async function startBuild(store, enqueue, body) {
@@ -45,9 +49,9 @@ export async function startBuild(store, enqueue, body) {
     if (current?.pending?.id === id || current?.lastJob === id) return current;
     if (current?.pending) throw new Error('This chat already has a build in progress.');
     if (current?.updated > chat.updated) throw new Error('This chat changed on another device. Reopen it and try again.');
-    return { ...chat, pending: { id, phase: planning ? 'plan' : 'build' } };
+    return { ...chat, pending: { id, phase: planning ? 'plan' : 'build', started: Date.now() } };
   });
-  if (stored.lastJob !== id) await enqueue(id, existing?.data.phase ?? (planning ? 'plan' : 'build'));
+  if (stored.lastJob !== id) await enqueue(id, existing?.data.phase ?? (planning ? 'plan' : 'build'), attemptOf(stored.pending));
   return stored;
 }
 
@@ -56,9 +60,45 @@ export async function resumeBuild(store, enqueue, chatId, id) {
   const chat = (await store.read(chatPath(chatId)))?.data;
   const job = (await store.read(jobPath(id)))?.data;
   if (chat?.pending?.id === id && job?.chatId === chatId && Object.hasOwn(stageNames, job.phase)) {
-    await enqueue(id, job.phase);
+    await enqueue(id, job.phase, attemptOf(chat.pending));
   }
   return chat ?? null;
+}
+
+function clearPending(chat, reason, now) {
+  const { pending, ...saved } = chat;
+  return { ...saved, lastJob: pending.id, buildError: reason, updated: Math.max(now, chat.updated + 1) };
+}
+
+export async function stopBuild(store, chatId, id) {
+  if (!isId(chatId) || !isId(id)) throw new Error('Invalid build ID.');
+  return updateRecord(store, chatPath(chatId), chat => chat?.pending?.id === id
+    ? clearPending(chat, 'Build stopped. Your draft is ready to retry.', Date.now()) : chat);
+}
+
+export async function recoverBuild(store, enqueue, chat, now = Date.now()) {
+  if (!expired(chat, now)) return chat;
+  const id = chat.pending.id;
+  const job = (await store.read(jobPath(id)))?.data;
+  const canResume = job?.chatId === chat.id && Object.hasOwn(stageNames, job.phase);
+  const updated = await updateRecord(store, chatPath(chat.id), current => {
+    if (!sameTask(current, id, attemptOf(chat.pending)) || !expired(current, now)) return current;
+    if (!canResume || attemptOf(current.pending)) {
+      return clearPending(current, 'The background build stalled. Your draft is ready to retry.', now);
+    }
+    return { ...current, pending: { id, phase: job.phase, attempt: 1, started: now, label: 'Restarting the stalled build' } };
+  });
+  if (updated?.pending?.id === id && attemptOf(updated.pending) === 1 && updated.pending.started === now) {
+    try {
+      await enqueue(id, updated.pending.phase, 1);
+    } catch (error) {
+      await updateRecord(store, chatPath(chat.id), current =>
+        sameTask(current, id, 1) && current.pending.label === updated.pending.label
+          ? { ...current, pending: { ...chat.pending, started: now - stageWindow } } : current);
+      throw error;
+    }
+  }
+  return updated;
 }
 
 const stageNames = { plan: 'Planning', build: 'Designing', compile: 'Checking the 3D solid', repair: 'Repairing the design', recompile: 'Checking the revision' };
@@ -79,21 +119,24 @@ function asError(result) {
   return Object.assign(new Error(result.payload?.error || 'The build did not complete.'), { code: result.payload?.code, status: result.status });
 }
 
-export async function processBuild({ id, phase } = {}, { store, enqueue, call, compile, deliveries = 1 }) {
+export async function processBuild({ id, phase, attempt = 0 } = {}, { store, enqueue, call, compile, deliveries = 1 }) {
   if (!isId(id) || !Object.hasOwn(stageNames, phase)) return;
   const path = jobPath(id);
   const record = await store.read(path);
   if (!record) return;
   const job = record.data;
   const chatKey = chatPath(job.chatId);
+  if (!sameTask((await store.read(chatKey))?.data, id, attempt)) return;
   if (job.phase !== phase) {
-    if (Object.hasOwn(stageNames, job.phase)) await enqueue(id, job.phase);
+    if (Object.hasOwn(stageNames, job.phase)) await enqueue(id, job.phase, attempt);
     return;
   }
-  if ((await store.read(chatKey))?.data.pending?.id !== id) return;
 
-  const report = async (label, model) => updateRecord(store, chatKey, chat => chat?.pending?.id === id
-    ? { ...chat, pending: { id, phase, label, model: model ?? (phase === chat.pending.phase ? chat.pending.model : undefined) } } : chat);
+  const report = async (label, model, stage = phase, progressOnly = false) => updateRecord(store, chatKey, chat =>
+    sameTask(chat, id, attempt) && (!progressOnly || chat.pending.phase === phase)
+    ? { ...chat, pending: { ...chat.pending, id, phase: stage, label,
+      started: stage === chat.pending.phase ? chat.pending.started ?? Date.now() : Date.now(),
+      model: model ?? (stage === chat.pending.phase ? chat.pending.model : undefined) } } : chat);
   await report(stageNames[phase]);
   let activity = Promise.resolve();
   let model;
@@ -101,31 +144,33 @@ export async function processBuild({ id, phase } = {}, { store, enqueue, call, c
     if (event === 'model') model = readModelId(name);
     const label = { reasoning: 'Reasoning through the design', replying: 'Preparing the CAD response' }[event];
     if (!label && event !== 'model') return;
-    activity = activity.then(() => report(label ?? stageNames[phase], model)).catch(() => {});
+    activity = activity.then(() => report(label ?? stageNames[phase], model, phase, true)).catch(() => {});
   };
 
   const log = (status, detail = {}) => console.info(JSON.stringify({
     event: 'printlab.background.finished', id, phase, status, model: readModelId(model ?? job.model), ...detail,
   }));
   const next = async (nextPhase, fields) => {
+    if (!sameTask((await store.read(chatKey))?.data, id, attempt)) return;
     const updated = { ...job, ...fields, phase: nextPhase };
     // Persist the stage result before publishing the next step. Redelivery can republish it.
-    if (await store.write(path, updated, record.etag)) {
-      await enqueue(id, nextPhase);
-      log('advanced', { nextPhase });
+    if (!await store.write(path, updated, record.etag)) {
+      throw new Error('The build checkpoint could not be saved.');
     }
+    await report(stageNames[nextPhase], undefined, nextPhase);
+    await enqueue(id, nextPhase, attempt);
+    log('advanced', { nextPhase });
   };
   const finish = async ({ reply, candidate, issues }) => {
-    await activity;
     const initial = (await store.read(chatKey))?.data;
-    if (initial?.pending?.id !== id) return;
+    if (!sameTask(initial, id, attempt)) return;
     const compact = await compactChat(store, initial);
     const versionRecord = candidate && await saveVersion(store, {
       design: candidate.design, dimensionReport: candidate.dimensionReport, asset: candidate.asset,
     });
     await updateRecord(store, chatKey, chat => {
-      if (chat?.pending?.id !== id) return chat;
-      const output = { ...chat, versions: [...compact.versions], updated: Math.max(Date.now(), chat.updated + 1), lastJob: id, draft: '' };
+      if (!sameTask(chat, id, attempt)) return chat;
+      const output = { ...chat, versions: [...compact.versions], updated: Math.max(Date.now(), chat.updated + 1), lastJob: id, draft: issues?.length ? chat.draft || job.input.description : '' };
       delete output.pending;
       const [turn, response] = buildMessages(job.input, { reply, issues, model: readModelId(model ?? job.model), planningModel: job.planningModel });
       if (candidate) {
@@ -157,7 +202,6 @@ export async function processBuild({ id, phase } = {}, { store, enqueue, call, c
 
   if (phase === 'plan') {
     const planned = await call('generate', job.planning, progress);
-    await activity;
     if (planned.status === 409 || planned.status === 503) throw asError(planned);
     if (planned.status !== 200 && planned.payload?.code !== 'model_timeout') return fail([message(asError(planned))]);
     const plan = planned.payload.plan;
@@ -170,8 +214,11 @@ export async function processBuild({ id, phase } = {}, { store, enqueue, call, c
         ? { ...job.input, previous: null }
         : job.input;
       const result = await call('generate', input, progress);
-      await activity;
-      if (result.status !== 200) throw asError(result);
+      console.info(JSON.stringify({
+        event: 'printlab.background.generated', id, phase, status: result.status, code: result.payload?.code,
+        model: readModelId(result.payload?.model ?? model),
+      }));
+        if (result.status !== 200) throw asError(result);
       model = readModelId(result.payload.model) ?? model;
       let reply;
       try { reply = readChatReply(result.payload); }

@@ -1,0 +1,87 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { recoverBuild, processBuild, stopBuild } from '../subscription/workspace.js';
+
+function setup() {
+  const chatKey = 'printlab/chats/test-chat.json';
+  const jobKey = 'printlab/jobs/test-job.json';
+  const chat = { id: 'test-chat', updated: 1, pending: { id: 'test-job', phase: 'build', label: 'Preparing the CAD response' }, versions: [], selected: -1, messages: [], draft: 'Make a bean.' };
+  const files = new Map([[chatKey, { data: chat, etag: 'a' }], [jobKey, {
+    etag: 'b', data: { chatId: chat.id, phase: 'build', input: { description: chat.draft } },
+  }]]);
+  const store = {
+    async read(path) { return structuredClone(files.get(path) ?? null); },
+    async write(path, data, etag) {
+      if (files.get(path)?.etag !== etag) return null;
+      files.set(path, { data: structuredClone(data), etag: crypto.randomUUID() });
+      return true;
+    },
+  };
+  return { chat, chatKey, store };
+}
+
+test('an old stalled build resumes once and then unlocks the draft if it stalls again', async () => {
+  const { chat, store, chatKey } = setup();
+  const queued = [];
+  const enqueue = (...args) => queued.push(args);
+  const now = 360_005;
+  assert.deepEqual(await recoverBuild(store, enqueue, chat, now - 10), chat);
+  const recovered = await recoverBuild(store, enqueue, chat, now);
+  assert.deepEqual(queued, [['test-job', 'build', 1]]);
+  assert.equal(recovered.pending.attempt, 1);
+  await processBuild({ id: 'test-job', phase: 'build' }, { store, enqueue, call: () => assert.fail('stale delivery started') });
+  const unlocked = await recoverBuild(store, enqueue, (await store.read(chatKey)).data, now + 360_000);
+  assert.equal(unlocked.pending, undefined);
+  assert.equal(unlocked.draft, 'Make a bean.');
+  assert.match(unlocked.buildError, /stalled/);
+  assert.equal(queued.length, 1);
+});
+
+test('stopping a build preserves the draft and fences late replies from the worker', async () => {
+  const { chat, store, chatKey } = setup();
+  await processBuild({ id: 'test-job', phase: 'build' }, {
+    store, enqueue: () => assert.fail('stopped job advanced'),
+    call: async () => {
+      await stopBuild(store, chat.id, chat.pending.id);
+      return { status: 200, payload: { reply: 'Done.', design: null } };
+    },
+  });
+  const saved = (await store.read(chatKey)).data;
+  assert.equal(saved.pending, undefined);
+  assert.equal(saved.draft, chat.draft);
+  assert.deepEqual(saved.messages, []);
+});
+
+test('a failed recovery publish remains retriable on the next poll', async () => {
+  const { chat, store, chatKey } = setup();
+  const now = 360_005;
+  await assert.rejects(() => recoverBuild(store, () => { throw new Error('Queue unavailable'); }, chat, now), /Queue unavailable/);
+  const queued = [];
+  await recoverBuild(store, (...args) => queued.push(args), (await store.read(chatKey)).data, now + 1);
+  assert.deepEqual(queued, [['test-job', 'build', 1]]);
+});
+
+test('a delayed progress update cannot block or overwrite a completed build', async () => {
+  const { store, chatKey } = setup();
+  const write = store.write;
+  let release;
+  const delayProgress = new Promise(resolve => { release = resolve; });
+  let pendingWrite;
+  store.write = (path, data, etag) => {
+    if (data.pending?.label === 'Preparing the CAD response') {
+      pendingWrite = delayProgress.then(() => write(path, data, etag));
+      return pendingWrite;
+    }
+    return write(path, data, etag);
+  };
+  await processBuild({ id: 'test-job', phase: 'build' }, {
+    store, enqueue: () => assert.fail('discussion should finish'),
+    call: async (_action, _input, progress) => {
+      progress('replying');
+      return { status: 200, payload: { reply: 'Could you confirm the size?', design: null } };
+    },
+  });
+  release();
+  assert.equal(await pendingWrite, null);
+  assert.equal((await store.read(chatKey)).data.pending, undefined);
+});
