@@ -155,7 +155,7 @@ export async function processBuild({ id, phase, attempt = 0 } = {}, { store, enq
     const updated = { ...job, ...fields, phase: nextPhase };
     // Persist the stage result before publishing the next step. Redelivery can republish it.
     if (!await store.write(path, updated, record.etag)) {
-      throw new Error('The build checkpoint could not be saved.');
+      throw Object.assign(new Error('The build checkpoint could not be saved.'), { code: 'checkpoint_conflict' });
     }
     await report(stageNames[nextPhase], undefined, nextPhase);
     await enqueue(id, nextPhase, attempt);
@@ -218,7 +218,7 @@ export async function processBuild({ id, phase, attempt = 0 } = {}, { store, enq
         event: 'printlab.background.generated', id, phase, status: result.status, code: result.payload?.code,
         model: readModelId(result.payload?.model ?? model),
       }));
-        if (result.status !== 200) throw asError(result);
+      if (result.status !== 200) throw asError(result);
       model = readModelId(result.payload.model) ?? model;
       let reply;
       try { reply = readChatReply(result.payload); }

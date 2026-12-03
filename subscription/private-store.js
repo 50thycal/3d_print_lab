@@ -4,7 +4,11 @@ const privateAccess = { access: 'private' };
 
 export const privateStore = {
   async read(path) {
-    const found = await get(path, { ...privateAccess, useCache: false, abortSignal: AbortSignal.timeout(12_000) });
+    // Compressed responses carry a different ETag from the stored bytes. Conditional writes need the original.
+    const found = await get(path, {
+      ...privateAccess, useCache: false, headers: { 'accept-encoding': 'identity' },
+      abortSignal: AbortSignal.timeout(12_000),
+    });
     return found ? { data: await new Response(found.stream).json(), etag: found.blob.etag } : null;
   },
   async write(path, data, etag) {
