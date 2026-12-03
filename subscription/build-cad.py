@@ -74,7 +74,13 @@ def apply_operation(before, shape, cut, label, connected_detail):
         except Exception:
             continue
         if cut and volume <= 1e-8:
-            raise EmptySolidError(f"{label} removed the entire part. Limit the cut to the intended area or omit it if it is decorative.")
+            stock = before.BoundingBox(tolerance=0)
+            cutter = shape.BoundingBox(tolerance=0)
+            detail = f"Stock Z spans {stock.zmin:.3f} to {stock.zmax:.3f} mm. Cutter top Z is {cutter.zmax:.3f} mm."
+            if cutter.xmin <= stock.xmin and cutter.xmax >= stock.xmax and cutter.ymin <= stock.ymin and cutter.ymax >= stock.ymax:
+                top = stock.zmin + min(0.6, stock.zlen * 0.10)
+                detail += f" For a shallow bottom trim, use cutter top Z {top:.3f} mm."
+            raise EmptySolidError(f"{label} removed the entire part. {detail}")
         if change < 0.00001:
             hint = "Move the cut into existing material." if cut else "Move the feature so some of it extends beyond the existing surface."
             raise ValueError(f"{label} did not change the solid. {hint}")

@@ -9,7 +9,7 @@ export default async function handler(req,res){
   try {
     if(q.get('action')==='start' && !(await store.read(chatPath(name)))) {
       await startBuild(store,enqueue,{id:name,chat:{id:name,updated:Date.now(),messages:[],versions:[],selected:-1},
-        input:{stage:'build',description:'Make a small bean just for a quick test. Use a smoothly curved bean shape about 25 mm long with a small flat base.',prototype:false},
+        input:{stage:'build',description:'Make a small bean just for a quick test',prototype:true},
         planning:{}});
     }
     const chat=(await store.read(chatPath(name)))?.data;
