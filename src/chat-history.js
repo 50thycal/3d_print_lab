@@ -16,7 +16,7 @@ export function newChat() {
 
 export function chatTitle(chat) {
   const firstMessage = chat.messages.find(message => message.role === 'user')?.text;
-  const title = firstMessage?.split('\n')[0] || chat.versions[0]?.design.name || 'Untitled chat';
+  const title = firstMessage?.split('\n')[0] || chat.versions[0]?.design?.name || chat.versions[0]?.name || 'Untitled chat';
   return title.length > 58 ? title.slice(0, 57) + '…' : title;
 }
 

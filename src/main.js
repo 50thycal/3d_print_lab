@@ -152,7 +152,7 @@ function refreshControls() {
   $('undo').disabled = busy || (chat?.versions[chat.selected]?.parent ?? -1) < 0;
   $('reset-view').disabled = !model || !viewer;
   const mayExport = !busy && model && !model.design.concept && (!model.design.needsReview || $('confirm-dimensions').checked);
-  $('export-stl').disabled = !mayExport;
+  $('export-stl').disabled = !mayExport || Boolean(model?.previewUnavailable && !model?.asset);
   $('export-step').disabled = !mayExport;
   $('export-step').hidden = !model?.step && !model?.asset;
 }
@@ -285,13 +285,13 @@ function renderVersions() {
   const selected = chat?.selected ?? -1;
   $('version-controls').hidden = !versions.length;
   $('overlay-controls').hidden = versions.length < 2 || !viewer;
-  $('version-select').replaceChildren(...versions.map(({ design }, index) =>
-    new Option(versionLabel(index) + ' · ' + design.name, index)));
+  $('version-select').replaceChildren(...versions.map(({ design, name }, index) =>
+    new Option(versionLabel(index) + ' · ' + (design?.name ?? name), index)));
   $('version-select').value = String(selected);
   $('compare-version').replaceChildren(
     new Option('Off', -1),
-    ...versions.flatMap(({ design }, index) => index === selected ? [] :
-      [new Option(versionLabel(index) + ' · ' + design.name, index)]),
+    ...versions.flatMap(({ design, name }, index) => index === selected ? [] :
+      [new Option(versionLabel(index) + ' · ' + (design?.name ?? name), index)]),
   );
   $('compare-version').value = String(compared);
   const parent = versions[selected]?.parent ?? -1;
@@ -308,7 +308,7 @@ function showModel(preserveView = false) {
   const { design, dimensions, triangles } = model;
   $('preview-name').textContent = mode === 'sample' ? design.name + ' · Sample' : design.name;
   $('model-dimensions').textContent = dimensions.map(n => Number(n.toFixed(2))).join(' × ') + ' mm';
-  $('model-check').textContent = ((model.solidCount ?? 1) > 1 ? model.solidCount + ' separate solids' : 'One connected solid') + ' · ' + triangles.toLocaleString() + ' triangles';
+  $('model-check').textContent = ((model.solidCount ?? 1) > 1 ? model.solidCount + ' separate solids' : 'One connected solid') + (model.previewUnavailable ? ' · Preview unavailable' : ' · ' + triangles.toLocaleString() + ' triangles');
   $('model-summary').textContent = design.summary;
   $('model-check').title = design.summary;
   $('dimension-report-note').textContent = design.engine === 'cadquery'
@@ -340,7 +340,7 @@ function showModel(preserveView = false) {
   renderFeatures();
   if (viewer) {
     viewer.setModel(model, comparison, preserveView);
-    status(viewerMessage);
+    status(viewerMessage, model.previewUnavailable ? 'This model is saved. Its mesh is too detailed for the interactive preview.' : '');
   }
   renderVersions();
   refreshControls();
@@ -371,7 +371,8 @@ function queueCloudSave(value) {
   cloudWrites = cloudWrites.then(async () => {
     if (!owner) return;
     const saved = await cloudWorkspace.save(snapshot);
-    if (saved.pending || saved.updated > snapshot.updated) await acceptCloudChat(saved);
+    const current = workspace.chats.find(item => item.id === saved.id);
+    if (saved.pending || saved.updated >= (current?.updated ?? snapshot.updated)) await acceptCloudChat(saved);
     status($('save-status'), 'Saved to your PrintLab workspace.');
   }).catch(error => status($('save-status'), error.message, true));
 }
@@ -404,6 +405,7 @@ async function acceptCloudChat(next) {
       showModel(true);
     } else {
       chat.pending = next.pending;
+      if (next.updated === chat.updated) chat.versions = next.versions;
     }
     persist(false);
   } else {
@@ -477,21 +479,23 @@ async function syncWorkspace() {
 }
 
 async function buildVersion(version) {
-  if (!version?.asset) return buildPreview(version?.design ?? bracket);
+  if (!version) return buildPreview(bracket);
+  const design = version.design ?? await cloudWorkspace.version(version.ref);
+  if (!version.asset) return buildPreview(design);
   try {
-    return await buildCadPreview(version.design, [], async () => ({ ...await cloudWorkspace.preview(version.asset), omittedOperations: [] }));
+    return await buildCadPreview(design, [], async () => ({ ...await cloudWorkspace.preview(version.asset), omittedOperations: [] }));
   } catch {
-    return buildPreview(version.design);
+    return buildPreview(design);
   }
 }
 
 async function openChat(next) {
-  const design = next.versions[next.selected]?.design;
+  const hasVersion = Boolean(next.versions[next.selected]);
   const candidate = await buildVersion(next.versions[next.selected]);
   if (chat && chat.id !== next.id) persist();
   chat = next;
   model = candidate;
-  mode = design ? 'design' : 'sample';
+  mode = hasVersion ? 'design' : 'sample';
   compared = -1;
   comparison = null;
   conversation = chat.messages;
@@ -828,13 +832,19 @@ $('new-design').addEventListener('click', () => runAction(formStatus, async () =
   await openChat(newChat());
   description.focus();
 }));
-$('export-chats').addEventListener('click', () => {
-  if (busy || !chat) return;
+$('export-chats').addEventListener('click', () => runAction(formStatus, async () => {
+  if (!chat) return;
   persist();
+  const snapshot = structuredClone(workspace);
+  for (const item of snapshot.chats) {
+    for (const version of item.versions) {
+      if (!version.design) version.design = await cloudWorkspace.version(version.ref);
+    }
+  }
   const exportedAt = new Date();
   const filename = 'printlab-chats-' + exportedAt.toISOString().slice(0, 10) + '.json';
-  saveFile(exportWorkspace(workspace, exportedAt), filename, 'application/json');
-});
+  saveFile(exportWorkspace(snapshot, exportedAt), filename, 'application/json');
+}));
 $('chat-select').addEventListener('change', event => {
   const next = workspace.chats.find(item => item.id === event.target.value);
   if (next) void runAction(formStatus, async () => {

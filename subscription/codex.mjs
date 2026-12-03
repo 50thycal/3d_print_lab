@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { advancedChatSchema, chatSchema, designPrompt, finishChatTurn, planSchema, planningInstructions, readDimensionChecks, readModelId, turnInstructions } from './spec.mjs';
+import { advancedChatSchema, patchChatSchema, cadPatchBase, chatSchema, designPrompt, finishChatTurn, planSchema, planningInstructions, readDimensionChecks, readModelId, turnInstructions } from './spec.mjs';
 
 const settings = {
   'features.shell_tool': false, 'features.shell_snapshot': false,
@@ -209,7 +209,7 @@ export class Codex {
     }
     const effort = chosen?.efforts.includes(desiredEffort) ? desiredEffort
       : chosen?.defaultEffort ?? (!input.stage ? 'low' : undefined);
-    const outputSchema = input.stage === 'plan' ? planSchema : input.advanced ? advancedChatSchema : chatSchema;
+    const outputSchema = input.stage === 'plan' ? planSchema : cadPatchBase(input) ? patchChatSchema : input.advanced ? advancedChatSchema : chatSchema;
     const cwd = await mkdtemp(join(this.workspace, 'design-'));
     let threadId;
     try {

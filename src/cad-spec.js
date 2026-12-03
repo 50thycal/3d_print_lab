@@ -29,6 +29,61 @@ const properties = {
 };
 export const cadSchema = { type: 'object', additionalProperties: false, required: Object.keys(properties), properties };
 
+const editFields = {
+  operationIndex: { type: 'integer' },
+  operation: { anyOf: definitions },
+};
+const editTypes = [
+  { action: { type: 'string', enum: ['append'] }, operation: editFields.operation },
+  { action: { type: 'string', enum: ['replace'] }, ...editFields },
+  { action: { type: 'string', enum: ['remove'] }, operationIndex: editFields.operationIndex },
+];
+const patchProperties = {
+  engine: { type: 'string', enum: ['cad-patch'] },
+  summary: text,
+  layout: { anyOf: [{ type: 'null' }, { type: 'string', enum: ['single', 'plate'] }] },
+  needsReview: { type: 'boolean' },
+  assumptions: { type: 'array', items: text },
+  edits: { type: 'array', items: { anyOf: editTypes.map(properties => ({
+    type: 'object', additionalProperties: false, required: Object.keys(properties), properties,
+  })) } },
+};
+export const cadPatchSchema = {
+  type: 'object', additionalProperties: false, required: Object.keys(patchProperties), properties: patchProperties,
+};
+
+export function applyCadPatch(base, patch) {
+  if (base?.engine !== 'cadquery' || !Array.isArray(patch.edits) || !patch.edits.length ||
+      !Array.isArray(patch.assumptions) || ![null, 'single', 'plate'].includes(patch.layout) ||
+      typeof patch.needsReview !== 'boolean') throw new Error('The CAD revision did not contain usable edits.');
+  const replacements = new Map();
+  const appended = [];
+  for (const { action, operationIndex, operation } of patch.edits) {
+    if (action === 'append' && operation) {
+      appended.push(operation);
+      continue;
+    }
+    const validTarget = Number.isInteger(operationIndex) && operationIndex > 0 &&
+      operationIndex <= base.operations.length && !replacements.has(operationIndex);
+    if (!validTarget || !(action === 'remove' || action === 'replace' && operation)) {
+      throw new Error('The CAD revision has an invalid or duplicate operation number.');
+    }
+    replacements.set(operationIndex, action === 'remove' ? null : operation);
+  }
+  const operations = base.operations.flatMap((operation, index) => {
+    const replacement = replacements.get(index + 1);
+    return replacement === null ? [] : [replacement ?? operation];
+  });
+  operations.push(...appended);
+  return validateCadDesign({
+    ...base, summary: patch.summary,
+    layout: patch.layout ?? base.layout,
+    needsReview: base.needsReview || patch.needsReview,
+    assumptions: [...new Set([...base.assumptions, ...patch.assumptions])].slice(0, 10),
+    operations,
+  });
+}
+
 export const cadInstructions = `For patterns, a real helix, or a smoothly curved hook, use the CAD design variant (engine cadquery). You may combine its operations in order. Position and Euler rotation apply to each operation after creation. A box is centered in XYZ. Use linearPattern for repeated box-shaped ribs, treads, teeth along a rack, or rectangular cuts. Supply the box size, the count, and a step vector in local millimeters. The row starts at the origin before placement. Boxes in a row must have a visible gap, and each add must intersect the part. Use separate rows for separate sides. Prefer a pattern over listing many identical shapes. Cylinders and cones are centered on XY and start at Z=0. A sphere is centered at the origin. A thread starts at Z=0, runs along +Z, and adds a continuous helical ridge only (no core); add a cylinder of rootRadius first, with enough axial length to cover the thread, and overlap it with the ridge. The compiler determines the ridge profile from pitch. A sweep follows 2–12 XYZ points through a smooth spline with a circular section of the specified radius. Add an overlap where the sweep meets the rest of the part. Supply complete operations with stable labels across revisions. Use layout "plate" only when the user explicitly wants multiple separate pieces, up to eight. Place individual pieces side by side with gaps and their bottoms on the same plane. Each raised detail must overlap its own base by a visible amount and protrude beyond its surface. Each cut must cross material and leave some of the body intact. For a flat underside, start the body on that plane where practical. If a trimming box is needed, put the entire box below the desired plane with its top face at that plane. Avoid repeating a previous cut. Prefer a few bold details per piece for a first pass. Avoid exact tangency. For rounded organic bodies, put decorative eyes or bumps well into a stable rounded head, away from joins, sweep end caps, or seams. In a digital prototype, mark only small, nonessential decorative additions as optional (for example eyes or texture). Mark all bases, structural features, mounting details, cuts, and features explicitly requested by the user as optional false. The CAD compiler may leave out an optional feature that cannot join the body. Use distinct operation labels and build each piece with its own base operations first. Use the standard design variant for elementary shapes. Preserve the current engine on revisions unless geometry requires an upgrade.`;
 
 const invalid = () => { throw new Error('The CAD design contains unsupported operations or dimensions.'); };

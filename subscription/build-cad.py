@@ -125,6 +125,9 @@ def build(design, selection=None):
     return result.translate(tuple(-value for value in origin)), dimensions, origin, count, omitted
 
 
+PREVIEW_BUDGET = 1_800_000
+
+
 def main(input_path, output_path, selected=""):
     output = Path(output_path)
     try:
@@ -134,19 +137,21 @@ def main(input_path, output_path, selected=""):
         # Keep the fine export independent of the browser preview budget.
         solid.exportStl(str(stl), tolerance=0.10, angularTolerance=0.25, relative=False)
         preview = stl
-        if stl.stat().st_size > 1_800_000:
+        if stl.stat().st_size > PREVIEW_BUDGET:
             preview = output.with_suffix(".preview.stl")
             for tolerance, angle in ((0.20, 0.4), (0.40, 0.6), (0.80, 0.9), (1.60, 1.2)):
                 BRepTools.Clean_s(solid.wrapped)
                 solid.exportStl(str(preview), tolerance=tolerance, angularTolerance=angle, relative=False)
-                if preview.stat().st_size <= 1_800_000:
+                if preview.stat().st_size <= PREVIEW_BUDGET:
                     break
             else:
-                raise ValueError("The solid passed geometry checks, but its preview mesh exceeds the display budget even at reduced resolution.")
+                if selection is not None:
+                    raise ValueError("This feature is too detailed to highlight in the browser.")
+                preview = None
         if selection is None:
             solid.exportStep(str(step))
-        data = {"stl": base64.b64encode(preview.read_bytes()).decode()}
-        result = {"status": 200, "payload": {**data, "dimensions": dimensions, "origin": origin, "volume": solid.Volume(), "solidCount": count, "omittedOperations": omitted, "reducedPreview": preview != stl}}
+        data = {"stl": base64.b64encode(preview.read_bytes()).decode()} if preview else {"previewUnavailable": True}
+        result = {"status": 200, "payload": {**data, "dimensions": dimensions, "origin": origin, "volume": solid.Volume(), "solidCount": count, "omittedOperations": omitted, "reducedPreview": preview is not None and preview != stl}}
     except ValueError as error:
         code = "empty_solid" if isinstance(error, EmptySolidError) else "invalid_geometry"
         result = {"status": 422, "payload": {"error": str(error), "code": code}}

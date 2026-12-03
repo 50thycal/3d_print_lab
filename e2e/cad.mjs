@@ -59,9 +59,15 @@ async function compile(design, selected) {
     const input = join(folder, 'input.json');
     const output = join(folder, 'output.json');
     await writeFile(input, JSON.stringify(design));
+    const script = 'subscription/build-cad.py';
+    const forceDense = design.summary === 'Test the export-only path.';
+    // Use the real CAD kernel with a smaller preview budget for a deterministic overflow.
+    const command = forceDense
+      ? ['-c', 'import runpy,sys; main=runpy.run_path(sys.argv[1])["main"]; main.__globals__["PREVIEW_BUDGET"]=100; main(*sys.argv[2:])', script]
+      : [script];
     await run(process.env.PRINTLAB_PYTHON || 'python3', [
-      'subscription/build-cad.py', input, output, selected === null ? '' : String(selected),
-    ], { timeout: 65_000 });
+      ...command, input, output, selected == null ? '' : String(selected),
+    ], { timeout: 90_000 });
     const result = JSON.parse(await readFile(output, 'utf8'));
     if (result.status === 200 && selected == null) {
       const step = await readFile(join(folder, 'output.step'));
@@ -81,13 +87,27 @@ async function compile(design, selected) {
 }
 
 async function fakeModel(action, input, progress) {
-  if (cloud && ['Background base', 'Background revision'].includes(input?.description)) {
+  if (cloud && ['Background base', 'Background revision', 'Background dense'].includes(input?.description)) {
     requests.push(input);
     progress('model', 'test-background');
     if (input.stage === 'plan') return { status: 200, payload: { plan: 'Preserve the base and add engraved details.', model: 'test-planner' } };
-    const revision = input.description.endsWith('revision');
-    if (revision) assert.equal(input.previous.name, detailed.name);
-    return { status: 200, payload: { ...finishChatTurn({ reply: 'Background model ready.', design: revision ? largeRevision : detailed }, input), model: 'test-background' } };
+    let design = patterned;
+    if (input.description === 'Background revision') {
+      assert.equal(input.previous.name, patterned.name);
+      const existing = new Set(patterned.operations.slice(1).map(op => op.position.y));
+      design = { engine: 'cad-patch', summary: 'Expanded patterned model.', layout: null, needsReview: false, assumptions: [],
+        edits: [
+          { action: 'replace', operationIndex: 1, operation: largeRevision.operations[0] },
+          ...largeRevision.operations.slice(1).filter(op => !existing.has(op.position.y)).map(operation => ({ action: 'append', operation })),
+        ] };
+    }
+    if (input.description === 'Background dense') {
+      design = { engine: 'cad-patch', summary: 'Test the export-only path.', layout: null, needsReview: false, assumptions: [],
+        edits: [{ action: 'append', operation: {
+          kind: 'box', action: 'add', label: 'Center block', position: vector(0, 0, 6.25), rotation: vector(0, 0, 0), size: vector(1, 1, 1),
+        } }] };
+    }
+    return { status: 200, payload: { ...finishChatTurn({ reply: 'Background model ready.', design }, input), model: 'test-background' } };
   }
   if (action === 'status') return { status: 200, payload: { connected: true, models: [] } };
   assert.equal(action, 'generate');
@@ -275,24 +295,37 @@ try {
   const first = await openCleanInstall();
   await queueAndClose(first, 'Background base');
   const second = await openCleanInstall();
-  await second.tab.getByText(detailed.name, { exact: true }).and(second.tab.locator('#preview-name')).waitFor();
+  await second.tab.getByText(patterned.name, { exact: true }).and(second.tab.locator('#preview-name')).waitFor();
   await queueAndClose(second, 'Background revision');
   const third = await openCleanInstall();
-  await third.tab.getByText(largeRevision.name, { exact: true }).and(third.tab.locator('#preview-name')).waitFor();
+  await third.tab.waitForFunction(() => document.getElementById('version-select').value === '1');
+  await third.tab.waitForFunction(() => document.getElementById('model-summary').textContent === 'Expanded patterned model.');
   const revisionDownload = third.tab.waitForEvent('download');
   await third.tab.locator('#export-step').click();
   const revisionFile = await readFile(await (await revisionDownload).path());
   assert.ok(revisionFile.length > 2_650_000, 'STEP should exceed the former combined preview budget.');
   await third.tab.locator('#version-select').selectOption('0');
-  await third.tab.getByText(detailed.name, { exact: true }).and(third.tab.locator('#preview-name')).waitFor();
+  await third.tab.waitForFunction(() => document.getElementById('version-select').value === '0');
   const downloadPending = third.tab.waitForEvent('download');
   await third.tab.locator('#export-step').click();
   const download = await downloadPending;
   assert.match(download.suggestedFilename(), /\.step$/);
   assert.match((await readFile(await download.path(), 'utf8')).slice(0, 40), /ISO-10303-21/);
+  await queueAndClose(third, 'Background dense');
+  const fourth = await openCleanInstall();
+  await fourth.tab.getByText('This model is saved. Its mesh is too detailed for the interactive preview.').waitFor();
+  const stlDownload = fourth.tab.waitForEvent('download');
+  await fourth.tab.locator('#export-stl').click();
+  assert.ok((await readFile(await (await stlDownload).path())).length > 100);
+  const archive = fourth.tab.waitForEvent('download');
+  await fourth.tab.locator('#export-chats').click();
+  const backup = JSON.parse(await readFile(await (await archive).path(), 'utf8'));
+  assert.equal(backup.chats[0].versions[2].design.operations.at(-1).label, 'Center block');
   const chat = [...records.values()].map(row => row.data).find(item => item.versions);
-  assert.equal(chat.versions.length, 2);
-  assert.equal(chat.messages.length, 4);
+  assert.equal(chat.versions.length, 3);
+  assert.ok(chat.versions.every(version => version.ref && !version.design));
+  assert.equal(chat.messages.length, 6);
+  console.log('PASS: CAD patch, independent versions, portable backup, and valid export without a browser preview.');
   assert.equal([...records.values()].some(row => row.data.phase === 'finished' && row.data.input), false);
   console.log('PASS: background builds finished with the browser closed, a clean install restored both model versions, and STEP downloaded separately.');
 

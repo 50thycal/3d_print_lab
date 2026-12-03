@@ -109,10 +109,10 @@ export function createViewer(container) {
       if (item.isGridHelper || item.type === 'GridHelper') item.material.dispose();
       world.remove(item);
     }
-    addMesh(model, comparison ? activeOverlay : material, comparison ? activeOutline : wireMaterial);
+    if (model.positions.length) addMesh(model, comparison ? activeOverlay : material, comparison ? activeOutline : wireMaterial);
     const min = model.dimensions.map((value, axis) => axis === 2 ? 0 : -value / 2);
     const max = model.dimensions.map((value, axis) => axis === 2 ? value : value / 2);
-    if (comparison) {
+    if (comparison?.positions.length) {
       const offset = overlayOffset(model, comparison);
       addMesh(comparison, otherOverlay, otherOutline, offset, 1);
       comparison.dimensions.forEach((value, axis) => {

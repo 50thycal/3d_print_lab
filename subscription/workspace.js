@@ -1,7 +1,7 @@
 import { readDesignInput } from '../src/design-input.js';
 import { readDimensionChecks, readChatReply, readModelId } from '../src/spec.js';
 import { buildCadPreview } from '../src/cad-preview.js';
-import { addVersion } from '../src/chat-history.js';
+import { compactChat, readVersionDesign, saveVersion } from './version-store.js';
 import { updateRecord } from './private-store.js';
 
 export const isId = value => typeof value === 'string' && /^[\w-]{1,80}$/.test(value);
@@ -12,7 +12,7 @@ export function readWorkspaceChat(chat) {
   if (!isId(chat?.id) || !Number.isFinite(chat.updated) ||
       !Array.isArray(chat.messages) || !Array.isArray(chat.versions) ||
       !Number.isInteger(chat.selected) || chat.selected < -1 || chat.selected >= chat.versions.length ||
-      JSON.stringify(chat).length > 1_500_000) throw new Error('This chat could not be saved. Check its archive format or size.');
+      chat.versions.some(version => !version?.design && typeof version?.ref !== 'string')) throw new Error('This chat could not be saved. Check its archive format or size.');
   return {
     id: chat.id, updated: chat.updated, messages: chat.messages, versions: chat.versions, selected: chat.selected,
     draft: typeof chat.draft === 'string' ? chat.draft.slice(0, 4000) : '',
@@ -21,14 +21,19 @@ export function readWorkspaceChat(chat) {
   };
 }
 
-export const saveChat = (store, chat) => updateRecord(store, chatPath(chat.id), current =>
-  current?.pending || current?.updated > chat.updated ? current : { ...chat, ...(current?.lastJob && { lastJob: current.lastJob }) });
+export async function saveChat(store, chat) {
+  const compact = await compactChat(store, chat);
+  return updateRecord(store, chatPath(chat.id), current =>
+    current?.pending || current?.updated > chat.updated ? current : { ...compact, ...(current?.lastJob && { lastJob: current.lastJob }) });
+}
 
 export async function startBuild(store, enqueue, body) {
-  const chat = readWorkspaceChat(body.chat);
+  const chat = await compactChat(store, readWorkspaceChat(body.chat));
   const id = body.id;
   if (!isId(id)) throw new Error('Invalid build ID.');
-  const input = readDesignInput({ ...body.input, stage: 'build', advanced: true, repair: null, plan: null });
+  const version = chat.versions[chat.selected];
+  const previous = version?.ref ? await readVersionDesign(store, version.ref) : body.input?.previous;
+  const input = readDesignInput({ ...body.input, previous, stage: 'build', advanced: true, repair: null, plan: null });
   const planning = body.planning ? readDesignInput({
     ...input, model: body.planning.model, effort: body.planning.effort, stage: 'plan',
   }) : null;
@@ -112,15 +117,27 @@ export async function processBuild({ id, phase } = {}, { store, enqueue, call, c
   };
   const finish = async ({ reply, candidate, issues }) => {
     await activity;
+    const initial = (await store.read(chatKey))?.data;
+    if (initial?.pending?.id !== id) return;
+    const compact = await compactChat(store, initial);
+    const versionRecord = candidate && await saveVersion(store, {
+      design: candidate.design, dimensionReport: candidate.dimensionReport, asset: candidate.asset,
+    });
     await updateRecord(store, chatKey, chat => {
       if (chat?.pending?.id !== id) return chat;
-      const output = { ...chat, versions: [...chat.versions], updated: Math.max(Date.now(), chat.updated + 1), lastJob: id, draft: '' };
+      const output = { ...chat, versions: [...compact.versions], updated: Math.max(Date.now(), chat.updated + 1), lastJob: id, draft: '' };
       delete output.pending;
       const [turn, response] = buildMessages(job.input, { reply, issues, model: readModelId(model ?? job.model), planningModel: job.planningModel });
       if (candidate) {
-        const version = addVersion(output, candidate.design, candidate.dimensionReport);
-        if (candidate.asset) output.versions[version] = { ...output.versions[version], asset: candidate.asset };
-        response.version = version;
+        const selected = output.versions[output.selected];
+        if (selected?.ref === versionRecord.ref) {
+          output.versions[output.selected] = { ...selected, ...versionRecord };
+        } else {
+          output.versions.push({ ...versionRecord, parent: output.selected });
+          output.selected = output.versions.length - 1;
+        }
+        response.version = output.selected;
+        if (candidate.previewUnavailable) response.text += '\n\nThe saved model exceeds the browser preview budget.';
         if (phase === 'recompile') response.text += '\n\nPrintLab corrected the geometry after the first check.';
         if (candidate.omittedLabels?.length) response.text += '\n\nOptional details omitted: ' + candidate.omittedLabels.join(', ') + '.';
       }
@@ -149,7 +166,10 @@ export async function processBuild({ id, phase } = {}, { store, enqueue, call, c
 
   if (phase === 'build' || phase === 'repair') {
     try {
-      const result = await call('generate', job.input, progress);
+      const input = job.input.repair?.candidate?.engine === 'cadquery'
+        ? { ...job.input, previous: null }
+        : job.input;
+      const result = await call('generate', input, progress);
       await activity;
       if (result.status !== 200) throw asError(result);
       model = readModelId(result.payload.model) ?? model;
