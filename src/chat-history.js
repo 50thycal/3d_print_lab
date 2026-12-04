@@ -78,12 +78,71 @@ export function saveWorkspace(storage, workspace, chat) {
   storage.setItem(key, JSON.stringify(workspace));
 }
 
+
+// A backup remains importable when a cloud version cannot be read.
+export async function prepareWorkspaceBackup(workspace, loadVersion) {
+  const snapshot = structuredClone(workspace);
+  const references = new Map();
+  for (const chat of snapshot.chats) {
+    for (const version of chat.versions) {
+      if (!version.design && /^[a-f0-9]{64}$/.test(version.ref)) {
+        if (!references.has(version.ref)) references.set(version.ref, []);
+        references.get(version.ref).push(version);
+      }
+    }
+  }
+  const batches = [...references];
+  for (let index = 0; index < batches.length; index += 4) {
+    await Promise.all(batches.slice(index, index + 4).map(async ([ref, versions]) => {
+      try {
+        const design = validateDesign(await loadVersion(ref));
+        for (const version of versions) version.design = design;
+      } catch { /* Record each unresolved version with its original position below. */ }
+    }));
+  }
+
+  const unavailableVersions = [];
+  for (const chat of snapshot.chats) {
+    const original = chat.versions;
+    const surviving = new Map();
+    chat.versions = [];
+    function nearestAvailable(index) {
+      while (Number.isInteger(index) && index >= 0 && index < original.length) {
+        if (surviving.has(index)) return surviving.get(index);
+        const parent = original[index]?.parent;
+        if (!Number.isInteger(parent) || parent >= index) break;
+        index = parent;
+      }
+      return -1;
+    }
+    for (const [index, version] of original.entries()) {
+      if (!version.design) {
+        unavailableVersions.push({ chatId: chat.id, title: chatTitle({ ...chat, versions: original }), version: index + 1, name: version.name });
+        continue;
+      }
+      const { ref, name, ...portable } = version;
+      surviving.set(index, chat.versions.length);
+      chat.versions.push({ ...portable, parent: version.parent < index ? nearestAvailable(version.parent) : -1 });
+    }
+    const previousSelection = chat.selected;
+    chat.selected = nearestAvailable(previousSelection);
+    if (previousSelection >= 0 && chat.selected < 0 && chat.versions.length) chat.selected = chat.versions.length - 1;
+    chat.messages = chat.messages.map(message => {
+      if (!Number.isInteger(message.version)) return message;
+      const { version, ...text } = message;
+      return surviving.has(version) ? { ...text, version: surviving.get(version) } : text;
+    });
+  }
+  return { ...snapshot, unavailableVersions };
+}
+
 export function exportWorkspace(workspace, date = new Date()) {
   return JSON.stringify({
     format: 'printlab-chat-archive',
     version: 1,
     exportedAt: date.toISOString(),
     activeChat: workspace.active,
+    ...(workspace.unavailableVersions?.length && { unavailableVersions: workspace.unavailableVersions }),
     folders: foldersFrom(workspace.folders ?? []),
     chats: workspace.chats.map(chat => ({
       id: chat.id,
@@ -104,12 +163,14 @@ export function importWorkspace(raw) {
   const archive = JSON.parse(raw);
   if (archive?.format !== 'printlab-chat-archive' || archive.version !== 1 || !Array.isArray(archive.chats) ||
       !archive.chats.length) throw new Error('Choose a PrintLab chat backup JSON file.');
+  // An incomplete backup restores as a copy so it cannot replace an intact original.
+  const incomplete = new Set(Array.isArray(archive.unavailableVersions) ? archive.unavailableVersions.map(item => item?.chatId) : []);
   const chats = archive.chats.map(chat => {
     if (typeof chat?.id !== 'string' || !/^[\w-]{1,80}$/.test(chat.id) || !Array.isArray(chat.messages) ||
         !Array.isArray(chat.versions) || !Number.isInteger(chat.selected) ||
         chat.selected < -1 || chat.selected >= chat.versions.length) throw new Error('The backup contains an invalid chat.');
     return {
-      id: chat.id, updated: Number.isFinite(chat.updated) ? chat.updated : Date.now(),
+      id: incomplete.has(chat.id) ? crypto.randomUUID() : chat.id, updated: Number.isFinite(chat.updated) ? chat.updated : Date.now(),
       draft: typeof chat.draft === 'string' ? chat.draft.slice(0, 4000) : '',
       measurement: typeof chat.measurement === 'string' ? chat.measurement.slice(0, 500) : '',
       prototype: chat.prototype === true, selected: chat.selected, folder: chatFolder(chat),

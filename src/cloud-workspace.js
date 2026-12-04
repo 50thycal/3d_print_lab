@@ -1,6 +1,5 @@
-async function workspaceRequest(query = '', body) {
+async function workspaceRequest(query = '', body, signal = AbortSignal.timeout(body ? 60_000 : 25_000)) {
   const headers = { 'X-PrintLab-Versions': 'refs' };
-  const signal = AbortSignal.timeout(body ? 60_000 : 25_000);
   const response = await fetch('/api/workspace' + query, body ? {
     method: 'POST', signal, headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   } : { cache: 'no-store', headers, signal });
@@ -10,6 +9,14 @@ async function workspaceRequest(query = '', body) {
 }
 
 const storedDesigns = new WeakMap();
+const recentVersions = new Map();
+
+function rememberVersion(ref, design) {
+  recentVersions.delete(ref);
+  recentVersions.set(ref, design);
+  if (recentVersions.size > 24) recentVersions.delete(recentVersions.keys().next().value);
+  return design;
+}
 
 async function prepareChat(chat) {
   const versions = [];
@@ -25,6 +32,7 @@ async function prepareChat(chat) {
     }
     const { ref, name } = await storedDesigns.get(version.design);
     const { design, ...metadata } = version;
+    rememberVersion(ref, design);
     versions.push({ ...metadata, ref, name });
   }
   return { ...chat, versions };
@@ -39,7 +47,12 @@ export const cloudWorkspace = {
   start: async (id, chat, input, planning) => (await workspaceRequest('', { action: 'start', id, chat: await prepareChat(chat), input: { ...input, previous: null }, planning })).chat,
   stop: async (chatId, id) => (await workspaceRequest('', { action: 'stop', chatId, id })).chat,
   resume: async (chatId, id) => (await workspaceRequest('', { action: 'resume', chatId, id })).chat,
-  version: async ref => (await workspaceRequest('?version=' + encodeURIComponent(ref))).design,
+  async version(ref, { signal, cachedOnly } = {}) {
+    if (recentVersions.has(ref)) return rememberVersion(ref, recentVersions.get(ref));
+    if (cachedOnly) throw new Error('Model version is not cached.');
+    const { design } = await workspaceRequest('?version=' + encodeURIComponent(ref), undefined, signal);
+    return rememberVersion(ref, design);
+  },
   preview: asset => workspaceRequest('?asset=' + asset + '&format=preview.json'),
   async list() {
     let cursor;

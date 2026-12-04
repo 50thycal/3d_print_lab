@@ -6,7 +6,7 @@ import { buildCadPreview, decodeFile, readCadMesh } from './cad-preview.js';
 import { runDesignTurn } from './design-turn.js';
 import { createViewer } from './viewer.js';
 import { subscriptionUI } from './subscription.js';
-import { addVersion, chatTitle, exportWorkspace, importWorkspace, loadWorkspace, newChat, saveWorkspace } from './chat-history.js';
+import { addVersion, chatTitle, exportWorkspace, importWorkspace, loadWorkspace, newChat, prepareWorkspaceBackup, saveWorkspace } from './chat-history.js';
 
 import { chatFolder, folderName, foldersFrom } from './folders.js';
 import { cloudWorkspace, modelFile } from './cloud-workspace.js';
@@ -1032,27 +1032,18 @@ $('export-chats').addEventListener('click', () => runAction($('archive-status'),
   $('share-archive').hidden = true;
   status($('archive-status'), 'Preparing your backup…');
   persist();
-  const snapshot = structuredClone(workspace);
-  const versionsByRef = new Map();
-  for (const item of snapshot.chats) {
-    for (const version of item.versions) {
-      if (!version.design) {
-        if (!versionsByRef.has(version.ref)) versionsByRef.set(version.ref, []);
-        versionsByRef.get(version.ref).push(version);
-      }
+  const signal = AbortSignal.timeout(15_000);
+  let signedOut = !owner;
+  const snapshot = await prepareWorkspaceBackup(workspace, async ref => {
+    const options = { signal, cachedOnly: signedOut || !navigator.onLine };
+    try {
+      return await cloudWorkspace.version(ref, options);
+    } catch (error) {
+      if (error.status === 401) signedOut = true;
+      if (error.status >= 500 && !signal.aborted) return cloudWorkspace.version(ref, options);
+      throw error;
     }
-  }
-  const references = [...versionsByRef];
-  for (let index = 0; index < references.length; index += 4) {
-    await Promise.all(references.slice(index, index + 4).map(async ([ref, versions]) => {
-      const design = await cloudWorkspace.version(ref).catch(async error => {
-        if (error.status === 401) throw error;
-        try { return await cloudWorkspace.version(ref); }
-        catch { throw new Error('A saved model could not be loaded. The backup was not created. Reconnect and try again.'); }
-      });
-      for (const version of versions) version.design = design;
-    }));
-  }
+  });
   const exportedAt = new Date();
   const filename = 'printlab-chats-' + exportedAt.toISOString().slice(0, 10) + '.json';
   archiveFile = new File([exportWorkspace(snapshot, exportedAt)], filename, { type: 'application/json' });
@@ -1062,7 +1053,12 @@ $('export-chats').addEventListener('click', () => runAction($('archive-status'),
   $('download-archive').download = filename;
   $('download-archive').hidden = false;
   $('share-archive').hidden = !navigator.canShare?.({ files: [archiveFile] });
-  status($('archive-status'), `Backup ready for ${snapshot.chats.length} ${snapshot.chats.length === 1 ? 'chat' : 'chats'} and their model versions.`);
+  const count = snapshot.chats.length;
+  const missing = snapshot.unavailableVersions.length;
+  const ready = `Backup ready for ${count} ${count === 1 ? 'chat' : 'chats'}.`;
+  const skipped = missing ? ` ${missing} unavailable model ${missing === 1 ? 'version is' : 'versions are'} listed in the backup without geometry.` : '';
+  const tip = missing && signedOut ? ' Sign in and export again to include any available cloud models.' : '';
+  status($('archive-status'), ready + skipped + tip);
 }));
 $('share-archive').addEventListener('click', async () => {
   if (!archiveFile) return;

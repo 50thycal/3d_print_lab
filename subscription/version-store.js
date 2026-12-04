@@ -7,7 +7,7 @@ export const versionPath = ref => `printlab/versions/${ref}.json`;
 export async function readVersionDesign(store, ref) {
   if (!isVersionId(ref)) throw new Error('Invalid model version.');
   const found = await store.read(versionPath(ref));
-  if (!found) throw new Error('This saved model version could not be loaded.');
+  if (!found) throw Object.assign(new Error('This saved model version is unavailable.'), { code: 'missing_version' });
   return found.data;
 }
 

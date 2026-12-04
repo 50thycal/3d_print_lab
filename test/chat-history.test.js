@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { addVersion, chatTitle, exportWorkspace, loadWorkspace, newChat, saveWorkspace } from '../src/chat-history.js';
+import { addVersion, chatTitle, exportWorkspace, importWorkspace, loadWorkspace, newChat, prepareWorkspaceBackup, saveWorkspace } from '../src/chat-history.js';
 import { buildModel, overlayOffset } from '../src/geometry.js';
 import { bracket } from '../src/spec.js';
 
@@ -89,4 +89,40 @@ test('exports all chats with their drafts, model branches, and message links', (
   assert.deepEqual(saved.versions, shelf.versions);
   assert.equal(saved.selected, 1);
   assert.equal(Object.hasOwn(saved, 'apiKey'), false);
+});
+
+test('exports all conversations when cloud versions fail and restores a partial chat as a copy', async () => {
+  const chat = newChat('test');
+  const missing = 'a'.repeat(64);
+  const available = 'b'.repeat(64);
+  chat.versions = [
+    { design: bracket, parent: -1 },
+    { ref: missing, name: 'Unavailable version', parent: 0 },
+    { ref: available, name: 'Cloud bracket', parent: 1 },
+  ];
+  chat.selected = 1;
+  chat.messages = [
+    { role: 'user', text: 'Make a bracket' },
+    { role: 'assistant', text: 'Here is the requested change.', version: 1 },
+    { role: 'assistant', text: 'Here is another change.', version: 2 },
+  ];
+  const other = { ...newChat(), versions: [{ ref: missing, parent: -1 }], selected: 0,
+    messages: [{ role: 'user', text: 'Another chat' }] };
+  const requests = [];
+  const workspace = { active: chat.id, chats: [chat, other] };
+  const backup = await prepareWorkspaceBackup(workspace, async ref => {
+    requests.push(ref);
+    if (ref === missing) throw new Error('Cloud version unavailable');
+    return { ...bracket, name: 'Cloud bracket' };
+  });
+  assert.deepEqual(requests, [missing, available]);
+  assert.equal(chat.versions.length, 3);
+  assert.deepEqual(backup.unavailableVersions.map(item => [item.chatId, item.version]), [[chat.id, 2], [other.id, 1]]);
+  const restored = importWorkspace(exportWorkspace(backup)).chats;
+  assert.notEqual(restored[0].id, chat.id);
+  assert.equal(restored[0].selected, 0);
+  assert.deepEqual(restored[0].versions.map(item => item.parent), [-1, 0]);
+  assert.deepEqual(restored[0].messages.map(item => item.version), [undefined, undefined, 1]);
+  assert.equal(restored[1].messages[0].text, 'Another chat');
+  assert.equal(restored[1].selected, -1);
 });
