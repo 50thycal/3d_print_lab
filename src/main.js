@@ -8,6 +8,7 @@ import { createViewer } from './viewer.js';
 import { subscriptionUI } from './subscription.js';
 import { addVersion, chatTitle, exportWorkspace, importWorkspace, loadWorkspace, newChat, prepareWorkspaceBackup, saveWorkspace } from './chat-history.js';
 
+import { userMessage } from './chat-message.js';
 import { chatFolder, folderName, foldersFrom } from './folders.js';
 import { cloudWorkspace, modelFile } from './cloud-workspace.js';
 
@@ -123,11 +124,14 @@ function scrollToLatest() {
 
 function renderConversation({ latest = false } = {}) {
   const list = $('chat-messages');
-  const signatures = conversation.map(turn => JSON.stringify(turn));
+  const pendingTurn = submitting?.chatId === chat?.id ? submitting?.turn : null;
+  const turns = pendingTurn && !conversation.some(turn => turn.buildId === pendingTurn.buildId)
+    ? [...conversation, pendingTurn] : conversation;
+  const signatures = turns.map(turn => JSON.stringify(turn));
   const switched = renderedChat !== chat?.id;
   const canAppend = !switched && renderedTurns.every((turn, index) => signatures[index] === turn);
   if (!canAppend) list.replaceChildren();
-  const items = conversation.slice(canAppend ? renderedTurns.length : 0).map(turn => {
+  const items = turns.slice(canAppend ? renderedTurns.length : 0).map(turn => {
     const item = document.createElement('li');
     item.className = 'chat-message ' + turn.role;
     const sender = document.createElement('strong');
@@ -173,12 +177,12 @@ function renderConversation({ latest = false } = {}) {
   list.append(...items);
   renderedChat = chat?.id;
   renderedTurns = signatures;
-  $('chat-empty').hidden = conversation.length > 0;
-  $('conversation-heading').hidden = !conversation.length;
+  $('chat-empty').hidden = turns.length > 0;
+  $('conversation-heading').hidden = !turns.length;
   const last = conversation.at(-1);
   const suggestions = $('quick-replies');
   const choices = last?.role === 'assistant' ? replyChoices(last.choices, Number.isInteger(last.version)) : [];
-  suggestions.hidden = !choices.length;
+  $('suggestion-tools').hidden = !choices.length;
   suggestions.replaceChildren(...choices.map(choice => {
     const button = document.createElement('button');
     button.type = 'button';
@@ -189,6 +193,7 @@ function renderConversation({ latest = false } = {}) {
       const draft = description.value.trim();
       description.value = (draft && draft !== choice ? draft + '\n' + choice : choice).slice(0, description.maxLength);
       persist();
+      $('suggestion-dialog').close();
       description.focus({ preventScroll: true });
     });
     return button;
@@ -208,17 +213,6 @@ function saveConversation(next) {
   persist(true, true);
   renderConversation();
   refreshControls();
-}
-
-function userMessage(input) {
-  return {
-    role: 'user',
-    text: [
-      input.description,
-      input.measurement && 'Measurements: ' + input.measurement,
-      input.image && (input.photoGridMm ? `Reference photo on a ${input.photoGridMm} mm square grid attached.` : 'Reference photo attached.'),
-    ].filter(Boolean).join('\n'),
-  };
 }
 
 function status(element, message = '', error = false) {
@@ -247,9 +241,15 @@ const subscription = subscriptionUI({ onChange: state => {
 function refreshControls() {
   const revising = mode === 'design';
   description.placeholder = conversation.length || revising ? 'Reply or ask for a change…' : 'I want to make connectors for a modular shelf…';
-  const pending = Boolean(chat?.pending || submitting?.chatId === chat?.id);
+  const pending = Boolean(chat && (chat.pending || submitting?.chatId === chat.id));
   for (const field of [description, measurement]) field.disabled = pending;
-  $('generate-label').textContent = busy ? 'Working…' : $('prototype-mode').checked ? 'Build concept' : 'Build model';
+  const building = Boolean(chat?.pending);
+  status($('pending-reply'), building ? 'Building model…' : pending ? 'Sending…' : '');
+  $('generate-label').textContent = $('prototype-mode').checked ? 'Concept' : 'Build';
+  $('generate').setAttribute('aria-label', $('prototype-mode').checked ? 'Build concept' : 'Build model');
+  $('attach-tools').classList.toggle('has-value', Boolean(image));
+  $('measure-tools').classList.toggle('has-value', Boolean(measurement.value.trim() || $('prototype-mode').checked));
+  for (const id of ['attach-tools', 'measure-tools', 'suggestion-tools']) $(id).disabled = busy || pending;
   $('load-sample').hidden = mode === 'unavailable' || revising || Boolean(conversation.length);
   for (const id of ['generate', 'discuss', 'prototype-mode', 'apply-edits', 'load-sample', 'new-design', 'library-new-project', 'import-json', 'new-folder', 'version-select', 'compare-version', 'compare-source']) $(id).disabled = busy;
   for (const id of ['generate', 'discuss', 'prototype-mode', 'apply-edits', 'load-sample', 'import-json']) $(id).disabled ||= pending;
@@ -540,7 +540,7 @@ function showModel(preserveView = false) {
 }
 
 function persist(captureDraft = true, sync = false) {
-  if (captureDraft) {
+  if (captureDraft && !chat.pending && submitting?.chatId !== chat.id) {
     const changed = chat.draft !== description.value || chat.measurement !== measurement.value || Boolean(chat.prototype) !== $('prototype-mode').checked;
     if (changed) chat.updated = Date.now();
     sync ||= changed;
@@ -579,6 +579,9 @@ async function acceptCloudChat(next) {
   if (chat?.id === next.id) {
     const changed = next.lastJob !== chat.lastJob || next.updated > chat.updated;
     if (changed && !next.pending) {
+      const thread = $('chat-thread');
+      const followReply = Boolean(chat.pending && thread.clientHeight &&
+        thread.scrollHeight - thread.scrollTop - thread.clientHeight < 40);
       const keepViewing = model && chat.selected >= 0 && next.versions.length > chat.versions.length &&
         (comparison || chat.selected < chat.versions.length - 1);
       if (keepViewing) next.selected = chat.selected;
@@ -603,17 +606,23 @@ async function acceptCloudChat(next) {
         }
       }
       chat = next;
-      description.value = next.draft;
+      if (submitting?.chatId !== next.id || next.lastJob === submitting.id) description.value = next.draft;
       measurement.value = next.measurement;
       $('prototype-mode').checked = next.prototype;
       conversation = next.messages;
       if (next.lastJob) status(formStatus);
-      renderConversation();
+      renderConversation({ latest: followReply });
       if (modelChanged) showModel(true);
       else renderVersions();
     } else {
       chat.pending = next.pending;
       if (next.updated === chat.updated) chat.versions = next.versions;
+      if (next.pending) {
+        description.value = '';
+        chat.messages = next.messages;
+        conversation = next.messages;
+        renderConversation();
+      }
     }
     persist(false);
   } else {
@@ -790,11 +799,10 @@ async function openChat(next) {
   compared = -1;
   comparison = null;
   conversation = chat.messages;
-  description.value = chat.draft || '';
+  description.value = chat.pending ? '' : chat.draft || '';
   measurement.value = chat.measurement || '';
   $('prototype-mode').checked = Boolean(chat.prototype);
   clearPhoto();
-  $('chat-attachments').open = Boolean(measurement.value);
   const missing = unavailable ? 'This model version could not be loaded. Choose another version or start a new project.' : '';
   status($('version-status'), missing, unavailable);
   status(viewerMessage, missing || (viewer ? '' : '3D preview requires WebGL. You can still inspect dimensions and download the model.'));
@@ -895,9 +903,10 @@ async function addPhoto(file) {
     $('photo-preview').hidden = false;
     $('photo-drop').hidden = true;
     $('remove-photo').hidden = false;
-    status(formStatus);
+    status($('attachment-status'));
+    refreshControls();
   } catch {
-    if (request === photoRequest) status(formStatus, 'This photo could not be opened. Try a JPEG, PNG, or WebP.', true);
+    if (request === photoRequest) status($('attachment-status'), 'This photo could not be opened. Try a JPEG, PNG, or WebP.', true);
   } finally {
     $('photo').value = '';
     $('camera').value = '';
@@ -945,7 +954,27 @@ function exportName() {
 $('photo-on-grid').addEventListener('change', () => { $('grid-spacing').hidden = !$('photo-on-grid').checked; });
 $('take-photo').addEventListener('click', () => $('camera').click());
 for (const id of ['photo', 'camera']) $(id).addEventListener('change', event => addPhoto(event.target.files[0]));
-$('remove-photo').addEventListener('click', clearPhoto);
+$('remove-photo').addEventListener('click', () => {
+  clearPhoto();
+  refreshControls();
+});
+for (const [button, dialog] of [['attach-tools', 'attachment-dialog'], ['measure-tools', 'measurement-dialog'], ['suggestion-tools', 'suggestion-dialog']]) {
+  $(button).addEventListener('click', () => $(dialog).showModal());
+}
+$('choose-model-file').addEventListener('click', () => $('model-file').click());
+$('model-file').addEventListener('change', event => {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file) return;
+  void runAction($('attachment-status'), async () => {
+    let design;
+    try { design = validateDesign(JSON.parse(await file.text())); }
+    catch { throw new Error('Choose a PrintLab model JSON file.'); }
+    await setModel(checkPhotoScale(design, currentInput()));
+    $('attachment-dialog').close();
+    goTo('preview');
+  });
+});
 for (const name of ['dragover', 'dragleave', 'drop']) {
   $('photo-drop').addEventListener(name, event => {
     event.preventDefault();
@@ -987,6 +1016,7 @@ $('design-form').addEventListener('submit', event => {
   const input = currentInput();
   if (input.photoGridMm !== null && !(input.photoGridMm >= 0.1 && input.photoGridMm <= 500)) {
     status(formStatus, 'Enter the width of one grid square and choose its unit.', true);
+    $('measurement-dialog').showModal();
     $('grid-size').focus();
     return;
   }
@@ -1009,12 +1039,15 @@ $('design-form').addEventListener('submit', event => {
   if (withSubscription && workspaceEnabled && input.stage === 'build') {
     void runAction(formStatus, async () => {
       persist();
-      await cloudWrites;
-      if (chat.pending) return;
-      const job = submitting?.chatId === chat.id ? submitting : { id: crypto.randomUUID(), chatId: chat.id };
+      const id = crypto.randomUUID();
+      const job = { id, chatId: chat.id, turn: userMessage(input, id) };
       submitting = job;
+      description.value = '';
       refreshControls();
+      renderConversation({ latest: true });
       try {
+        await cloudWrites;
+        if (chat.pending) return;
         const next = await cloudWorkspace.start(job.id, chat, { ...input, ...subscription.preferences('build') },
           subscription.planningEnabled() ? subscription.preferences('plan') : null);
         await acceptCloudChat(next);
@@ -1024,10 +1057,14 @@ $('design-form').addEventListener('submit', event => {
           const resumed = await cloudWorkspace.resume(job.chatId, cached.pending.id).catch(() => cached);
           await acceptCloudChat(resumed);
         } else if (cached?.lastJob === job.id) await acceptCloudChat(cached);
-        else throw error;
+        else {
+          description.value = chat.draft;
+          throw error;
+        }
       } finally {
         submitting = null;
         showBuildStatus();
+        renderConversation();
         scheduleBuildPoll();
       }
     });
@@ -1036,7 +1073,12 @@ $('design-form').addEventListener('submit', event => {
   void runAction(formStatus, async () => {
     const turn = userMessage(input);
     const earlier = conversation;
+    const sentDraft = description.value;
+    persist();
+    submitting = { chatId: chat.id };
+    description.value = '';
     conversation = [...earlier, turn];
+    refreshControls();
     renderConversation({ latest: true });
     let activeModel = null;
     let plannedParts = [];
@@ -1104,7 +1146,6 @@ $('design-form').addEventListener('submit', event => {
           return buildPreview(design, checks);
         },
       });
-      if (description.value.trim() === input.description) description.value = '';
       const reply = { role: 'assistant', text: result.reply.reply, choices: result.reply.choices };
       if (result.repaired) reply.text += '\n\nPrintLab corrected the geometry after the first check.';
       if (result.modelId) reply.model = result.modelId;
@@ -1116,10 +1157,13 @@ $('design-form').addEventListener('submit', event => {
         reply.version = installModel(result.candidate);
       }
       chat.updated = Date.now();
+      submitting = null;
       saveConversation([...earlier, turn, reply]);
       status(formStatus);
     } catch (error) {
+      submitting = null;
       conversation = earlier;
+      if (!description.value) description.value = sentDraft;
       renderConversation();
       throw error;
     }
@@ -1133,11 +1177,12 @@ $('stop-build').addEventListener('click', () => runAction($('build-status'), asy
   scheduleBuildPoll();
 }));
 
-$('load-sample').addEventListener('click', () => runAction(formStatus, async () => {
+$('load-sample').addEventListener('click', () => runAction($('attachment-status'), async () => {
   measurement.value = '64 mm overall width, 5 mm hole diameter';
   await setModel(bracket);
-  status(formStatus, 'Sample loaded. Edit its features or ask for a revision.');
+  $('attachment-dialog').close();
   afterGeneration();
+  goTo('preview');
 }));
 for (const id of ['new-design', 'library-new-project']) $(id).addEventListener('click', () => runAction(libraryStatus, async () => {
   await openChat(newChat(selectedFolder ?? ''));
@@ -1345,6 +1390,7 @@ for (const format of ['stl', 'step']) $('export-' + format).addEventListener('cl
 $('export-json').addEventListener('click', () => saveFile(JSON.stringify(model.design, null, 2), exportName() + '.json', 'application/json'));
 
 $('open-bridge').addEventListener('click', () => {
+  $('attachment-dialog').close();
   status($('bridge-status'));
   $('bridge').showModal();
 });
@@ -1404,6 +1450,7 @@ $('chat-backup').addEventListener('change', event => {
 let draftTimer;
 for (const field of [description, measurement]) field.addEventListener('input', () => {
   if (!chat || chat.pending) return;
+  if (field === measurement) refreshControls();
   clearTimeout(draftTimer);
   const id = chat.id;
   draftTimer = setTimeout(() => { if (chat?.id === id) persist(); }, 450);

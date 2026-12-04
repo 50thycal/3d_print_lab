@@ -113,3 +113,22 @@ test('an unavailable revision base never starts an unrelated build', async () =>
     input: { description: 'Make each car longer' },
   }), /unavailable model version selected/);
 });
+
+test('accepting a build saves its user message immediately and finishing appends only the reply', async () => {
+  const { store } = setup();
+  const chat = { id: 'echo-chat', updated: 10, selected: -1, versions: [], messages: [], draft: 'Make a small fixture.' };
+  const jobId = 'echo-job';
+  const body = { id: jobId, chat, input: { description: chat.draft, measurement: '30 mm wide' } };
+  const enqueue = async () => {};
+  const accepted = await startBuild(store, enqueue, body);
+  const turn = { role: 'user', text: 'Make a small fixture.\nMeasurements: 30 mm wide', buildId: jobId };
+  assert.deepEqual(accepted.messages, [turn]);
+  assert.deepEqual((await startBuild(store, enqueue, body)).messages, [turn]);
+  await processBuild({ id: jobId, phase: 'build' }, {
+    store, enqueue,
+    call: async () => ({ status: 200, payload: { reply: 'What height?', design: null } }),
+  });
+  const saved = (await store.read('printlab/chats/echo-chat.json')).data;
+  assert.deepEqual(saved.messages.map(message => message.text), [turn.text, 'What height?']);
+  assert.equal(saved.pending, undefined);
+});

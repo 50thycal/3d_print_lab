@@ -204,13 +204,16 @@ try {
   await page.getByRole('button', { name: 'Unlock this browser' }).click();
   await page.waitForFunction(() => document.getElementById('open-settings').classList.contains('connected'));
   await page.locator('button[data-close="settings"]').click();
-  await page.locator('#prototype-mode').check();
-  await page.locator('#chat-attachments summary').click();
+  await page.locator('#attach-tools').click();
   await page.locator('#photo').setInputFiles({ name: 'reference.png', mimeType: 'image/png', buffer: photo });
   await page.locator('#photo-preview').waitFor();
+  await page.locator('#attachment-dialog [data-close]').click();
+  await page.locator('#measure-tools').click();
+  await page.locator('#prototype-mode').check();
   await page.locator('#photo-on-grid').check();
   await page.locator('#grid-unit').selectOption('in');
   await page.locator('#grid-size').fill('0.5');
+  await page.locator('#measurement-dialog [data-close]').click();
 
   await page.locator('#description').fill('Repair my curved prototype.');
   await page.locator('#generate').click();
@@ -232,7 +235,9 @@ try {
   await page.reload();
   await page.waitForFunction(name => document.getElementById('preview-name').textContent === name, part.name);
   assert.equal(await page.locator('#export-stl').isDisabled(), true);
+  await page.locator('#measure-tools').click();
   await page.locator('#prototype-mode').uncheck();
+  await page.locator('#measurement-dialog [data-close]').click();
   for (const design of [detailed, patterned]) {
     await page.locator('#description').fill(design.name);
     await page.locator('#generate').click();
@@ -293,19 +298,26 @@ try {
     await view(installation.tab, 'chat');
     await installation.tab.locator('#description').fill(prompt);
     await installation.tab.locator('#generate').click();
+    const sent = installation.tab.locator('#chat-messages .user p').filter({ hasText: prompt });
+    await sent.waitFor();
+    assert.equal(await sent.count(), 1);
+    assert.equal(await installation.tab.locator('#description').inputValue(), '');
+    await installation.tab.locator('#pending-reply').waitFor();
     await installation.tab.locator('#chat-build-details').click();
     await installation.tab.getByText('Build runs in the background', { exact: true }).waitFor();
     await installation.session.close();
     await finishQueuedBuild();
   }
   const first = await openCleanInstall();
-  await first.tab.locator('#chat-attachments summary').click();
+  await first.tab.locator('#attach-tools').click();
   await first.tab.locator('#photo').setInputFiles({ name: 'reference.png', mimeType: 'image/png', buffer: photo });
   await first.tab.locator('#photo-preview').waitFor();
+  await first.tab.locator('#attachment-dialog [data-close]').click();
   await queueAndClose(first, 'Background base');
   assert.equal([...records.keys()].some(key => key.startsWith('printlab/job-photos/')), false);
   console.log('PASS: the photo survived a closed tab through planning and build, then was cleaned up.');
   const second = await openCleanInstall();
+  assert.equal(await second.tab.locator('#chat-messages .user p').filter({ hasText: 'Background base' }).count(), 1);
   await second.tab.waitForFunction(name => document.getElementById('preview-name').textContent === name, patterned.name);
   await queueAndClose(second, 'Background revision');
   const third = await openCleanInstall();

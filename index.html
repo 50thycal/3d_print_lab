@@ -86,58 +86,21 @@
         <div class="chat-thread" id="chat-thread" role="log" aria-relevant="additions" aria-label="Design conversation" tabindex="0">
           <p class="chat-empty" id="chat-empty">What are you making? Tell me what it needs to fit and we’ll work through the details together.</p>
           <ol id="chat-messages"></ol>
+          <p id="pending-reply" class="pending-reply" role="status" hidden></p>
         </div>
         <div class="chat-composer">
-        <div id="quick-replies" class="quick-replies" role="group" aria-label="Suggested replies" hidden></div>
-        <form id="design-form">
-          <label for="description" id="description-label">Message PrintLab</label>
-          <textarea id="description" rows="3" maxlength="4000" placeholder="I want to make connectors for a modular shelf…"></textarea>
-
-          <details class="chat-attachments" id="chat-attachments">
-            <summary>Add measurements or a photo</summary>
-            <label for="measurement">Known measurements <span>optional</span></label>
-          <input id="measurement" type="text" maxlength="500" placeholder="e.g. Base is 64 mm wide">
-          <p class="field-note">Add a measured dimension for scale. Include any hole spacing or clearances that need to fit.</p>
-
-          <div class="photo-header"><label for="photo">Reference photo <span>optional</span></label><button class="link-button" type="button" id="remove-photo" hidden>Remove</button></div>
-          <div id="photo-area">
-            <label class="upload" for="photo" id="photo-drop">
-              <span aria-hidden="true" class="upload-icon">↑</span>
-              <span><strong>Choose a photo</strong><small>JPEG, PNG, or WebP</small></span>
-            </label>
-            <img id="photo-preview" alt="Your reference photo" hidden>
-          </div>
-          <input id="photo" type="file" accept="image/*" class="visually-hidden">
-          <input id="camera" tabindex="-1" type="file" accept="image/*" capture="environment" class="visually-hidden">
-          <button type="button" class="link-button camera" id="take-photo">Take a photo</button>
-          <div class="photo-grid-option">
-            <label><input type="checkbox" id="photo-on-grid"> Photo on a measured grid</label>
-            <div id="grid-spacing" class="grid-spacing" hidden>
-              <label>Square size <input id="grid-size" type="number" inputmode="decimal" step="any" min="0.001" placeholder="e.g. 10"></label>
-              <label>Unit <select id="grid-unit"><option value="mm">mm</option><option value="cm">cm</option><option value="in">inches</option></select></label>
+          <form id="design-form">
+            <label class="visually-hidden" for="description">Message PrintLab</label>
+            <textarea id="description" rows="1" maxlength="4000" placeholder="Message PrintLab"></textarea>
+            <p class="status" role="status" id="form-status" hidden></p>
+            <div class="composer-actions">
+              <button type="button" class="composer-icon" id="attach-tools" aria-label="Add photos or files" aria-haspopup="dialog" title="Add photos or files"><span aria-hidden="true">＋</span></button>
+              <button type="button" class="composer-icon" id="measure-tools" aria-label="Measurements and grid scale" aria-haspopup="dialog" title="Measurements and grid scale"><span class="ruler-icon" aria-hidden="true"></span></button>
+              <button type="button" class="composer-icon" id="suggestion-tools" aria-label="Suggested replies" aria-haspopup="dialog" title="Suggested replies" hidden><span class="reply-icon" aria-hidden="true"></span></button>
+              <button type="submit" class="button primary" id="generate"><span id="generate-label">Build</span></button>
+              <button type="submit" class="composer-icon send-icon" id="discuss" aria-label="Send message" title="Send message"><span aria-hidden="true">↑</span></button>
             </div>
-            <p class="field-note">Lay the part flat and shoot from directly above, with several grid lines visible. Add a measured thickness or fit dimension if it matters.</p>
-            <a class="link-button" href="/photo-grid.html" target="_blank" rel="noopener">Print a 1-inch grid ↗</a>
-          </div>
-
-          </details>
-          <div class="mode-settings">
-            <label class="checkbox-label"><input type="checkbox" id="prototype-mode"> Prototype mode</label>
-            <p class="field-note">Use reasonable assumptions for a digital concept.</p>
-          </div>
-          <p class="status" role="status" id="form-status" hidden></p>
-          <div class="composer-actions">
-            <button type="submit" class="button outline" id="discuss">Send message</button>
-            <button type="submit" class="button primary" id="generate"><span id="generate-label">Build model</span></button>
-          </div>
-          <details class="composer-tools">
-            <summary>More options</summary>
-            <div class="brief-footer">
-              <button type="button" class="link-button" id="load-sample">Try sample bracket</button>
-              <button type="button" class="link-button" id="open-bridge">Import from ChatGPT</button>
-            </div>
-          </details>
-        </form>
+          </form>
         </div>
       </section>
 
@@ -247,6 +210,49 @@
         <button class="button outline" id="export-project" type="button">Export project</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="attachment-dialog" class="workspace-dialog" aria-labelledby="attachment-title">
+    <div class="dialog-heading"><h2 id="attachment-title">Photos and files</h2><button type="button" class="button outline compact" data-close="attachment-dialog">Done</button></div>
+          <div class="photo-header"><label for="photo">Reference photo <span>optional</span></label><button class="link-button" type="button" id="remove-photo" hidden>Remove</button></div>
+          <div id="photo-area">
+            <label class="upload" for="photo" id="photo-drop">
+              <span aria-hidden="true" class="upload-icon">↑</span>
+              <span><strong>Choose a photo</strong><small>JPEG, PNG, or WebP</small></span>
+            </label>
+            <img id="photo-preview" alt="Your reference photo" hidden>
+          </div>
+          <input id="photo" type="file" accept="image/*" class="visually-hidden">
+          <input id="camera" tabindex="-1" type="file" accept="image/*" capture="environment" class="visually-hidden">
+          <button type="button" class="link-button camera" id="take-photo">Take a photo</button>
+    <div class="dialog-actions">
+      <button type="button" class="button outline" id="choose-model-file">Import model JSON</button>
+      <input type="file" id="model-file" accept=".json,application/json" hidden>
+      <button type="button" class="link-button" id="open-bridge">Import from ChatGPT</button>
+      <button type="button" class="link-button" id="load-sample">Try sample bracket</button>
+    </div>
+    <p id="attachment-status" class="status" role="status" hidden></p>
+  </dialog>
+
+  <dialog id="measurement-dialog" class="workspace-dialog" aria-labelledby="measurement-title">
+    <div class="dialog-heading"><h2 id="measurement-title">Measurements &amp; scale</h2><button type="button" class="button outline compact" data-close="measurement-dialog">Done</button></div>
+    <label for="measurement">Known measurements</label>
+    <input id="measurement" type="text" maxlength="500" placeholder="e.g. Base is 64 mm wide">
+          <div class="photo-grid-option">
+            <label><input type="checkbox" id="photo-on-grid"> Photo on a measured grid</label>
+            <div id="grid-spacing" class="grid-spacing" hidden>
+              <label>Square size <input id="grid-size" type="number" inputmode="decimal" step="any" min="0.001" placeholder="e.g. 10"></label>
+              <label>Unit <select id="grid-unit"><option value="mm">mm</option><option value="cm">cm</option><option value="in">inches</option></select></label>
+            </div>
+            <p class="field-note">Lay the part flat and shoot from directly above, with several grid lines visible. Add a measured thickness or fit dimension if it matters.</p>
+            <a class="link-button" href="/photo-grid.html" target="_blank" rel="noopener">Print a 1-inch grid ↗</a>
+          </div>
+    <label class="checkbox-label"><input type="checkbox" id="prototype-mode"> Prototype mode</label>
+  </dialog>
+
+  <dialog id="suggestion-dialog" class="workspace-dialog" aria-labelledby="suggestion-title">
+    <div class="dialog-heading"><h2 id="suggestion-title">Suggested replies</h2><button type="button" class="button outline compact" data-close="suggestion-dialog">Close</button></div>
+    <div id="quick-replies" class="quick-replies" role="group" aria-label="Suggested replies"></div>
   </dialog>
 
   <dialog id="settings">

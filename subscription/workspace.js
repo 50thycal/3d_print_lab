@@ -2,6 +2,7 @@ import { readDesignInput } from '../src/design-input.js';
 import { readDimensionChecks, readPlanComponents, readChatReply, readModelId } from '../src/spec.js';
 import { buildCadPreview } from '../src/cad-preview.js';
 import { compactChat, readVersionDesign, saveVersion } from './version-store.js';
+import { userMessage } from '../src/chat-message.js';
 import { chatFolder } from '../src/folders.js';
 import { updateRecord } from './private-store.js';
 
@@ -72,7 +73,8 @@ export async function startBuild(store, enqueue, body) {
     if (current?.pending?.id === id || current?.lastJob === id) return current;
     if (current?.pending) throw new Error('This chat already has a build in progress.');
     if (current?.updated > chat.updated) throw new Error('This chat changed on another device. Reopen it and try again.');
-    return { ...chat, pending: { id, phase: planning ? 'plan' : 'build', planned: Boolean(planning), started: Date.now() } };
+    const messages = [...chat.messages, userMessage(input, id)];
+    return { ...chat, messages, pending: { id, phase: planning ? 'plan' : 'build', planned: Boolean(planning), started: Date.now() } };
   });
   if (stored.lastJob !== id) await enqueue(id, existing?.data.phase ?? (planning ? 'plan' : 'build'), attemptOf(stored.pending));
   return stored;
@@ -135,8 +137,7 @@ const recoveryCodes = ['model_timeout', 'invalid_design_output'];
 const message = error => String(error?.message || 'The request did not complete.').slice(0, 300);
 
 function buildMessages(input, result) {
-  const photo = input.image && (input.photoGridMm ? `Reference photo on a ${input.photoGridMm} mm square grid attached.` : 'Reference photo attached.');
-  const turn = { role: 'user', text: [input.description, input.measurement && 'Measurements: ' + input.measurement, photo].filter(Boolean).join('\n') };
+  const turn = userMessage(input);
   const response = { role: 'assistant', text: result.reply.reply, choices: result.reply.choices };
   if (result.model) response.model = result.model;
   if (result.planningModel) response.planningModel = result.planningModel;
@@ -221,7 +222,8 @@ export async function processBuild({ id, phase, attempt = 0 } = {}, { store, enq
         if (phase === 'recompile') response.text += '\n\nPrintLab corrected the geometry after the first check.';
         if (candidate.omittedLabels?.length) response.text += '\n\nOptional details omitted: ' + candidate.omittedLabels.join(', ') + '.';
       }
-      output.messages = [...chat.messages, turn, response];
+      output.messages = chat.messages.some(message => message?.buildId === id)
+        ? [...chat.messages, response] : [...chat.messages, turn, response];
       return output;
     });
     // Photos and rejected CAD stay in the job only while it is active.
