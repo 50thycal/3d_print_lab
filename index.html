@@ -27,22 +27,50 @@
     <div class="workspace">
       <section class="panel design-panel" aria-labelledby="design-title">
         <div class="design-heading"><h2 id="design-title">Design chat</h2><button class="link-button" id="new-design" type="button">New chat</button></div>
-        <div class="saved-chat-picker" id="saved-chats" hidden>
+        <div class="saved-chat-picker" id="saved-chats">
           <div class="saved-chat-heading">
-            <label for="chat-select">Saved chats</label>
+            <h3>Saved models &amp; chats</h3>
+            <button class="link-button" id="new-folder" type="button" aria-expanded="false" aria-controls="folder-form">New folder</button>
+          </div>
+          <form id="folder-form" class="folder-form" hidden>
+            <label for="folder-name">Folder name</label>
+            <input id="folder-name" type="text" maxlength="40" required placeholder="e.g. Workshop">
+            <button class="button outline compact" type="submit">Create</button>
+          </form>
+          <label for="folder-select">Folder</label>
+          <select id="folder-select"></select>
+          <div id="folder-chats">
+            <label for="chat-select">Open a saved chat or model</label>
+            <select id="chat-select"></select>
+          </div>
+          <p class="status" id="folder-empty" hidden>This folder is empty.</p>
+          <div class="library-actions">
+            <label class="move-chat" id="move-chat" hidden>Move current chat
+              <select id="move-folder"><option value="">Choose folder…</option></select>
+            </label>
             <button class="link-button" id="export-chats" type="button">Export all chats</button>
           </div>
-          <select id="chat-select"></select>
+          <div class="archive-result" id="archive-result" hidden>
+            <p class="status" id="archive-status" role="status"></p>
+            <a id="download-archive" class="button outline compact" hidden>Save backup JSON</a>
+            <button id="share-archive" class="button outline compact" type="button" hidden>Share or Save to Files</button>
+          </div>
         </div>
         <div class="dialog-actions">
           <button class="link-button" id="workspace-sign-in" type="button">Sign in to save chats</button>
           <button class="link-button" id="import-chats" type="button">Import chat backup</button>
           <input type="file" id="chat-backup" accept=".json,application/json" hidden>
         </div>
-        <p class="status" id="build-status" role="status" hidden></p>
-        <button class="link-button" id="stop-build" type="button" hidden>Stop waiting</button>
-        <p class="status" id="save-status" role="status" hidden></p>
-        <div class="chat-thread" id="chat-thread" role="log" aria-label="Design conversation" tabindex="0">
+
+        <div class="conversation-heading" id="conversation-heading" hidden>
+          <h3>Conversation</h3>
+          <div>
+            <button class="link-button" id="latest-message" type="button">Latest ↓</button>
+            <button class="link-button" id="copy-conversation" type="button">Copy chat</button>
+          </div>
+        </div>
+        <span class="visually-hidden" id="copy-status" role="status"></span>
+        <div class="chat-thread" id="chat-thread" role="log" aria-relevant="additions" aria-label="Design conversation" tabindex="0">
           <p class="chat-empty" id="chat-empty">What are you making? Tell me what it needs to fit and we’ll work through the details together.</p>
           <ol id="chat-messages"></ol>
         </div>
@@ -83,7 +111,7 @@
             <label class="checkbox-label"><input type="checkbox" id="prototype-mode"> Prototype mode</label>
             <p class="field-note">Use reasonable assumptions for a digital concept.</p>
           </div>
-          <button type="submit" class="button primary generate" id="generate"><span id="generate-label">Send</span><span aria-hidden="true">↗</span></button>
+          <button type="submit" class="button primary generate" id="generate"><span id="generate-label">Send</span><span aria-hidden="true">↗︎</span></button>
           <p class="status" role="status" id="form-status" hidden></p>
           <a class="preview-jump" id="preview-jump" href="#preview-title" hidden>View current model ↓</a>
           <div class="brief-footer">
@@ -92,6 +120,15 @@
             <button type="button" class="link-button" id="open-bridge">Import from ChatGPT</button>
           </div>
         </form>
+        <section class="build-card" id="build-card" aria-label="Build progress" hidden>
+          <div class="build-card-heading">
+            <strong id="build-stage"></strong>
+            <button class="link-button" id="stop-build" type="button" hidden>Stop waiting</button>
+          </div>
+          <p class="status" id="build-status" role="status" hidden></p>
+          <p class="build-focus" id="build-focus"></p>
+        </section>
+        <p class="status" id="save-status" role="status" hidden></p>
       </section>
 
       <section class="panel preview-panel" aria-labelledby="preview-title">
@@ -131,6 +168,7 @@
           </div>
           <button class="button outline compact" type="button" id="export-step" hidden>Download STEP</button>
           <button class="button download" type="button" id="export-stl" disabled>Download STL <span aria-hidden="true">↓</span></button>
+          <p class="status" id="model-export-note" hidden></p>
         </div>
         <div class="dimension-comparison" id="dimension-report" hidden>
           <table>

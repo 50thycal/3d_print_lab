@@ -1,6 +1,8 @@
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { compactChat, expandChat, isVersionId, readVersionDesign, saveVersion } from '../subscription/version-store.js';
+import { foldersFrom, folderName } from '../src/folders.js';
+import { updateRecord } from '../subscription/private-store.js';
 import { ownerSession } from '../subscription/access.js';
 import { workspaceStore, usingSandboxStorage } from '../subscription/workspace-store.js';
 import { enqueueBuild } from '../subscription/queue.js';
@@ -19,6 +21,7 @@ export async function handleWorkspace(request, response, {
   try {
     if (request.method === 'GET') {
       const params = new URL(request.url, 'https://localhost').searchParams;
+      if (params.has('folders')) return json(200, { folders: foldersFrom((await store.read('printlab/folders.json'))?.data?.names ?? []) });
       const asset = params.get('asset');
       if (asset) {
         if (!/^[a-f0-9]{64}$/.test(asset)) return json(400, { error: 'Invalid model file.' });
@@ -27,7 +30,8 @@ export async function handleWorkspace(request, response, {
         const found = await store.asset(`printlab/assets/${asset}.${format}`);
         if (!found?.stream) return json(404, { error: 'This model file is unavailable.' });
         response.setHeader('Content-Type', format === 'preview.json' ? 'application/json' : 'application/octet-stream');
-        if (format !== 'preview.json') response.setHeader('Content-Disposition', `attachment; filename="printlab-part.${format}"`);
+        const name = params.get('name')?.match(/^[a-z0-9-]{1,120}$/)?.[0] ?? 'printlab-part';
+        if (format !== 'preview.json') response.setHeader('Content-Disposition', `attachment; filename="${name}.${format}"`);
         return await pipeline(Readable.fromWeb(found.stream), response);
       }
       const version = params.get('version');
@@ -51,6 +55,14 @@ export async function handleWorkspace(request, response, {
     if (request.method !== 'POST') return json(405, { error: 'Method unavailable.' });
     if (request.headers.origin !== 'https://' + request.headers.host || !request.headers['content-type']?.startsWith('application/json')) return json(403, { error: 'Open PrintLab directly and retry.' });
     const { action } = request.body ?? {};
+    if (action === 'folder') {
+      const name = folderName(request.body.name);
+      if (!name) return json(400, { error: 'Enter a folder name of up to 40 characters.' });
+      const result = await updateRecord(store, 'printlab/folders.json', current => ({
+        names: foldersFrom(current?.names ?? [], name),
+      }));
+      return json(200, { folders: result.names });
+    }
     if (action === 'version') return json(200, { version: await saveVersion(store, request.body.version) });
     if (action === 'save') return json(200, { chat: await clientChat(await saveChat(store, readWorkspaceChat(request.body.chat))) });
     if (action === 'stop') return json(200, { chat: await clientChat(await stopBuild(store, request.body.chatId, request.body.id)) });
@@ -59,7 +71,7 @@ export async function handleWorkspace(request, response, {
     return json(400, { error: 'Unknown workspace action.' });
   } catch (error) {
     if (response.headersSent) return response.destroy(error);
-    console.warn(JSON.stringify({ event: 'printlab.workspace.failed', action: request.body?.action, kind: error?.name }));
+    console.warn(JSON.stringify({ event: 'printlab.workspace.failed', action: request.body?.action, kind: error?.name, code: error?.code, resource: request.url?.includes('version=') ? 'version' : request.url?.includes('asset=') ? 'asset' : undefined }));
     const known = /^(This chat |Invalid build ID|Add a description|Choose a |Grid spacing|The existing design)/.test(error?.message);
     return json(known ? 409 : 503, { error: known ? error.message : 'PrintLab could not save or load the cloud workspace. Please retry.' });
   }

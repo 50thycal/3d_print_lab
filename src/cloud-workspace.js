@@ -32,6 +32,8 @@ async function prepareChat(chat) {
 
 export const modelFile = (asset, format) => `/api/workspace?asset=${asset}&format=${format}`;
 export const cloudWorkspace = {
+  folders: async () => (await workspaceRequest('?folders')).folders,
+  addFolder: async name => (await workspaceRequest('', { action: 'folder', name })).folders,
   status: async id => (await workspaceRequest('?id=' + encodeURIComponent(id))).chat,
   save: async chat => (await workspaceRequest('', { action: 'save', chat: await prepareChat(chat) })).chat,
   start: async (id, chat, input, planning) => (await workspaceRequest('', { action: 'start', id, chat: await prepareChat(chat), input: { ...input, previous: null }, planning })).chat,

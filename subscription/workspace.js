@@ -1,7 +1,8 @@
 import { readDesignInput } from '../src/design-input.js';
-import { readDimensionChecks, readChatReply, readModelId } from '../src/spec.js';
+import { readDimensionChecks, readPlanComponents, readChatReply, readModelId } from '../src/spec.js';
 import { buildCadPreview } from '../src/cad-preview.js';
 import { compactChat, readVersionDesign, saveVersion } from './version-store.js';
+import { chatFolder } from '../src/folders.js';
 import { updateRecord } from './private-store.js';
 
 export const isId = value => typeof value === 'string' && /^[\w-]{1,80}$/.test(value);
@@ -22,7 +23,7 @@ export function readWorkspaceChat(chat) {
     id: chat.id, updated: chat.updated, messages: chat.messages, versions: chat.versions, selected: chat.selected,
     draft: typeof chat.draft === 'string' ? chat.draft.slice(0, 4000) : '',
     measurement: typeof chat.measurement === 'string' ? chat.measurement.slice(0, 500) : '',
-    prototype: chat.prototype === true,
+    prototype: chat.prototype === true, folder: chatFolder(chat),
   };
 }
 
@@ -152,13 +153,13 @@ export async function processBuild({ id, phase, attempt = 0 } = {}, { store, enq
     return;
   }
 
-  const report = async (label, model, stage = phase, progressOnly = false) => updateRecord(store, chatKey, chat => {
+  const report = async (label, model, stage = phase, progressOnly = false, components = job.components) => updateRecord(store, chatKey, chat => {
     if (!sameTask(chat, id, attempt) || progressOnly && chat.pending.phase !== phase) return chat;
     const pending = chat.pending;
     const sameStage = stage === pending.phase;
     const modelId = model ?? (sameStage ? pending.model : undefined);
-    if (sameStage && pending.started && pending.label === label && pending.model === modelId) return chat;
-    return { ...chat, pending: { ...pending, phase: stage, label, model: modelId, started: sameStage ? pending.started ?? Date.now() : Date.now() } };
+    if (sameStage && pending.started && pending.label === label && pending.model === modelId && JSON.stringify(pending.components) === JSON.stringify(components)) return chat;
+    return { ...chat, pending: { ...pending, phase: stage, label, model: modelId, components: components ?? pending.components, started: sameStage ? pending.started ?? Date.now() : Date.now() } };
   });
   await report(stageNames[phase]);
   let activity = Promise.resolve();
@@ -181,7 +182,7 @@ export async function processBuild({ id, phase, attempt = 0 } = {}, { store, enq
     if (!await store.write(path, updated, record.etag)) {
       throw Object.assign(new Error('The build checkpoint could not be saved.'), { code: 'checkpoint_conflict' });
     }
-    await report(stageNames[nextPhase], undefined, nextPhase).catch(error => {
+    await report(stageNames[nextPhase], undefined, nextPhase, false, updated.components).catch(error => {
       console.warn(JSON.stringify({ event: 'printlab.background.progress_failed', id, phase: nextPhase, kind: error?.name }));
     });
     await enqueue(id, nextPhase, attempt);
@@ -241,7 +242,7 @@ export async function processBuild({ id, phase, attempt = 0 } = {}, { store, enq
     if (planned.status === 409 || planned.status === 503) throw asError(planned);
     if (planned.status !== 200 && planned.payload?.code !== 'model_timeout') return fail([message(asError(planned))]);
     const plan = planned.payload.plan;
-    return next('build', { planningModel: readModelId(planned.payload.model ?? model), checks: readDimensionChecks(planned.payload.checks), input: { ...job.input, ...(plan && { plan }) } });
+    return next('build', { components: readPlanComponents(planned.payload.components), planningModel: readModelId(planned.payload.model ?? model), checks: readDimensionChecks(planned.payload.checks), input: { ...job.input, ...(plan && { plan }) } });
   }
 
   if (phase === 'build' || phase === 'repair') {

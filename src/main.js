@@ -1,6 +1,6 @@
 import wasmUrl from '@cad-wasm?url';
 import './style.css';
-import { axes, bracket, bracketDescription, checkPhotoScale, portablePrompt, readChatHistory, readDimensionChecks, replyChoices, validateDesign } from './spec.js';
+import { axes, bracket, bracketDescription, checkPhotoScale, portablePrompt, readPlanComponents, readChatHistory, readDimensionChecks, replyChoices, validateDesign } from './spec.js';
 import { buildModel, encodeSTL } from './geometry.js';
 import { buildCadPreview, decodeFile, readCadMesh } from './cad-preview.js';
 import { runDesignTurn } from './design-turn.js';
@@ -8,6 +8,7 @@ import { createViewer } from './viewer.js';
 import { subscriptionUI } from './subscription.js';
 import { addVersion, chatTitle, exportWorkspace, importWorkspace, loadWorkspace, newChat, saveWorkspace } from './chat-history.js';
 
+import { chatFolder, folderName, foldersFrom } from './folders.js';
 import { cloudWorkspace, modelFile } from './cloud-workspace.js';
 
 const $ = id => document.getElementById(id);
@@ -23,7 +24,10 @@ let photoRequest = 0;
 let apiKey = '';
 let busy = false;
 let conversation = [];
-let workspace = { active: null, chats: [] };
+let workspace = { active: null, chats: [], folders: [] };
+let selectedFolder = null;
+let archiveUrl;
+let archiveFile;
 let chat;
 let comparison = null;
 let compared = -1;
@@ -36,15 +40,69 @@ let pollTimer;
 let submitting;
 let cloudWrites = Promise.resolve();
 
-function renderConversation() {
-  const items = conversation.map(turn => {
+let renderedChat;
+let renderedTurns = [];
+
+function turnText(turn) {
+  return [turn.text, ...(Array.isArray(turn.issues) ? turn.issues.map(issue => '• ' + issue) : [])].join('\n');
+}
+
+async function copyText(text, button, label) {
+  try {
+    if (!navigator.clipboard?.writeText) throw new Error('Clipboard unavailable');
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const field = document.createElement('textarea');
+    field.value = text;
+    field.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0';
+    field.readOnly = true;
+    document.body.append(field);
+    field.focus({ preventScroll: true });
+    field.select();
+    field.setSelectionRange(0, field.value.length);
+    let copied = false;
+    try { copied = document.execCommand('copy'); } catch { /* Clipboard permission denied. */ }
+    field.remove();
+    button.focus({ preventScroll: true });
+    if (!copied) {
+      status($('copy-status'), 'Could not copy. Select the message text to copy it.');
+      button.textContent = 'Try copy again';
+      return;
+    }
+  }
+  status($('copy-status'), label + ' copied.');
+  button.textContent = 'Copied';
+  setTimeout(() => { if (button.textContent === 'Copied') button.textContent = label; }, 1600);
+}
+
+function scrollToLatest() {
+  const thread = $('chat-thread');
+  thread.scrollTop = thread.scrollHeight;
+}
+
+function renderConversation({ latest = false } = {}) {
+  const list = $('chat-messages');
+  const signatures = conversation.map(turn => JSON.stringify(turn));
+  const switched = renderedChat !== chat?.id;
+  const canAppend = !switched && renderedTurns.every((turn, index) => signatures[index] === turn);
+  if (!canAppend) list.replaceChildren();
+  const items = conversation.slice(canAppend ? renderedTurns.length : 0).map(turn => {
     const item = document.createElement('li');
     item.className = 'chat-message ' + turn.role;
     const sender = document.createElement('strong');
     sender.textContent = turn.role === 'user' ? 'You' : 'PrintLab';
     const message = document.createElement('p');
     message.textContent = turn.text;
-    item.append(sender, message);
+    const header = document.createElement('div');
+    header.className = 'chat-message-heading';
+    const copy = document.createElement('button');
+    copy.type = 'button';
+    copy.className = 'link-button chat-copy';
+    copy.textContent = 'Copy';
+    copy.setAttribute('aria-label', 'Copy ' + (turn.role === 'user' ? 'your message' : 'PrintLab message'));
+    copy.addEventListener('click', () => void copyText(turnText(turn), copy, 'Copy'));
+    header.append(sender, copy);
+    item.append(header, message);
     if (Array.isArray(turn.issues) && turn.issues.length) {
       const issues = document.createElement('ul');
       for (const issue of turn.issues) {
@@ -71,11 +129,14 @@ function renderConversation() {
     }
     return item;
   });
-  $('chat-messages').replaceChildren(...items);
-  $('chat-empty').hidden = items.length > 0;
-  const latest = conversation.at(-1);
+  list.append(...items);
+  renderedChat = chat?.id;
+  renderedTurns = signatures;
+  $('chat-empty').hidden = conversation.length > 0;
+  $('conversation-heading').hidden = !conversation.length;
+  const last = conversation.at(-1);
   const suggestions = $('quick-replies');
-  const choices = latest?.role === 'assistant' ? replyChoices(latest.choices, Number.isInteger(latest.version)) : [];
+  const choices = last?.role === 'assistant' ? replyChoices(last.choices, Number.isInteger(last.version)) : [];
   suggestions.hidden = !choices.length;
   suggestions.replaceChildren(...choices.map(choice => {
     const button = document.createElement('button');
@@ -87,13 +148,18 @@ function renderConversation() {
       const draft = description.value.trim();
       description.value = (draft && draft !== choice ? draft + '\n' + choice : choice).slice(0, description.maxLength);
       persist();
-      description.focus();
+      description.focus({ preventScroll: true });
     });
     return button;
   }));
-  const thread = $('chat-thread');
-  thread.scrollTop = thread.scrollHeight;
+  if (latest || switched) scrollToLatest();
 }
+
+$('latest-message').addEventListener('click', scrollToLatest);
+$('copy-conversation').addEventListener('click', event => {
+  const transcript = conversation.map(turn => (turn.role === 'user' ? 'You' : 'PrintLab') + ':\n' + turnText(turn)).join('\n\n');
+  void copyText(transcript, event.currentTarget, 'Copy chat');
+});
 
 function saveConversation(next) {
   conversation = next;
@@ -115,7 +181,7 @@ function userMessage(input) {
 }
 
 function status(element, message = '', error = false) {
-  element.textContent = message;
+  if (element.textContent !== message) element.textContent = message;
   element.hidden = !message;
   element.classList.toggle('error', error);
 }
@@ -145,16 +211,21 @@ function refreshControls() {
   $('generate-label').textContent = busy ? 'Working…' : $('prototype-mode').checked ? 'Build concept' : 'Design part';
   $('load-sample').hidden = revising || Boolean(conversation.length);
   $('preview-jump').hidden = !revising;
-  for (const id of ['generate', 'discuss', 'prototype-mode', 'apply-edits', 'load-sample', 'new-design', 'import-json', 'chat-select', 'export-chats', 'version-select', 'compare-version', 'compare-source']) $(id).disabled = busy;
+  for (const id of ['generate', 'discuss', 'prototype-mode', 'apply-edits', 'load-sample', 'new-design', 'import-json', 'chat-select', 'folder-select', 'new-folder', 'version-select', 'compare-version', 'compare-source']) $(id).disabled = busy;
   for (const id of ['generate', 'discuss', 'prototype-mode', 'apply-edits', 'load-sample', 'import-json']) $(id).disabled ||= pending;
   $('import-chats').disabled = busy;
-  for (const button of document.querySelectorAll('#chat-messages button, #quick-replies button')) button.disabled = busy;
+  $('export-chats').disabled = busy || !workspace.chats.length;
+  $('move-folder').disabled = busy || pending;
+  for (const button of document.querySelectorAll('#chat-messages .chat-version-link, #quick-replies button')) button.disabled = busy;
   $('undo').disabled = busy || (chat?.versions[chat.selected]?.parent ?? -1) < 0;
   $('reset-view').disabled = !model || !viewer;
   const mayExport = !busy && model && !model.design.concept && (!model.design.needsReview || $('confirm-dimensions').checked);
   $('export-stl').disabled = !mayExport || Boolean(model?.previewUnavailable && !model?.asset);
   $('export-step').disabled = !mayExport;
   $('export-step').hidden = !model?.step && !model?.asset;
+  const exportNote = model?.design.concept ? 'Concept preview. Build with Prototype mode off to enable model downloads.'
+    : model?.design.needsReview && !$('confirm-dimensions').checked ? 'Confirm the dimensions below to enable downloads.' : '';
+  status($('model-export-note'), exportNote);
 }
 
 let highlightTurn = 0;
@@ -243,14 +314,38 @@ function renderFeatures() {
   }));
 }
 
-function renderSavedChats() {
-  const items = workspace.chats.map(item => new Option(chatTitle(item) + (item.pending ? ' · Building' : ''), item.id));
-  if (chat && !workspace.chats.some(item => item.id === chat.id)) {
-    items.unshift(new Option('Current chat', chat.id));
+function setOptions(select, options, value) {
+  if (options.length !== select.options.length ||
+      options.some((option, index) => option.value !== select.options[index].value || option.text !== select.options[index].text)) {
+    select.replaceChildren(...options);
   }
-  $('chat-select').replaceChildren(...items);
-  if (chat) $('chat-select').value = chat.id;
-  $('saved-chats').hidden = workspace.chats.length === 0;
+  if (select.value !== value) select.value = value;
+}
+
+function renderSavedChats() {
+  const folders = ['', ...foldersFrom(workspace.folders ?? [], workspace.chats.map(chatFolder))];
+  const key = name => 'folder:' + name;
+  const nameFor = folder => folder || 'Unfiled';
+  const sameFolder = (a, b) => a.toLowerCase() === b.toLowerCase();
+  const count = folder => workspace.chats.filter(item => sameFolder(chatFolder(item), folder)).length;
+  setOptions($('folder-select'), [
+    new Option(`All folders (${workspace.chats.length})`, 'all'),
+    ...folders.map(folder => new Option(`${nameFor(folder)} (${count(folder)})`, key(folder))),
+  ], selectedFolder === null ? 'all' : key(folders.find(folder => sameFolder(folder, selectedFolder)) ?? selectedFolder));
+  const visible = workspace.chats.filter(item => selectedFolder === null || sameFolder(chatFolder(item), selectedFolder));
+  const items = visible.map(item => new Option(chatTitle(item) + (item.pending ? ' · Building' : ''), item.id));
+  const active = visible.some(item => item.id === chat?.id);
+  if (!active) items.unshift(new Option('Choose a saved chat…', ''));
+  setOptions($('chat-select'), items, active ? chat.id : '');
+  $('folder-chats').hidden = visible.length === 0;
+  $('folder-empty').hidden = visible.length > 0;
+  $('move-chat').hidden = !workspace.chats.some(item => item.id === chat?.id);
+  setOptions($('move-folder'), [
+    new Option(`Move from ${nameFor(chatFolder(chat))}…`, ''),
+    ...folders.filter(folder => !sameFolder(chatFolder(chat), folder)).map(folder => new Option(nameFor(folder), key(folder))),
+  ], '');
+  $('move-folder').disabled = Boolean(chat?.pending || busy);
+  $('export-chats').disabled = busy || !workspace.chats.length;
 }
 
 function versionLabel(index) {
@@ -387,11 +482,13 @@ async function acceptCloudChat(next) {
     const changed = next.lastJob !== chat.lastJob || next.updated > chat.updated;
     if (changed && !next.pending) {
       const version = next.versions[next.selected];
+      let modelChanged = false;
       if (version && (next.selected !== chat.selected || JSON.stringify(version) !== JSON.stringify(chat.versions[chat.selected]))) {
         try {
           const loaded = await buildVersion(version);
           if (chat?.id !== next.id) return;
           model = loaded;
+          modelChanged = true;
           mode = 'design';
         } catch (error) {
           if (chat?.id !== next.id) return;
@@ -405,7 +502,8 @@ async function acceptCloudChat(next) {
       conversation = next.messages;
       if (next.lastJob) status(formStatus);
       renderConversation();
-      showModel(true);
+      if (modelChanged) showModel(true);
+      else renderVersions();
     } else {
       chat.pending = next.pending;
       if (next.updated === chat.updated) chat.versions = next.versions;
@@ -421,10 +519,27 @@ async function acceptCloudChat(next) {
 function showBuildStatus() {
   const pending = chat?.pending;
   const count = workspace.chats.filter(item => item.pending).length;
+  const phases = {
+    plan: 'Planning the shape',
+    build: 'Building the CAD model',
+    compile: 'Checking the solid',
+    repair: 'Repairing failed geometry',
+    recompile: 'Checking the repaired solid',
+  };
+  const stage = pending ? phases[pending.phase] ?? 'Queued for a background build'
+    : chat?.buildError ? 'Build interrupted' : count ? 'Background builds' : '';
+  const heading = $('build-stage');
+  if (heading.textContent !== stage) heading.textContent = stage;
+  $('build-card').hidden = !stage;
+  const parts = readPlanComponents(pending?.components);
+  const focus = parts.length ? 'Planned parts · ' + parts.join(' · ') : '';
+  const focusLine = $('build-focus');
+  if (focusLine.textContent !== focus) focusLine.textContent = focus;
   status($('build-status'), pending
-    ? `${pending.label ?? 'Queued for a background build'}${pending.model ? ' · ' + pending.model : ''}. You can leave this screen.`
+    ? [pending.label, pending.model, 'You can leave this screen.'].filter(Boolean).join(' · ')
     : chat?.buildError ?? (count ? `${count} ${count === 1 ? 'chat has a build' : 'chats have builds'} running in the background.` : ''),
     Boolean(!pending && chat?.buildError));
+  $('build-card').classList.toggle('building', Boolean(pending));
   $('stop-build').hidden = !pending || !owner;
   refreshControls();
 }
@@ -468,8 +583,17 @@ async function syncWorkspace() {
   cloudLoading = true;
   try {
     const local = [...workspace.chats];
-    const { chats: remote, storage, unavailable } = await cloudWorkspace.list();
+    const [listing, cloudFolders] = await Promise.all([cloudWorkspace.list(), cloudWorkspace.folders().catch(() => null)]);
+    const { chats: remote, storage, unavailable } = listing;
     if (!owner) return;
+    workspace.folders = foldersFrom(workspace.folders ?? [], cloudFolders ?? []);
+    if (cloudFolders) {
+      const known = foldersFrom(cloudFolders).map(name => name.toLowerCase());
+      for (const folder of workspace.folders.filter(name => !known.includes(name.toLowerCase()))) {
+        await cloudWorkspace.addFolder(folder);
+      }
+    }
+    renderSavedChats();
     const remoteIds = new Map(remote.map(item => [item.id, item]));
     for (const item of remote) {
       const current = local.find(value => value.id === item.id);
@@ -655,15 +779,16 @@ function currentInput() {
 }
 function afterGeneration() {
   description.value = '';
-  if (matchMedia('(max-width: 760px)').matches) $('preview-title').scrollIntoView({ block: 'start' });
 }
 function saveFile(body, name, type) {
   const url = URL.createObjectURL(new Blob([body], { type }));
   const anchor = document.createElement('a');
   anchor.href = url;
   anchor.download = name;
+  document.body.append(anchor);
   anchor.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  anchor.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
 }
 function exportName() {
   const name = model.design.name.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'printlab-part';
@@ -761,11 +886,12 @@ $('design-form').addEventListener('submit', event => {
     const turn = userMessage(input);
     const earlier = conversation;
     conversation = [...earlier, turn];
-    renderConversation();
+    renderConversation({ latest: true });
     let activeModel = null;
+    let plannedParts = [];
     const progress = (message, modelId) => {
       if (modelId) activeModel = modelId;
-      status(formStatus, activeModel ? `${message} · ${activeModel}` : message);
+      status(formStatus, [message, activeModel, plannedParts.length && 'Planned parts · ' + plannedParts.join(' · ')].filter(Boolean).join(' · '));
     };
     const generate = async request => {
       const prefix = request.repair ? 'Repair pass · ' : ({
@@ -810,6 +936,7 @@ $('design-form').addEventListener('submit', event => {
         if (typeof proposal?.plan === 'string') {
           input.plan = proposal.plan;
           planningModel = proposal.model;
+          plannedParts = readPlanComponents(proposal.components);
           plannedChecks = readDimensionChecks(proposal.checks);
         }
       }
@@ -861,22 +988,89 @@ $('load-sample').addEventListener('click', () => runAction(formStatus, async () 
   afterGeneration();
 }));
 $('new-design').addEventListener('click', () => runAction(formStatus, async () => {
-  await openChat(newChat());
+  await openChat(newChat(selectedFolder ?? ''));
   description.focus();
 }));
-$('export-chats').addEventListener('click', () => runAction(formStatus, async () => {
+$('folder-select').addEventListener('change', event => {
+  selectedFolder = event.target.value === 'all' ? null : event.target.value.slice(7);
+  renderSavedChats();
+});
+$('new-folder').addEventListener('click', () => {
+  const form = $('folder-form');
+  form.hidden = !form.hidden;
+  $('new-folder').setAttribute('aria-expanded', String(!form.hidden));
+  if (!form.hidden) $('folder-name').focus();
+});
+$('folder-form').addEventListener('submit', event => {
+  event.preventDefault();
+  void runAction(formStatus, async () => {
+    const name = folderName($('folder-name').value);
+    if (!name) throw new Error('Enter a folder name of up to 40 characters.');
+    workspace.folders = foldersFrom(workspace.folders ?? [], name);
+    selectedFolder = workspace.folders.find(folder => folder.toLowerCase() === name.toLowerCase());
+    $('folder-name').value = '';
+    $('folder-form').hidden = true;
+    $('new-folder').setAttribute('aria-expanded', 'false');
+    persist(false);
+    if (cloudReady) {
+      workspace.folders = foldersFrom(await cloudWorkspace.addFolder(name), workspace.folders);
+      persist(false);
+    }
+  });
+});
+$('move-folder').addEventListener('change', event => {
+  if (!event.target.value || !chat || chat.pending) return;
+  chat.folder = event.target.value.slice(7);
+  chat.updated = Math.max(Date.now(), chat.updated + 1);
+  selectedFolder = chat.folder;
+  persist(false, true);
+});
+$('export-chats').addEventListener('click', () => runAction($('archive-status'), async () => {
   if (!chat) return;
+  $('archive-result').hidden = false;
+  $('download-archive').hidden = true;
+  $('share-archive').hidden = true;
+  status($('archive-status'), 'Preparing your backup…');
   persist();
   const snapshot = structuredClone(workspace);
+  const versionsByRef = new Map();
   for (const item of snapshot.chats) {
     for (const version of item.versions) {
-      if (!version.design) version.design = await cloudWorkspace.version(version.ref);
+      if (!version.design) {
+        if (!versionsByRef.has(version.ref)) versionsByRef.set(version.ref, []);
+        versionsByRef.get(version.ref).push(version);
+      }
     }
+  }
+  const references = [...versionsByRef];
+  for (let index = 0; index < references.length; index += 4) {
+    await Promise.all(references.slice(index, index + 4).map(async ([ref, versions]) => {
+      const design = await cloudWorkspace.version(ref).catch(async error => {
+        if (error.status === 401) throw error;
+        try { return await cloudWorkspace.version(ref); }
+        catch { throw new Error('A saved model could not be loaded. The backup was not created. Reconnect and try again.'); }
+      });
+      for (const version of versions) version.design = design;
+    }));
   }
   const exportedAt = new Date();
   const filename = 'printlab-chats-' + exportedAt.toISOString().slice(0, 10) + '.json';
-  saveFile(exportWorkspace(snapshot, exportedAt), filename, 'application/json');
+  archiveFile = new File([exportWorkspace(snapshot, exportedAt)], filename, { type: 'application/json' });
+  if (archiveUrl) URL.revokeObjectURL(archiveUrl);
+  archiveUrl = URL.createObjectURL(archiveFile);
+  $('download-archive').href = archiveUrl;
+  $('download-archive').download = filename;
+  $('download-archive').hidden = false;
+  $('share-archive').hidden = !navigator.canShare?.({ files: [archiveFile] });
+  status($('archive-status'), `Backup ready for ${snapshot.chats.length} ${snapshot.chats.length === 1 ? 'chat' : 'chats'} and their model versions.`);
 }));
+$('share-archive').addEventListener('click', async () => {
+  if (!archiveFile) return;
+  try { await navigator.share({ files: [archiveFile] }); }
+  catch (error) {
+    if (error.name !== 'AbortError') status($('archive-status'), 'Sharing is unavailable. Use Save backup JSON.', true);
+  }
+});
 $('chat-select').addEventListener('change', event => {
   const next = workspace.chats.find(item => item.id === event.target.value);
   if (next) void runAction(formStatus, async () => {
@@ -942,10 +1136,13 @@ async function download(format) {
     saveFile(format === 'stl' ? encodeSTL(model) : decodeFile(model.step), exportName() + '.' + format, 'model/' + format);
     return;
   }
-  const name = exportName();
-  const response = await fetch(modelFile(model.asset, format));
-  if (!response.ok) throw new Error('The model file could not be downloaded. Try again.');
-  saveFile(await response.blob(), name + '.' + format, 'model/' + format);
+  const name = exportName().slice(0, 120);
+  const link = document.createElement('a');
+  link.href = modelFile(model.asset, format) + '&name=' + encodeURIComponent(name);
+  link.download = name + '.' + format;
+  document.body.append(link);
+  link.click();
+  link.remove();
 }
 for (const format of ['stl', 'step']) $('export-' + format).addEventListener('click', () => runAction($('version-status'), () => download(format)));
 $('export-json').addEventListener('click', () => saveFile(JSON.stringify(model.design, null, 2), exportName() + '.json', 'application/json'));
@@ -990,7 +1187,11 @@ $('chat-backup').addEventListener('change', event => {
   event.target.value = '';
   if (!file) return;
   void runAction(formStatus, async () => {
-    const items = importWorkspace(await file.text());
+    const { chats: items, folders } = importWorkspace(await file.text());
+    workspace.folders = foldersFrom(workspace.folders ?? [], folders);
+    if (cloudReady) {
+      for (const folder of folders) if (folder !== 'test') await cloudWorkspace.addFolder(folder);
+    }
     for (const item of items) {
       if (workspace.chats.some(existing => existing.id === item.id && (existing.pending || existing.updated >= item.updated))) continue;
       workspace.chats = workspace.chats.filter(existing => existing.id !== item.id);

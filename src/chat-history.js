@@ -1,10 +1,13 @@
 import { readChatHistory, validateDesign } from './spec.js';
 
+import { chatFolder, foldersFrom } from './folders.js';
+
 const key = 'printlab-workspace-v1';
 
-export function newChat() {
+export function newChat(folder = '') {
   return {
     id: crypto.randomUUID(),
+    folder,
     messages: [],
     versions: [],
     selected: -1,
@@ -41,17 +44,18 @@ export function loadWorkspace(storage) {
   if (saved?.chats && Array.isArray(saved.chats)) {
     return {
       active: saved.active,
+      folders: foldersFrom(Array.isArray(saved.folders) ? saved.folders : []),
       chats: saved.chats.filter(chat => chat?.id && Array.isArray(chat.messages) && Array.isArray(chat.versions)),
     };
   }
 
-  const chat = newChat();
+  const chat = newChat('test');
   try { chat.messages = readChatHistory(readJSON(storage, 'printlab-chat-v1') || []); } catch { /* Recover the model independently. */ }
   try {
     const legacy = validateDesign(readJSON(storage, 'printlab-draft-v1'));
     if (legacy.features.length) addVersion(chat, legacy);
   } catch { /* No valid legacy model. */ }
-  return { active: chat.id, chats: chat.messages.length || chat.versions.length ? [chat] : [] };
+  return { active: chat.id, folders: foldersFrom(), chats: chat.messages.length || chat.versions.length ? [chat] : [] };
 }
 
 export function saveWorkspace(storage, workspace, chat) {
@@ -70,6 +74,7 @@ export function saveWorkspace(storage, workspace, chat) {
   if (chat.messages.length || chat.versions.length || chat.draft || chat.measurement || chat.pending) chats.unshift(chat);
   workspace.chats = chats.sort((a, b) => b.updated - a.updated);
   workspace.active = chat.id;
+  workspace.folders = foldersFrom(workspace.folders ?? [], Array.isArray(stored?.folders) ? stored.folders : []);
   storage.setItem(key, JSON.stringify(workspace));
 }
 
@@ -79,9 +84,11 @@ export function exportWorkspace(workspace, date = new Date()) {
     version: 1,
     exportedAt: date.toISOString(),
     activeChat: workspace.active,
+    folders: foldersFrom(workspace.folders ?? []),
     chats: workspace.chats.map(chat => ({
       id: chat.id,
       title: chatTitle(chat),
+      folder: chatFolder(chat),
       updated: chat.updated,
       messages: chat.messages,
       versions: chat.versions,
@@ -97,7 +104,7 @@ export function importWorkspace(raw) {
   const archive = JSON.parse(raw);
   if (archive?.format !== 'printlab-chat-archive' || archive.version !== 1 || !Array.isArray(archive.chats) ||
       !archive.chats.length) throw new Error('Choose a PrintLab chat backup JSON file.');
-  return archive.chats.map(chat => {
+  const chats = archive.chats.map(chat => {
     if (typeof chat?.id !== 'string' || !/^[\w-]{1,80}$/.test(chat.id) || !Array.isArray(chat.messages) ||
         !Array.isArray(chat.versions) || !Number.isInteger(chat.selected) ||
         chat.selected < -1 || chat.selected >= chat.versions.length) throw new Error('The backup contains an invalid chat.');
@@ -105,7 +112,7 @@ export function importWorkspace(raw) {
       id: chat.id, updated: Number.isFinite(chat.updated) ? chat.updated : Date.now(),
       draft: typeof chat.draft === 'string' ? chat.draft.slice(0, 4000) : '',
       measurement: typeof chat.measurement === 'string' ? chat.measurement.slice(0, 500) : '',
-      prototype: chat.prototype === true, selected: chat.selected,
+      prototype: chat.prototype === true, selected: chat.selected, folder: chatFolder(chat),
       messages: chat.messages.filter(item => ['assistant', 'user'].includes(item?.role) && typeof item.text === 'string'),
       versions: chat.versions.map((version, index) => ({
         design: validateDesign(version.design), parent: Number.isInteger(version.parent) && version.parent >= -1 && version.parent < index ? version.parent : -1,
@@ -114,4 +121,5 @@ export function importWorkspace(raw) {
       })),
     };
   });
+  return { chats, folders: foldersFrom(Array.isArray(archive.folders) ? archive.folders : []) };
 }

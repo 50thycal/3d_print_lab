@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { cadBuildChatSchema, patchChatSchema, cadPatchBase, chatSchema, designPrompt, finishChatTurn, planSchema, planningInstructions, readDimensionChecks, readModelId, turnInstructions } from './spec.mjs';
+import { cadBuildChatSchema, patchChatSchema, cadPatchBase, chatSchema, designPrompt, finishChatTurn, planSchema, planningInstructions, readPlanComponents, readDimensionChecks, readModelId, turnInstructions } from './spec.mjs';
 
 const settings = {
   'features.shell_tool': false, 'features.shell_snapshot': false,
@@ -236,7 +236,7 @@ export class Codex {
         if (typeof raw.plan !== 'string' || !raw.plan.trim() || raw.plan.length > 2000) {
           return [422, { error: 'The planner did not return a usable CAD plan.' }];
         }
-        return [200, { plan: raw.plan, checks: readDimensionChecks(raw.checks), model }];
+        return [200, { plan: raw.plan, components: readPlanComponents(raw.components), checks: readDimensionChecks(raw.checks), model }];
       }
       try { return [200, { ...finishChatTurn(raw, input), model }]; }
       catch (error) {
