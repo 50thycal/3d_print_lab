@@ -91,3 +91,13 @@ export const houseWithRoofPattern = {
     }),
   ],
 };
+
+export const houseWithWindowTrim = {
+  ...houseModel,
+  operations: [
+    ...houseModel.operations,
+    mugOperation('linearPattern', 'Paired front window trim', 'add', [6, -16.5, 17], {
+      size: vector(12, 2, 9), step: vector(-10, 0, 0), count: 2,
+    }),
+  ],
+};

@@ -7,11 +7,11 @@ import { tmpdir } from 'node:os';
 import { extname, join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
-import { birthdayMug, detailed, patterned, largeRevision, train, trainRevision, houseModel, houseWithRoofPattern } from './detailed-fixtures.mjs';
+import { birthdayMug, detailed, patterned, largeRevision, train, trainRevision, houseModel, houseWithRoofPattern, houseWithWindowTrim } from './detailed-fixtures.mjs';
 import { handleWorkspace } from '../api/workspace.js';
 import { processBuild } from '../subscription/workspace.js';
 import { handleSubscriptionHttp } from '../api/subscription.js';
-import { finishChatTurn } from '../src/spec.js';
+import { finishChatTurn, validateDesign } from '../src/spec.js';
 import { applyCadPatch } from '../src/cad-spec.js';
 
 const run = promisify(execFile);
@@ -90,6 +90,12 @@ async function compile(design, selected) {
 }
 
 async function fakeModel(action, input, progress) {
+  if (cloud && input?.description === 'Build the house with paired window trim.') {
+    assert.equal(input.images.length, 4);
+    progress('photoReceived');
+    if (input.stage === 'plan') return { status: 200, payload: { plan: 'Build a gable roof and front trim.', components: ['Roof', 'Window trim'] } };
+    return { status: 200, payload: finishChatTurn({ reply: 'House ready.', design: houseWithWindowTrim }, input) };
+  }
   if (cloud && ['Background base', 'Background revision', 'Background dense', 'Background reconnect'].includes(input?.description)) {
     requests.push(input);
     if (input.description === 'Background base') {
@@ -138,11 +144,11 @@ async function fakeModel(action, input, progress) {
     }
     if (!input.repair) {
       const invalid = structuredClone(patterned);
-      invalid.operations[1].step.x = 0.5;
+      invalid.operations[1].step.x = 0;
       return { status: 200, payload: { model, reply: 'Pattern.', design: invalid } };
     }
     assert.equal(input.repair.candidate, null);
-    assert.match(input.repair.issues[0], input.description === 'Retry timeout' ? /timed out/ : /Operation 2.*Pattern spacing/);
+    assert.match(input.repair.issues[0], input.description === 'Retry timeout' ? /timed out/ : /Operation 2.*Pattern step/);
     const design = { ...part, name: 'Recovered: ' + input.description };
     return { status: 200, payload: { ...finishChatTurn({ reply: 'Recovered concept.', design }, input), model } };
   }
@@ -537,6 +543,35 @@ try {
   assert.equal(rotated.status, 200, rotated.payload.error);
   assert.deepEqual(rotated.payload.dimensions.map(value => Number(value.toFixed(2))), [40, 44, 37.5]);
   console.log('PASS: an overlapping roof pattern can be replaced with one solid gable, preserving walls and detail.');
+  const trimmedHouse = await compile(validateDesign(houseWithWindowTrim));
+  assert.equal(trimmedHouse.status, 200, trimmedHouse.payload.error);
+  assert.equal(trimmedHouse.payload.solidCount, 1);
+  assert.ok(Math.abs(trimmedHouse.payload.volume - house.payload.volume - 297) < 0.001);
+
+  const diagonal = structuredClone(houseWithWindowTrim);
+  const diagonalTrim = diagonal.operations.at(-1);
+  diagonalTrim.step = vector(-10, 0, 3);
+  diagonalTrim.action = 'cut';
+  const diagonalCut = await compile(validateDesign(diagonal));
+  assert.equal(diagonalCut.status, 200, diagonalCut.payload.error);
+  assert.equal(diagonalCut.payload.solidCount, 1);
+  assert.ok(Math.abs(house.payload.volume - diagonalCut.payload.volume - 102) < 0.001);
+  console.log('PASS: overlapping window trim and diagonal cuts preserve their intended dimensions and a single house solid.');
+  await view(assemblyBrowser.tab, 'chat');
+  await assemblyBrowser.tab.locator('#new-design').click();
+  await assemblyBrowser.tab.locator('#attach-tools').click();
+  await assemblyBrowser.tab.locator('#photo').setInputFiles(['front', 'back', 'left', 'right'].map(referenceFile));
+  await assemblyBrowser.tab.getByRole('button', { name: 'Remove photo 4' }).waitFor();
+  await assemblyBrowser.tab.locator('#attachment-dialog [data-close]').click();
+  await queueAndClose(assemblyBrowser, 'Build the house with paired window trim.');
+  const finishedHouse = await openCleanInstall();
+  await finishedHouse.tab.getByText('4 photos received by the builder', { exact: true }).waitFor();
+  await finishedHouse.tab.locator('#chat-messages .chat-version-link').last().click();
+  assert.equal(await finishedHouse.tab.locator('#preview-name').textContent(), houseModel.name);
+  assert.match(await finishedHouse.tab.locator('#model-check').textContent(), /One connected solid/);
+  console.log('PASS: a four-photo house build with the overlapping trim completes through the background worker.');
+
+
 
   const lettering = await compile(birthdayMug);
   assert.equal(lettering.status, 200);

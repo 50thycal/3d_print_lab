@@ -26,11 +26,21 @@ def make_shape(op):
         ], close=True)
         return cq.Solid.extrudeLinear(section, [], cq.Vector(0, op["depth"], 0))
     if kind == "linearPattern":
-        box = cq.Workplane().box(*xyz(op["size"])).val()
+        size = xyz(op["size"])
         step = xyz(op["step"])
-        return cq.Compound.makeCompound([
-            box.translate(tuple(component * index for component in step)) for index in range(op["count"])
-        ])
+        count = op["count"]
+        moving_axes = [axis for axis in range(3) if step[axis]]
+        # A straight row of touching or overlapping boxes has an exact box union.
+        if len(moving_axes) == 1 and abs(step[moving_axes[0]]) <= size[moving_axes[0]]:
+            travel = tuple(component * (count - 1) for component in step)
+            return cq.Workplane().box(*(width + abs(offset) for width, offset in zip(size, travel))).val().translate(
+                tuple(offset / 2 for offset in travel)
+            )
+        box = cq.Workplane().box(*size).val()
+        copies = [box.translate(tuple(component * index for component in step)) for index in range(1, count)]
+        if all(abs(offset) <= width for offset, width in zip(step, size)):
+            return box.fuse(*copies).clean()
+        return cq.Compound.makeCompound([box, *copies])
     if kind == "assemblyPattern":
         unit = None
         for index, member in enumerate(op["members"]):
