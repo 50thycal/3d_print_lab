@@ -64,7 +64,7 @@ export async function startBuild(store, enqueue, body) {
     if (current?.pending?.id === id || current?.lastJob === id) return current;
     if (current?.pending) throw new Error('This chat already has a build in progress.');
     if (current?.updated > chat.updated) throw new Error('This chat changed on another device. Reopen it and try again.');
-    return { ...chat, pending: { id, phase: planning ? 'plan' : 'build', started: Date.now() } };
+    return { ...chat, pending: { id, phase: planning ? 'plan' : 'build', planned: Boolean(planning), started: Date.now() } };
   });
   if (stored.lastJob !== id) await enqueue(id, existing?.data.phase ?? (planning ? 'plan' : 'build'), attemptOf(stored.pending));
   return stored;
@@ -107,7 +107,7 @@ export async function recoverBuild(store, enqueue, chat, now = Date.now()) {
     if (!canResume || attemptOf(current.pending)) {
       return clearPending(current, 'The background build stalled. Your draft is ready to retry.', now);
     }
-    return { ...current, pending: { id, phase: job.phase, attempt: 1, started: now, label: 'Restarting the stalled build' } };
+    return { ...current, pending: { id, phase: job.phase, planned: current.pending.planned, attempt: 1, started: now, label: 'Restarting the stalled build' } };
   });
   if (updated?.pending?.id === id && attemptOf(updated.pending) === 1 && updated.pending.started === now) {
     try {

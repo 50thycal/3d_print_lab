@@ -126,6 +126,10 @@
             <strong id="build-stage"></strong>
             <button class="link-button" id="stop-build" type="button" hidden>Cancel build</button>
           </div>
+          <div class="build-progress" id="build-progress" hidden>
+            <progress id="build-progress-bar" max="100" aria-label="Build stages completed"></progress>
+            <span id="build-progress-text"></span>
+          </div>
           <p class="status" id="build-status" role="status" hidden></p>
           <p class="build-focus" id="build-focus"></p>
         </section>

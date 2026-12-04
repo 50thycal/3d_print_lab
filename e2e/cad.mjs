@@ -381,6 +381,7 @@ try {
   await fourth.tab.locator('#description').fill('Background reconnect');
   await fourth.tab.locator('#generate').click();
   await fourth.tab.getByText('Build runs in the background', { exact: true }).waitFor();
+  assert.equal(await fourth.tab.locator('#build-progress-bar').getAttribute('value'), '0');
   await fourth.tab.evaluate(() => {
     window.scrollTo(0, document.getElementById('conversation-heading').offsetTop);
     document.getElementById('chat-thread').scrollTop = 14;
@@ -393,6 +394,7 @@ try {
   await fourth.tab.getByText('Planned parts · Body · Tail').waitFor({ timeout: 20_000 });
   assert.equal(await fourth.tab.getByText('Build runs in the background', { exact: true }).count(), 1);
   assert.doesNotMatch(await fourth.tab.locator('#build-status').textContent(), /background|leave this screen/i);
+  assert.equal(await fourth.tab.locator('#build-progress-bar').getAttribute('value'), '33');
   assert.deepEqual(await position(), before, 'Planning and model changes should keep the page and chat at the same scroll positions.');
   dispatches.shift();
   await fourth.session.setOffline(true);
@@ -403,6 +405,7 @@ try {
   await fourth.session.setOffline(false);
   await fourth.tab.waitForFunction(() => document.getElementById('version-select').value === '3', null, { timeout: 30_000 });
   assert.deepEqual(await position(), before, 'A finished build should not scroll the page or chat.');
+  assert.equal(await fourth.tab.locator('#build-progress').isVisible(), false);
   assert.equal(requests.filter(input => input.description === 'Background reconnect' && input.stage === 'build').length, 1);
   console.log('PASS: a completed model reappears after reconnecting, with exactly one model build.');
   console.log('PASS: CAD patch, independent versions, portable backup, and valid export without a browser preview.');

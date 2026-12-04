@@ -532,6 +532,24 @@ function showBuildStatus() {
   if (heading.textContent !== stage) heading.textContent = stage;
   $('build-card').hidden = !stage;
   $('build-background').hidden = !pending;
+  $('build-progress').hidden = !pending;
+  if (pending) {
+    const steps = pending.planned === false ? ['build', 'compile'] :
+      pending.planned || pending.phase === 'plan' ? ['plan', 'build', 'compile'] : [];
+    const step = steps.indexOf(pending.phase);
+    const bar = $('build-progress-bar');
+    const extraCheck = pending.phase === 'repair' || pending.phase === 'recompile';
+    let label = extraCheck ? 'Extra step' : 'In progress';
+    if (step >= 0) {
+      const percent = Math.round(100 * step / steps.length);
+      if (bar.value !== percent || !bar.hasAttribute('value')) bar.value = percent;
+      label = `${percent}% of steps complete`;
+    } else if (bar.hasAttribute('value')) {
+      bar.removeAttribute('value');
+    }
+    const progressText = $('build-progress-text');
+    if (progressText.textContent !== label) progressText.textContent = label;
+  }
   const parts = readPlanComponents(pending?.components);
   const focus = parts.length ? 'Planned parts · ' + parts.join(' · ') : '';
   const focusLine = $('build-focus');

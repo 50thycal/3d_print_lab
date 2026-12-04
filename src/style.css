@@ -278,6 +278,17 @@ dialog p { color: var(--muted); font-size: 14px; line-height: 1.45; margin: 12px
 .build-background { color: var(--muted); font-size: 13px; line-height: 1.45; }
 .build-card-heading { display: flex; gap: 8px; justify-content: space-between; align-items: center; }
 .build-card-heading strong { font-size: 15px; }
+.build-progress {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.build-progress progress { flex: 1; min-width: 0; height: 10px; accent-color: var(--focus); }
+.build-progress span { min-width: 18ch; text-align: right; }
 .build-card .link-button { min-height: 44px; flex-shrink: 0; }
 .build-card .status { margin: 0; }
 .build-card.building .status { height: 3lh; overflow: auto; }
