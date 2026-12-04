@@ -1,5 +1,5 @@
 import { readDesignInput } from '../src/design-input.js';
-import { readDimensionChecks, readPlanComponents, readChatReply, readModelId } from '../src/spec.js';
+import { readDimensionChecks, readPlanComponents, readChatReply, readModelId, referencePhotos } from '../src/spec.js';
 import { buildCadPreview } from '../src/cad-preview.js';
 import { compactChat, readVersionDesign, saveVersion } from './version-store.js';
 import { userMessage } from '../src/chat-message.js';
@@ -59,14 +59,16 @@ export async function startBuild(store, enqueue, body, legacyStore) {
   const existing = await store.read(path);
   if (existing && existing.data.chatId !== chat.id) throw new Error('This build belongs to a different chat.');
   if (!existing) {
-    const { image, ...buildInput } = input;
-    if (image) {
-      if (!await store.write(photoPath(id), { image })) {
+    const { images, ...buildInput } = input;
+    if (images.length) {
+      if (!await store.write(photoPath(id), { images })) {
         const photo = await store.read(photoPath(id), { immutable: true });
-        if (photo?.data.image !== image) throw new Error('This build ID already has a different photo.');
+        if (!photo || JSON.stringify(referencePhotos(photo.data)) !== JSON.stringify(images)) {
+          throw new Error('This build ID already has different photos.');
+        }
       }
     }
-    if (!await store.write(path, { chatId: chat.id, input: buildInput, hasPhoto: Boolean(image), planning, phase: planning ? 'plan' : 'build' })) {
+    if (!await store.write(path, { chatId: chat.id, input: buildInput, hasPhoto: images.length > 0, photoCount: images.length, planning, phase: planning ? 'plan' : 'build' })) {
       const raced = await store.read(path);
       if (raced?.data.chatId !== chat.id) throw new Error('This build belongs to a different chat.');
     }
@@ -76,7 +78,7 @@ export async function startBuild(store, enqueue, body, legacyStore) {
     if (current?.pending) throw new Error('This chat already has a build in progress.');
     if (current?.updated > chat.updated) throw new Error('This chat changed on another device. Reopen it and try again.');
     const messages = [...chat.messages, userMessage(input, id)];
-    return { ...chat, messages, pending: { id, phase: planning ? 'plan' : 'build', planned: Boolean(planning), ...(input.image && { photoReceipt: 'waiting' }), started: Date.now() } };
+    return { ...chat, messages, pending: { id, phase: planning ? 'plan' : 'build', planned: Boolean(planning), ...(input.images.length && { photoReceipt: 'waiting', photoCount: input.images.length }), started: Date.now() } };
   });
   if (stored.lastJob !== id) await enqueue(id, existing?.data.phase ?? (planning ? 'plan' : 'build'), attemptOf(stored.pending));
   return stored;
@@ -119,7 +121,7 @@ export async function recoverBuild(store, enqueue, chat, now = Date.now()) {
     if (!canResume || attemptOf(current.pending)) {
       return clearPending(current, 'The background build stalled. Your draft is ready to retry.', now);
     }
-    return { ...current, pending: { id, phase: job.phase, planned: current.pending.planned, photoReceipt: job.photoReceipt ?? current.pending.photoReceipt, attempt: 1, started: now, label: 'Restarting the stalled build' } };
+    return { ...current, pending: { id, phase: job.phase, planned: current.pending.planned, photoReceipt: job.photoReceipt ?? current.pending.photoReceipt, photoCount: job.photoCount, attempt: 1, started: now, label: 'Restarting the stalled build' } };
   });
   if (updated?.pending?.id === id && attemptOf(updated.pending) === 1 && updated.pending.started === now) {
     try {
@@ -143,7 +145,10 @@ function buildMessages(input, result) {
   const response = { role: 'assistant', text: result.reply.reply, choices: result.reply.choices };
   if (result.model) response.model = result.model;
   if (result.planningModel) response.planningModel = result.planningModel;
-  if (result.photoReceipt) response.photoReceipt = result.photoReceipt;
+  if (result.photoReceipt) {
+    response.photoReceipt = result.photoReceipt;
+    if (input.photoCount > 1) response.photoCount = input.photoCount;
+  }
   if (result.issues?.length) response.issues = result.issues;
   return [turn, response];
 }
@@ -215,7 +220,7 @@ export async function processBuild({ id, phase, attempt = 0 } = {}, { store, enq
       if (!sameTask(chat, id, attempt)) return chat;
       const output = { ...chat, versions: [...compact.versions], updated: Math.max(Date.now(), chat.updated + 1), lastJob: id, draft: issues?.length ? chat.draft || job.input.description : '' };
       delete output.pending;
-      const [turn, response] = buildMessages({ ...job.input, image: job.hasPhoto || job.input.image }, { reply, issues, model: readModelId(model ?? job.model), planningModel: job.planningModel, photoReceipt });
+      const [turn, response] = buildMessages({ ...job.input, photoCount: job.photoCount ?? (job.hasPhoto || job.input.image ? 1 : 0) }, { reply, issues, model: readModelId(model ?? job.model), planningModel: job.planningModel, photoReceipt });
       if (candidate) {
         const selected = output.versions[output.selected];
         if (selected?.ref === versionRecord.ref) {
@@ -250,11 +255,12 @@ export async function processBuild({ id, phase, attempt = 0 } = {}, { store, enq
   const withPhoto = async input => {
     if (!job.hasPhoto) return input;
     const { data } = await store.read(photoPath(id), { immutable: true }) ?? {};
-    if (!data?.image) {
+    const images = data ? referencePhotos(data) : [];
+    if (!images.length || (job.photoCount && images.length !== job.photoCount)) {
       photoReceipt = 'unavailable';
-      throw Object.assign(new Error('The reference photo is unavailable. Attach it again and retry.'), { code: 'photo_unavailable' });
+      throw Object.assign(new Error('A reference photo is unavailable. Attach the photos again and retry.'), { code: 'photo_unavailable' });
     }
-    return { ...input, image: data.image };
+    return { ...input, images };
   };
   if (phase === 'plan') {
     let planning;

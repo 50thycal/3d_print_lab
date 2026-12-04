@@ -1,6 +1,6 @@
 import wasmUrl from '@cad-wasm?url';
 import './style.css';
-import { axes, bracket, bracketDescription, checkPhotoScale, portablePrompt, readPlanComponents, readChatHistory, readDimensionChecks, replyChoices, validateDesign } from './spec.js';
+import { axes, bracket, bracketDescription, checkPhotoScale, maxPhotoPayload, maxReferencePhotos, portablePrompt, readPlanComponents, readChatHistory, readDimensionChecks, replyChoices, validateDesign } from './spec.js';
 import { buildModel, encodeSTL } from './geometry.js';
 import { buildCadPreview, decodeFile, readCadMesh } from './cad-preview.js';
 import { runDesignTurn } from './design-turn.js';
@@ -21,7 +21,8 @@ const viewerMessage = $('viewer-message');
 let viewer;
 let model;
 let mode = 'sample';
-let image = null;
+let photos = [];
+let addingPhotos = false;
 let photoRequest = 0;
 let apiKey = '';
 let busy = false;
@@ -123,12 +124,18 @@ function scrollToLatest() {
   if (!showLatestOnChat) thread.scrollTop = thread.scrollHeight;
 }
 
-const photoReceiptText = {
-  waiting: 'Photo saved · waiting for the model to receive it',
-  planning: 'Photo received by the planner',
-  building: 'Photo received by the builder',
-  unavailable: 'Photo unavailable · attach it again to retry',
-};
+function photoReceiptText(receipt, count) {
+  const plural = count > 1;
+  const subject = plural ? `${count} photos` : 'Photo';
+  const labels = {
+    waiting: `${subject} saved · waiting for the model`,
+    planning: `${subject} received by the planner`,
+    building: `${subject} received by the builder`,
+    discussion: `${subject} received by the chat model`,
+    unavailable: plural ? 'Reference photos unavailable · attach them again to retry' : 'Photo unavailable · attach it again to retry',
+  };
+  return Object.hasOwn(labels, receipt) ? labels[receipt] : '';
+}
 
 function renderConversation({ latest = false } = {}) {
   const list = $('chat-messages');
@@ -165,10 +172,11 @@ function renderConversation({ latest = false } = {}) {
       }
       item.append(issues);
     }
-    if (turn.role === 'assistant' && Object.hasOwn(photoReceiptText, turn.photoReceipt)) {
+    const receiptText = turn.role === 'assistant' && photoReceiptText(turn.photoReceipt, turn.photoCount);
+    if (receiptText) {
       const receipt = document.createElement('small');
       receipt.className = 'chat-model';
-      receipt.textContent = photoReceiptText[turn.photoReceipt];
+      receipt.textContent = receiptText;
       item.append(receipt);
     }
     if (turn.role === 'assistant' && (turn.model || turn.planningModel)) {
@@ -263,12 +271,14 @@ function refreshControls() {
   $('generate').title = action;
   $('copy-conversation').disabled = !conversation.length;
   $('model-color').disabled = !model || busy || pending;
-  $('attach-tools').classList.toggle('has-value', Boolean(image));
+  $('attach-tools').classList.toggle('has-value', Boolean(photos.length));
   $('measure-tools').classList.toggle('has-value', Boolean(measurement.value.trim() || $('photo-on-grid').checked));
   for (const id of ['attach-tools', 'measure-tools']) $(id).disabled = busy || pending;
   $('load-sample').hidden = mode === 'unavailable' || revising || Boolean(conversation.length);
   for (const id of ['generate', 'discuss', 'prototype-mode', 'apply-edits', 'load-sample', 'new-design', 'library-new-project', 'import-json', 'new-folder', 'version-select', 'compare-version', 'compare-source']) $(id).disabled = busy;
   for (const id of ['generate', 'discuss', 'prototype-mode', 'apply-edits', 'load-sample', 'import-json']) $(id).disabled ||= pending;
+  for (const id of ['generate', 'discuss']) $(id).disabled ||= addingPhotos;
+  for (const id of ['photo', 'camera', 'take-photo']) $(id).disabled = addingPhotos || pending || photos.length >= maxReferencePhotos;
   $('import-chats').disabled = busy;
   $('export-chats').disabled = busy || !workspace.chats.length;
   $('save-project').disabled = busy || Boolean(workspace.chats.find(item => item.id === managedProject)?.pending);
@@ -742,7 +752,7 @@ function showBuildStatus() {
       if ($(id).textContent !== summary) $(id).textContent = summary;
     }
   }
-  status($('build-photo-receipt'), photoReceiptText[pending?.photoReceipt] ?? '');
+  status($('build-photo-receipt'), photoReceiptText(pending?.photoReceipt, pending?.photoCount));
   const parts = readPlanComponents(pending?.components);
   const focus = parts.length ? 'Planned parts · ' + parts.join(' · ') : '';
   const focusLine = $('build-focus');
@@ -941,61 +951,114 @@ async function runAction(element, callback) {
   }
 }
 
-async function resizePhoto(file) {
+async function resizePhoto(file, budget) {
   const url = URL.createObjectURL(file);
   try {
     const img = new Image();
     img.src = url;
     await img.decode();
-    const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
     const canvas = document.createElement('canvas');
-    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
-    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
     const context = canvas.getContext('2d');
-    context.fillStyle = '#fff';
-    context.fillRect(0, 0, canvas.width, canvas.height);
-    context.drawImage(img, 0, 0, canvas.width, canvas.height);
-    return canvas.toDataURL('image/jpeg', 0.88);
+    for (const [longEdge, quality] of [[1600, 0.86], [1600, 0.72], [1200, 0.7], [900, 0.65]]) {
+      const scale = Math.min(1, longEdge / Math.max(img.naturalWidth, img.naturalHeight));
+      canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+      context.fillStyle = '#fff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.drawImage(img, 0, 0, canvas.width, canvas.height);
+      const result = canvas.toDataURL('image/jpeg', quality);
+      if (result.length <= budget) return result;
+    }
+    throw new Error('Photo exceeds the attachment budget.');
   } finally {
     URL.revokeObjectURL(url);
   }
 }
-async function addPhoto(file) {
-  if (!file) return;
-  const request = ++photoRequest;
-  try {
-    const next = await resizePhoto(file);
-    if (request !== photoRequest) return;
-    image = next;
-    $('photo-preview').src = image;
-    $('photo-preview').hidden = false;
-    $('photo-drop').hidden = true;
-    $('remove-photo').hidden = false;
-    status($('attachment-status'));
-    refreshControls();
-  } catch {
-    if (request === photoRequest) status($('attachment-status'), 'This photo could not be opened. Try a JPEG, PNG, or WebP.', true);
-  } finally {
-    $('photo').value = '';
-    $('camera').value = '';
-  }
-}
-function clearPhoto() {
-  photoRequest++;
-  image = null;
+
+function resetPhotoGrid() {
   $('photo-on-grid').checked = false;
   $('grid-spacing').hidden = true;
-  $('photo-preview').removeAttribute('src');
-  $('photo-preview').hidden = true;
-  $('photo-drop').hidden = false;
-  $('remove-photo').hidden = true;
-  $('photo').value = '';
-  $('camera').value = '';
 }
+
+function renderPhotos() {
+  const preview = $('photo-preview');
+  preview.hidden = !photos.length;
+  $('photo-count').textContent = photos.length ? `${photos.length} of ${maxReferencePhotos}` : `Up to ${maxReferencePhotos}`;
+  $('photo-drop').hidden = photos.length >= maxReferencePhotos;
+  preview.replaceChildren(...photos.map((photo, index) => {
+    const item = document.createElement('li');
+    const image = document.createElement('img');
+    image.src = photo;
+    image.alt = `Reference photo ${index + 1}`;
+    const caption = document.createElement('div');
+    caption.className = 'photo-preview-caption';
+    const label = document.createElement('span');
+    label.textContent = `Photo ${index + 1}`;
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'link-button';
+    remove.textContent = 'Remove';
+    remove.setAttribute('aria-label', `Remove photo ${index + 1}`);
+    remove.addEventListener('click', () => {
+      photos.splice(index, 1);
+      if (index === 0) resetPhotoGrid();
+      renderPhotos();
+      refreshControls();
+      (preview.querySelectorAll('button')[index] ?? preview.lastElementChild?.querySelector('button') ?? $('take-photo')).focus();
+    });
+    caption.append(label, remove);
+    item.append(image, caption);
+    return item;
+  }));
+}
+
+async function addPhotos(files) {
+  const selected = [...files];
+  if (!selected.length || addingPhotos || chat?.pending) return;
+  const request = ++photoRequest;
+  const slots = maxReferencePhotos - photos.length;
+  addingPhotos = true;
+  refreshControls();
+  status($('attachment-status'), 'Preparing photos…');
+  let failed = 0;
+  try {
+    for (const file of selected) {
+      if (photos.length >= maxReferencePhotos) break;
+      try {
+        const photo = await resizePhoto(file, Math.floor(maxPhotoPayload / maxReferencePhotos));
+        if (request !== photoRequest) return;
+        photos.push(photo);
+      } catch {
+        failed++;
+      }
+    }
+    if (request !== photoRequest) return;
+    renderPhotos();
+    const note = [
+      failed && `${failed} ${failed === 1 ? 'photo' : 'photos'} could not be added. Try a smaller JPEG, PNG, or WebP.`,
+      selected.length > slots && `A prompt can have up to ${maxReferencePhotos} reference photos.`,
+    ].filter(Boolean).join(' ');
+    status($('attachment-status'), note, Boolean(note));
+  } finally {
+    if (request === photoRequest) {
+      addingPhotos = false;
+      refreshControls();
+    }
+  }
+}
+
+function clearPhoto() {
+  photoRequest++;
+  addingPhotos = false;
+  photos = [];
+  resetPhotoGrid();
+  renderPhotos();
+}
+
 function currentInput() {
   return {
-    description: description.value.trim(), measurement: measurement.value.trim(), image,
-    photoGridMm: image && $('photo-on-grid').checked
+    description: description.value.trim(), measurement: measurement.value.trim(), images: [...photos],
+    photoGridMm: photos.length && $('photo-on-grid').checked
       ? Math.round($('grid-size').valueAsNumber * { mm: 1, cm: 10, in: 25.4 }[$('grid-unit').value] * 100000) / 100000
       : null,
     previous: mode === 'design' ? model.design : null, conversation: readChatHistory(conversation),
@@ -1021,10 +1084,10 @@ function exportName() {
 
 $('photo-on-grid').addEventListener('change', () => { $('grid-spacing').hidden = !$('photo-on-grid').checked; });
 $('take-photo').addEventListener('click', () => $('camera').click());
-for (const id of ['photo', 'camera']) $(id).addEventListener('change', event => addPhoto(event.target.files[0]));
-$('remove-photo').addEventListener('click', () => {
-  clearPhoto();
-  refreshControls();
+for (const id of ['photo', 'camera']) $(id).addEventListener('change', event => {
+  const files = [...event.target.files];
+  event.target.value = '';
+  void addPhotos(files);
 });
 for (const [button, dialog] of [['attach-tools', 'attachment-dialog'], ['measure-tools', 'measurement-dialog'], ['suggestion-tools', 'suggestion-dialog']]) {
   $(button).addEventListener('click', () => $(dialog).showModal());
@@ -1047,7 +1110,7 @@ for (const name of ['dragover', 'dragleave', 'drop']) {
   $('photo-drop').addEventListener(name, event => {
     event.preventDefault();
     $('photo-drop').classList.toggle('dragging', name === 'dragover');
-    if (name === 'drop') addPhoto(event.dataTransfer.files[0]);
+    if (name === 'drop') void addPhotos(event.dataTransfer.files);
   });
 }
 $('open-settings').addEventListener('click', () => {
@@ -1089,6 +1152,7 @@ $('discuss').addEventListener('click', () => {
 });
 
 function submitDesign(stage) {
+  if (addingPhotos) return;
   const input = currentInput();
   if (input.photoGridMm !== null && !(input.photoGridMm >= 0.1 && input.photoGridMm <= 500)) {
     status(formStatus, 'Enter the width of one grid square and choose its unit.', true);
@@ -1102,7 +1166,7 @@ function submitDesign(stage) {
     return;
   }
   input.prototype = $('prototype-mode').checked;
-  if (!input.description && !input.measurement && !input.image) {
+  if (!input.description && !input.measurement && !input.images.length) {
     status(formStatus, 'Write a message or add measurements or a reference photo.', true);
     return;
   }
@@ -1172,7 +1236,7 @@ function submitDesign(stage) {
         let label = 'Connecting to ChatGPT…';
         progress(prefix + label);
         return subscription.generate(request, (phase, modelId) => {
-          if (phase === 'photoReceived') photoReceipt = request.stage === 'plan' ? 'planning' : 'building';
+          if (phase === 'photoReceived') photoReceipt = request.stage === 'plan' ? 'planning' : request.stage === 'discuss' ? 'discussion' : 'building';
           label = {
             waiting: 'Waiting for ChatGPT to respond…',
             reasoning: 'ChatGPT is reasoning through your request…',
@@ -1226,7 +1290,10 @@ function submitDesign(stage) {
       });
       const reply = { role: 'assistant', text: result.reply.reply, choices: result.reply.choices };
       if (result.repaired) reply.text += '\n\nPrintLab corrected the geometry after the first check.';
-      if (photoReceipt) reply.photoReceipt = photoReceipt;
+      if (photoReceipt) {
+        reply.photoReceipt = photoReceipt;
+        reply.photoCount = input.images.length;
+      }
       if (result.modelId) reply.model = result.modelId;
       if (planningModel) reply.planningModel = planningModel;
       if (result.issues) reply.issues = result.issues;
@@ -1483,7 +1550,7 @@ $('open-bridge').addEventListener('click', () => {
 });
 $('copy-prompt').addEventListener('click', async () => {
   const input = currentInput();
-  if (!input.description && !input.measurement && !input.image) {
+  if (!input.description && !input.measurement && !input.images.length) {
     if (input.previous) {
       status($('bridge-status'), 'Enter the change you want in the design brief, then copy it here.', true);
       return;
@@ -1493,7 +1560,7 @@ $('copy-prompt').addEventListener('click', async () => {
   const text = portablePrompt(input);
   try {
     await navigator.clipboard.writeText(text);
-    status($('bridge-status'), 'Design prompt copied.');
+    status($('bridge-status'), input.images.length ? 'Design prompt copied. Attach the same photos in ChatGPT in order.' : 'Design prompt copied.');
   } catch {
     $('import-text').value = text;
     $('import-text').select();

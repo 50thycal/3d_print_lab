@@ -120,3 +120,23 @@ test('passes custom square spacing in millimeters and rejects invalid scale', as
   assert.match(result.design.assumptions.at(-1), /12.7 mm grid/);
   assert.equal((await createDesign({ ...input, photoGridMm: -2 }, key, () => assert.fail('Invalid grid reached the model')))[0], 400);
 });
+
+test('sends all reference photos in order and assigns the scale grid to the first photo', async () => {
+  const angle = 'data:image/png;base64,YW5nbGU=';
+  const [status] = await createDesign({ images: [photo, angle], photoGridMm: 10 }, key, async (_, options) => {
+    const [brief, ...photos] = JSON.parse(options.body).input[0].content;
+    assert.deepEqual(photos.map(item => item.image_url), [photo, angle]);
+    const input = JSON.parse(brief.text);
+    assert.equal(input.referencePhotoCount, 2);
+    assert.equal(input.referenceGrid.photoNumber, 1);
+    assert.equal(input.referenceGrid.squareSizeMm, 10);
+    return Response.json({ status: 'completed',
+      output: [{ content: [{ type: 'output_text', text: JSON.stringify(bracket) }] }] });
+  });
+  assert.equal(status, 200);
+  const noRequest = () => assert.fail('An invalid upload reached the model');
+  assert.equal((await createDesign({ images: Array(6).fill(photo) }, key, noRequest))[0], 400);
+  const large = 'data:image/png;base64,' + 'A'.repeat(1_500_000);
+  assert.equal((await createDesign({ images: [large, large] }, key, noRequest))[0], 400);
+  assert.equal((await createDesign({ images: [photo, 'https://example.com/angle.png'] }, key, noRequest))[0], 400);
+});

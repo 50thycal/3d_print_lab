@@ -209,15 +209,15 @@
 
   <dialog id="attachment-dialog" class="workspace-dialog" aria-labelledby="attachment-title">
     <div class="dialog-heading"><h2 id="attachment-title">Photos and files</h2><button type="button" class="button outline compact" data-close="attachment-dialog">Done</button></div>
-          <div class="photo-header"><label for="photo">Reference photo <span>optional</span></label><button class="link-button" type="button" id="remove-photo" hidden>Remove</button></div>
+          <div class="photo-header"><label for="photo">Reference photos <span id="photo-count">optional</span></label></div>
           <div id="photo-area">
             <label class="upload" for="photo" id="photo-drop">
               <span aria-hidden="true" class="upload-icon">↑</span>
-              <span><strong>Choose a photo</strong><small>JPEG, PNG, or WebP</small></span>
+              <span><strong>Add photos</strong><small>JPEG, PNG, or WebP</small></span>
             </label>
-            <img id="photo-preview" alt="Your reference photo" hidden>
+            <ol id="photo-preview" class="photo-previews" hidden></ol>
           </div>
-          <input id="photo" type="file" accept="image/*" class="visually-hidden">
+          <input id="photo" type="file" multiple accept="image/*" class="visually-hidden">
           <input id="camera" tabindex="-1" type="file" accept="image/*" capture="environment" class="visually-hidden">
           <button type="button" class="link-button camera" id="take-photo">Take a photo</button>
     <div class="dialog-actions">
@@ -234,12 +234,12 @@
     <label for="measurement">Known measurements</label>
     <input id="measurement" type="text" maxlength="500" placeholder="e.g. Base is 64 mm wide">
           <div class="photo-grid-option">
-            <label><input type="checkbox" id="photo-on-grid"> Photo on a measured grid</label>
+            <label><input type="checkbox" id="photo-on-grid"> First photo is on a measured grid</label>
             <div id="grid-spacing" class="grid-spacing" hidden>
               <label>Square size <input id="grid-size" type="number" inputmode="decimal" step="any" min="0.001" placeholder="e.g. 10"></label>
               <label>Unit <select id="grid-unit"><option value="mm">mm</option><option value="cm">cm</option><option value="in">inches</option></select></label>
             </div>
-            <p class="field-note">Lay the part flat and shoot from directly above, with several grid lines visible. Add a measured thickness or fit dimension if it matters.</p>
+            <p class="field-note">Put the overhead grid shot first, with several grid lines visible. Add other angles as separate photos. Add a measured thickness or fit dimension if it matters.</p>
             <a class="link-button" href="/photo-grid.html" target="_blank" rel="noopener">Print a 1-inch grid ↗</a>
           </div>
   </dialog>

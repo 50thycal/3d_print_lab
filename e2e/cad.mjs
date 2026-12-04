@@ -17,6 +17,7 @@ import { applyCadPatch } from '../src/cad-spec.js';
 const run = promisify(execFile);
 const secret = 'printlab-e2e-local-owner-secret';
 const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAABlBMVEUAAAD///+l2Z/dAAAACklEQVQI12NgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==', 'base64');
+const referenceFile = name => ({ name: name + '.png', mimeType: 'image/png', buffer: photo });
 const vector = (x, y, z) => ({ x, y, z });
 const atOrigin = { action: 'add', position: vector(0, 0, 0), rotation: vector(0, 0, 0) };
 const part = {
@@ -91,9 +92,12 @@ async function compile(design, selected) {
 async function fakeModel(action, input, progress) {
   if (cloud && ['Background base', 'Background revision', 'Background dense', 'Background reconnect'].includes(input?.description)) {
     requests.push(input);
-    if (input.description === 'Background base') assert.match(input.image, /^data:image\/jpeg;base64,/);
+    if (input.description === 'Background base') {
+      assert.equal(input.images.length, 3);
+      assert.ok(input.images.every(photo => /^data:image\/jpeg;base64,/.test(photo)));
+    }
     progress('model', 'test-background');
-    if (input.image) progress('photoReceived');
+    if (input.images?.length) progress('photoReceived');
     if (input.stage === 'plan') return { status: 200, payload: { plan: 'Preserve the base and add engraved details.', components: ['Body', 'Tail'], model: 'test-planner' } };
     let design = patterned;
     if (input.description === 'Background revision') {
@@ -120,7 +124,8 @@ async function fakeModel(action, input, progress) {
   if (!longDesign && !input.description.startsWith('Retry ')) {
     assert.equal(input.prototype, true);
     assert.equal(input.photoGridMm, 12.7);
-    assert.match(input.image, /^data:image\/jpeg;base64,/);
+    assert.equal(input.images.length, 2);
+    assert.ok(input.images.every(photo => /^data:image\/jpeg;base64,/.test(photo)));
   }
   requests.push(input);
   const model = input.stage === 'plan' ? 'test-planner' : 'test-builder';
@@ -208,8 +213,10 @@ try {
   await page.waitForFunction(() => document.getElementById('open-settings').classList.contains('connected'));
   await page.locator('button[data-close="settings"]').click();
   await page.locator('#attach-tools').click();
-  await page.locator('#photo').setInputFiles({ name: 'reference.png', mimeType: 'image/png', buffer: photo });
-  await page.locator('#photo-preview').waitFor();
+  await page.locator('#photo').setInputFiles(['front', 'unused', 'side'].map(referenceFile));
+  await page.getByRole('button', { name: 'Remove photo 3' }).waitFor();
+  await page.getByRole('button', { name: 'Remove photo 2' }).click();
+  assert.equal(await page.locator('#photo-preview img').count(), 2);
   await page.locator('#attachment-dialog [data-close]').click();
   assert.equal(await page.locator('#design-form button[type=submit]').count(), 1);
   assert.equal(await page.locator('#latest-message').count(), 0);
@@ -320,16 +327,18 @@ try {
   }
   const first = await openCleanInstall();
   await first.tab.locator('#attach-tools').click();
-  await first.tab.locator('#photo').setInputFiles({ name: 'reference.png', mimeType: 'image/png', buffer: photo });
-  await first.tab.locator('#photo-preview').waitFor();
+  await first.tab.locator('#photo').setInputFiles(['front', 'side'].map(referenceFile));
+  await first.tab.getByRole('button', { name: 'Remove photo 2' }).waitFor();
+  await first.tab.locator('#photo').setInputFiles(referenceFile('back'));
+  await first.tab.getByRole('button', { name: 'Remove photo 3' }).waitFor();
   await first.tab.locator('#attachment-dialog [data-close]').click();
   await queueAndClose(first, 'Background base');
   assert.equal([...records.keys()].some(key => key.startsWith('printlab/job-photos/')), false);
-  console.log('PASS: the photo survived a closed tab through planning and build, then was cleaned up.');
+  console.log('PASS: three photos survived a closed tab through planning and build, then were cleaned up.');
   const second = await openCleanInstall();
   assert.equal(await second.tab.locator('#chat-messages .user p').filter({ hasText: 'Background base' }).count(), 1);
   await second.tab.waitForFunction(name => document.getElementById('preview-name').textContent === name, patterned.name);
-  await second.tab.getByText('Photo received by the builder', { exact: true }).waitFor();
+  await second.tab.getByText('3 photos received by the builder', { exact: true }).waitFor();
   assert.equal(await second.tab.locator('#chat-project').textContent(), 'Patterned Plaque');
   await view(second.tab, 'preview');
   const beforeColor = await second.tab.locator('#viewport canvas').screenshot();

@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { cadBuildChatSchema, patchChatSchema, cadPatchBase, chatSchema, designPrompt, finishChatTurn, planSchema, planningInstructions, readPlanComponents, readDimensionChecks, readModelId, turnInstructions } from './spec.mjs';
+import { cadBuildChatSchema, patchChatSchema, cadPatchBase, chatSchema, designPrompt, finishChatTurn, planSchema, planningInstructions, readPlanComponents, readDimensionChecks, readModelId, referencePhotos, turnInstructions } from './spec.mjs';
 
 const settings = {
   'features.shell_tool': false, 'features.shell_snapshot': false,
@@ -195,12 +195,13 @@ export class Codex {
       plan: ['gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.2-sol', 'gpt-6.1-sol'],
       build: ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6.2-astra', 'gpt-6-astra'],
     }[input.stage] ?? [];
-    const compatible = catalog.filter(model => !input.image || model.acceptsPhoto);
+    const photos = referencePhotos(input);
+    const compatible = catalog.filter(model => !photos.length || model.acceptsPhoto);
     const selected = input.model ? catalog.find(model => model.id === input.model)
       : preference.map(id => compatible.find(model => model.id === id)).find(Boolean);
     const chosen = selected ?? (!input.model && input.stage ? compatible[0] : null);
     if (input.model && !selected) return [422, { error: 'This model is unavailable. Choose Automatic or another model in AI settings.' }];
-    if (input.image && selected && !selected.acceptsPhoto) {
+    if (photos.length && selected && !selected.acceptsPhoto) {
       return [422, { error: 'This model does not accept photos. Choose Automatic or a photo-capable model in AI settings.' }];
     }
     const desiredEffort = input.effort ?? (input.repair && !input.repair.candidate ? 'low' : input.stage === 'plan' ? 'high' : input.stage === 'build' ? 'medium' : 'low');
@@ -214,9 +215,9 @@ export class Codex {
     let threadId;
     try {
       const message = [{ type: 'text', text: designPrompt(input) }];
-      if (input.image) {
-        const [, format, bytes] = input.image.match(/^data:image\/(jpeg|png|webp);base64,(.+)$/i);
-        const path = join(cwd, 'reference.' + format);
+      for (const [index, photo] of photos.entries()) {
+        const [, format, bytes] = photo.match(/^data:image\/(jpeg|png|webp);base64,(.+)$/i);
+        const path = join(cwd, `reference-${index + 1}.${format.toLowerCase()}`);
         await writeFile(path, Buffer.from(bytes, 'base64'), { mode: 0o600 });
         message.push({ type: 'localImage', path });
       }

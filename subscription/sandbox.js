@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { Sandbox } from '@vercel/sandbox';
-import { readModelId } from '../src/spec.js';
+import { readModelId, referencePhotos } from '../src/spec.js';
 
 const sandboxName = 'printlab-chatgpt';
 let sourceFiles;
@@ -41,6 +41,10 @@ async function atStage(stage, callback) {
 }
 
 export async function sandboxRequest(action, input, onProgress) {
+  const photos = action === 'generate' ? referencePhotos(input) : [];
+  // An older running daemon accepts one photo and explicitly rejects an array.
+  const { images: _images, ...legacyInput } = input ?? {};
+  const wireInput = photos.length ? { ...legacyInput, image: photos.length === 1 ? photos[0] : photos } : input;
   const deadline = AbortSignal.timeout(action === 'generate' ? 225_000 : 65_000);
   let photoReported = false;
   const report = (phase, model) => {
@@ -52,6 +56,9 @@ export async function sandboxRequest(action, input, onProgress) {
   };
   const readResponse = bytes => {
     const result = JSON.parse(bytes.toString('utf8'));
+    if (photos.length > 1 && result.status === 400 && result.payload?.error === 'Choose a JPEG, PNG, or WebP reference photo under 2 MB.') {
+      return { status: 503, payload: { error: 'The photo worker is updating. Try again shortly.' } };
+    }
     if (result.photoReceived === true) report('photoReceived');
     return result;
   };
@@ -61,9 +68,8 @@ export async function sandboxRequest(action, input, onProgress) {
     name: sandboxName, persistent: true, resources: { vcpus: 1 },
     timeout: 10 * 60_000, signal: deadline, keepLastSnapshots: { count: 1 },
   }));
-  if (action === 'generate' && sandbox.expiresAt && sandbox.expiresAt.getTime() - Date.now() < 250_000) {
-    await sandbox.extendTimeout(270_000, { signal: deadline }).catch(() => {});
-  }
+  const shouldExtend = action === 'generate' && sandbox.expiresAt && sandbox.expiresAt.getTime() - Date.now() < 250_000;
+  if (shouldExtend && photos.length <= 1) await sandbox.extendTimeout(270_000, { signal: deadline }).catch(() => {});
   const root = posix.join(sandbox.cwd, '.printlab-codex');
   const version = createHash('sha256').update(JSON.stringify(files)).digest('hex').slice(0, 18);
   const sourceDir = posix.join(root, version);
@@ -78,7 +84,7 @@ export async function sandboxRequest(action, input, onProgress) {
       ...Object.entries(files).map(([name, content]) => ({
         path: posix.join(sourceDir, name), content: Buffer.from(content), mode: 0o600,
       })),
-      { path: requestPath, content: Buffer.from(JSON.stringify({ action, input })), mode: 0o600 },
+      { path: requestPath, content: Buffer.from(JSON.stringify({ action, input: wireInput })), mode: 0o600 },
     ], { signal: deadline });
     // Starting again is safe. A single OS lock protects the worker and its account.
     await sandbox.runCommand({
@@ -90,13 +96,19 @@ export async function sandboxRequest(action, input, onProgress) {
       cmd: 'node', args: [script, 'send', root, requestPath, responsePath], detached: true, signal: deadline,
     });
     const logsAbort = new AbortController();
-    if (onProgress) void (async () => {
+    let extendOnReceipt = shouldExtend && photos.length > 1;
+    if (onProgress || extendOnReceipt) void (async () => {
       for await (const log of command.logs({ signal: logsAbort.signal })) {
         if (log.stream !== 'stdout') continue;
         const line = log.data.trim();
         let event;
         try { event = JSON.parse(line); }
         catch { event = { phase: line }; }
+        // Do not prolong a stale daemon that cannot accept the new photo payload.
+        if (extendOnReceipt && event?.phase === 'photoReceived') {
+          extendOnReceipt = false;
+          void sandbox.extendTimeout(270_000, { signal: deadline }).catch(() => {});
+        }
         if (['model', 'reasoning', 'replying', 'photoReceived'].includes(event?.phase)) {
           report(event.phase, readModelId(event.model));
         }

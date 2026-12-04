@@ -51,7 +51,7 @@ test('Codex device sign-in and photo turn use the documented private protocol', 
     const binary = join(root, 'mock-codex');
     const source = `#!${process.execPath}
 const { createInterface } = require('node:readline');
-const { existsSync } = require('node:fs');
+const { existsSync, readFileSync } = require('node:fs');
 let connected = false;
 const reply = (id, result) => console.log(JSON.stringify({ id, result }));
 const event = (method, params) => console.log(JSON.stringify({ method, params }));
@@ -79,7 +79,12 @@ createInterface({ input: process.stdin }).on('line', line => {
     case 'turn/start':
       if (!params.outputSchema.properties.reply) process.exit(1);
       const input = JSON.parse(params.input[0].text);
-      if (input.conversation.length && (params.input[1]?.type !== 'localImage' || !existsSync(params.input[1].path))) process.exit(1);
+      if (input.conversation.length) {
+        const photos = params.input.slice(1);
+        if (input.referencePhotoCount !== 2 || photos.length !== 2 ||
+            photos.some(photo => photo.type !== 'localImage' || !existsSync(photo.path)) ||
+            photos.map(photo => readFileSync(photo.path, 'utf8')).join(',') !== 'image,angle') process.exit(1);
+      }
       if (input.conversation.length && (params.effort !== 'medium' || input.referenceGrid?.squareSizeMm !== 25.4)) process.exit(1);
       event('model/rerouted', { threadId: 'different-thread', turnId: 'turn', toModel: 'unrelated-model' });
       if (input.conversation.length) event('model/rerouted', { threadId: 'design', turnId: 'turn', toModel: 'alternate-model' });
@@ -118,7 +123,7 @@ createInterface({ input: process.stdin }).on('line', line => {
     const phases = [];
     const result = await codex.design({
       description: 'A bracket 64 mm wide', measurement: '', model: 'photo-model',
-      image: 'data:image/png;base64,aW1hZ2U=', previous: null, photoGrid: true,
+      images: ['data:image/png;base64,aW1hZ2U=', 'data:image/png;base64,YW5nbGU='], previous: null, photoGrid: true,
       conversation: [{ role: 'user', text: 'A shelf bracket' }, { role: 'assistant', text: clarification[1].reply }],
     }, (phase, model) => phases.push(model ?? phase));
     assert.deepEqual(phases, ['photo-model', 'alternate-model', 'reasoning', 'replying', 'photoReceived']);

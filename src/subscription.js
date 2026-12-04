@@ -201,7 +201,7 @@ export function subscriptionUI({ onChange }) {
     generate: async (input, onProgress) => {
       const model = modelFields[input.stage ?? 'build']?.value || null;
       const effort = effortFields[input.stage]?.value || null;
-      if (input.image && state.models?.some(entry => entry.id === model && !entry.acceptsPhoto)) {
+      if ((input.images?.length || input.image) && state.models?.some(entry => entry.id === model && !entry.acceptsPhoto)) {
         throw new Error('Choose Automatic or a photo-capable model in AI settings to send this photo.');
       }
       try {

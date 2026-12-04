@@ -13,9 +13,9 @@ export async function createDesign(body, authorization, send = fetch) {
   } catch (error) {
     return [400, { error: error.message }];
   }
-  const { image } = input;
+  const { images } = input;
   const content = [{ type: 'input_text', text: designPrompt(input) }];
-  if (image) content.push({ type: 'input_image', image_url: image, detail: 'high' });
+  for (const image of images) content.push({ type: 'input_image', image_url: image, detail: 'high' });
 
   try {
     const result = await send('https://api.openai.com/v1/responses', {
@@ -31,7 +31,7 @@ export async function createDesign(body, authorization, send = fetch) {
     });
     if (result.status === 401 || result.status === 403) return [401, { error: 'OpenAI rejected this key or model access. Check the key in AI settings.' }];
     if (result.status === 429) return [429, { error: 'OpenAI reached an account usage or billing limit. Check API usage and billing.' }];
-    if (result.status === 400 && image) return [422, { error: 'OpenAI could not read this request. Try a different photo or generate from the description first.' }];
+    if (result.status === 400 && images.length) return [422, { error: 'OpenAI could not read this request. Try different photos or generate from the description first.' }];
     if (!result.ok) return [502, { error: 'OpenAI could not complete the request. Try again in a moment.' }];
     const payload = await result.json();
     const message = payload.output?.flatMap(item => item.content ?? []).find(item => item.type === 'output_text');

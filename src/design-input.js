@@ -1,15 +1,22 @@
-import { readChatHistory, readDimensionChecks, readModelId, referenceGridMm, validateDesign } from './spec.js';
+import { maxPhotoPayload, maxReferencePhotos, referencePhotos, readChatHistory, readDimensionChecks, readModelId, referenceGridMm, validateDesign } from './spec.js';
 
 export function readDesignInput(body) {
   const { description = '', measurement = '', image = null, previous = null, conversation = [], model = null, photoGrid = false, photoGridMm = null, repair = null, stage = null, prototype = false, advanced = false, plan = null, effort = null } = body ?? {};
+  const { images } = body ?? {};
+  const photos = referencePhotos({ images, image });
+  if (images === null || !Array.isArray(photos) || photos.length > maxReferencePhotos) {
+    throw new Error(`Choose up to ${maxReferencePhotos} reference photos.`);
+  }
+  if ((images === undefined && image !== null && typeof image !== 'string' && !Array.isArray(image)) ||
+      photos.some(photo => typeof photo !== 'string' || photo.length > maxPhotoPayload ||
+      !/^data:image\/(jpeg|png|webp);base64,[a-z0-9+/]+={0,2}$/i.test(photo)) ||
+      photos.reduce((size, photo) => size + photo.length, 0) > maxPhotoPayload) {
+    throw new Error('Choose JPEG, PNG, or WebP photos under 2 MB combined after compression.');
+  }
   if (typeof description !== 'string' || description.length > 4000 ||
       typeof measurement !== 'string' || measurement.length > 500 ||
-      (!description.trim() && !measurement.trim() && !image)) {
+      (!description.trim() && !measurement.trim() && !photos.length)) {
     throw new Error('Add a description or a reference photo. The description can be up to 4,000 characters.');
-  }
-  if (image !== null && (typeof image !== 'string' || image.length > 2_800_000 ||
-      !/^data:image\/(jpeg|png|webp);base64,[a-z0-9+/]+={0,2}$/i.test(image))) {
-    throw new Error('Choose a JPEG, PNG, or WebP reference photo under 2 MB.');
   }
   if (model !== null && !readModelId(model)) {
     throw new Error('Choose a valid model in AI settings.');
@@ -17,8 +24,8 @@ export function readDesignInput(body) {
   if (stage !== null && !['discuss', 'plan', 'build'].includes(stage)) throw new Error('Unknown design stage.');
   if (plan !== null && (typeof plan !== 'string' || !plan.trim() || plan.length > 2000)) throw new Error('Invalid CAD plan.');
   if (effort !== null && !['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(effort)) throw new Error('Invalid reasoning effort.');
-  const grid = image ? referenceGridMm(photoGrid, photoGridMm) : null;
-  if (image && photoGridMm !== null && grid === null) throw new Error('Grid spacing must be between 0.1 and 500 mm.');
+  const grid = photos.length ? referenceGridMm(photoGrid, photoGridMm) : null;
+  if (photos.length && photoGridMm !== null && grid === null) throw new Error('Grid spacing must be between 0.1 and 500 mm.');
   const history = readChatHistory(conversation);
   if (repair !== null && (!Array.isArray(repair?.issues) || repair.issues.length < 1 || repair.issues.length > 12 ||
       repair.issues.some(issue => typeof issue !== 'string' || !issue.trim() || issue.length > 320))) {
@@ -30,7 +37,7 @@ export function readDesignInput(body) {
       issues: repair.issues,
       checks: readDimensionChecks(repair.checks),
     };
-    return { description, measurement, image, previous: previous ? validateDesign(previous) : null, conversation: history, model, photoGridMm: grid, repair: repairInput, stage, prototype: prototype === true, advanced: advanced === true, plan, effort };
+    return { description, measurement, images: photos, previous: previous ? validateDesign(previous) : null, conversation: history, model, photoGridMm: grid, repair: repairInput, stage, prototype: prototype === true, advanced: advanced === true, plan, effort };
   } catch {
     throw new Error('The existing design could not be read. Start a new design or load another revision.');
   }
