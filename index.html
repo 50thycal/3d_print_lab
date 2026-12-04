@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
   <meta name="theme-color" content="#f4f4ed">
   <meta name="description" content="Turn a description or a reference photo into an editable mechanical model for 3D printing.">
   <link rel="icon" type="image/png" sizes="32x32" href="/icons/printlab-32.png">
@@ -18,18 +18,22 @@
     </div>
   </header>
 
-  <main>
-    <section class="intro">
-      <h1>Design a part</h1>
-      <p>Talk through what you want to build, then refine the 3D model for printing.</p>
-    </section>
+  <nav class="page-nav" aria-label="Workspace">
+    <a href="#library" data-page-link="library">Library</a>
+    <a href="#chat" data-page-link="chat" aria-current="page">Chat</a>
+    <a href="#preview" data-page-link="preview">Preview</a>
+  </nav>
 
-    <div class="workspace">
-      <section class="panel design-panel" aria-labelledby="design-title">
-        <div class="design-heading"><h2 id="design-title">Design chat</h2><button class="link-button" id="new-design" type="button">New chat</button></div>
-        <div class="saved-chat-picker" id="saved-chats">
+  <main class="workspace-pages">
+    <section class="workspace-page library-page" data-page="library" aria-labelledby="library-title" hidden>
+      <header class="page-heading">
+        <h1 id="library-title">Library</h1>
+        <button class="button primary" id="library-new-project" type="button">New project</button>
+      </header>
+      <div class="library-layout">
+        <aside class="panel library-folders" aria-label="Folders">
           <div class="saved-chat-heading">
-            <h3>Saved models &amp; chats</h3>
+            <h2>Folders</h2>
             <button class="link-button" id="new-folder" type="button" aria-expanded="false" aria-controls="folder-form">New folder</button>
           </div>
           <form id="folder-form" class="folder-form" hidden>
@@ -37,31 +41,40 @@
             <input id="folder-name" type="text" maxlength="40" required placeholder="e.g. Workshop">
             <button class="button outline compact" type="submit">Create</button>
           </form>
-          <label for="folder-select">Folder</label>
-          <select id="folder-select"></select>
-          <div id="folder-chats">
-            <label for="chat-select">Open a saved chat or model</label>
-            <select id="chat-select"></select>
-          </div>
-          <p class="status" id="folder-empty" hidden>This folder is empty.</p>
+          <nav id="folder-list" aria-label="Project folders"></nav>
+        </aside>
+        <section class="panel project-browser" id="saved-chats" aria-label="Saved projects">
+          <button class="link-button" id="folder-back" type="button" hidden>‹ Back to folders</button>
+          <h2 id="folder-heading">Recent projects</h2>
+          <label class="visually-hidden" for="project-search">Search projects</label>
+          <input id="project-search" type="search" placeholder="Search projects">
+          <ul id="project-list" class="project-list"></ul>
+          <p class="status" id="folder-empty" hidden></p>
+          <p class="status" id="library-status" role="status" hidden></p>
           <div class="library-actions">
-            <label class="move-chat" id="move-chat" hidden>Move current chat
-              <select id="move-folder"><option value="">Choose folder…</option></select>
-            </label>
+            <button class="link-button" id="workspace-sign-in" type="button">Sign in to sync</button>
+            <button class="link-button" id="import-chats" type="button">Import backup</button>
             <button class="link-button" id="export-chats" type="button">Export all chats</button>
+            <input type="file" id="chat-backup" accept=".json,application/json" hidden>
           </div>
           <div class="archive-result" id="archive-result" hidden>
             <p class="status" id="archive-status" role="status"></p>
             <a id="download-archive" class="button outline compact" hidden>Save backup JSON</a>
             <button id="share-archive" class="button outline compact" type="button" hidden>Share or Save to Files</button>
           </div>
-        </div>
-        <div class="dialog-actions">
-          <button class="link-button" id="workspace-sign-in" type="button">Sign in to save chats</button>
-          <button class="link-button" id="import-chats" type="button">Import chat backup</button>
-          <input type="file" id="chat-backup" accept=".json,application/json" hidden>
-        </div>
+          <p class="status" id="save-status" role="status" hidden></p>
+        </section>
+      </div>
+    </section>
 
+    <section class="workspace-page panel design-panel chat-page" data-page="chat" aria-labelledby="design-title">
+      <header class="page-heading">
+        <div><h1 id="design-title">Chat</h1><p class="project-context" id="chat-project">New project</p></div>
+        <div class="page-actions">
+          <button class="button outline compact" id="chat-build-details" type="button" hidden>Build status</button>
+          <button class="link-button" id="new-design" type="button">New project</button>
+        </div>
+      </header>
         <div class="conversation-heading" id="conversation-heading" hidden>
           <h3>Conversation</h3>
           <div>
@@ -74,6 +87,7 @@
           <p class="chat-empty" id="chat-empty">What are you making? Tell me what it needs to fit and we’ll work through the details together.</p>
           <ol id="chat-messages"></ol>
         </div>
+        <div class="chat-composer">
         <div id="quick-replies" class="quick-replies" role="group" aria-label="Suggested replies" hidden></div>
         <form id="design-form">
           <label for="description" id="description-label">Message PrintLab</label>
@@ -111,35 +125,27 @@
             <label class="checkbox-label"><input type="checkbox" id="prototype-mode"> Prototype mode</label>
             <p class="field-note">Use reasonable assumptions for a digital concept.</p>
           </div>
-          <button type="submit" class="button primary generate" id="generate"><span id="generate-label">Send</span><span aria-hidden="true">↗︎</span></button>
           <p class="status" role="status" id="form-status" hidden></p>
-          <a class="preview-jump" id="preview-jump" href="#preview-title" hidden>View current model ↓</a>
-          <div class="brief-footer">
-            <button type="submit" class="link-button" id="discuss">Discuss only</button>
-            <button type="button" class="link-button" id="load-sample">Try sample bracket</button>
-            <button type="button" class="link-button" id="open-bridge">Import from ChatGPT</button>
+          <div class="composer-actions">
+            <button type="submit" class="button outline" id="discuss">Send message</button>
+            <button type="submit" class="button primary" id="generate"><span id="generate-label">Build model</span></button>
           </div>
+          <details class="composer-tools">
+            <summary>More options</summary>
+            <div class="brief-footer">
+              <button type="button" class="link-button" id="load-sample">Try sample bracket</button>
+              <button type="button" class="link-button" id="open-bridge">Import from ChatGPT</button>
+            </div>
+          </details>
         </form>
-        <section class="build-card" id="build-card" aria-label="Build progress" hidden>
-          <p class="build-background" id="build-background" hidden>Build runs in the background</p>
-          <div class="build-card-heading">
-            <strong id="build-stage"></strong>
-            <button class="link-button" id="stop-build" type="button" hidden>Cancel build</button>
-          </div>
-          <div class="build-progress" id="build-progress" hidden>
-            <progress id="build-progress-bar" max="100" aria-label="Build stages completed"></progress>
-            <span id="build-progress-text"></span>
-          </div>
-          <p class="status" id="build-status" role="status" hidden></p>
-          <p class="build-focus" id="build-focus"></p>
-        </section>
-        <p class="status" id="save-status" role="status" hidden></p>
+        </div>
       </section>
 
-      <section class="panel preview-panel" aria-labelledby="preview-title">
+      <section class="workspace-page panel preview-panel" data-page="preview" aria-labelledby="preview-title" hidden>
         <div class="preview-header">
-          <div><h2 id="preview-title">3D preview</h2><p id="preview-name"></p></div>
+          <div><h1 id="preview-title">Preview</h1><p class="project-context" id="preview-project">New project</p><p id="preview-name"></p></div>
           <div class="view-actions" aria-label="View controls">
+            <button class="button outline compact" id="preview-build-details" type="button" hidden>Build status</button>
             <button class="button outline compact" type="button" id="undo" disabled>Undo</button>
             <button class="button outline compact" type="button" id="reset-view" disabled>Reset view</button>
           </div>
@@ -155,6 +161,7 @@
             <button class="link-button compare-source" type="button" id="compare-source" hidden>Compare with source</button>
           </div>
         </div>
+        <div class="new-version" id="new-version" hidden><span>New version ready</span><button class="link-button" id="view-latest-version" type="button">View latest</button></div>
         <p class="status version-status" id="version-status" role="status" hidden></p>
         <div class="viewport" id="viewport">
           <div class="viewport-badge"><span aria-hidden="true"></span> MILLIMETERS</div>
@@ -208,8 +215,39 @@
           </div>
         </details>
       </section>
-    </div>
   </main>
+
+  <dialog id="build-dialog" class="workspace-dialog" aria-labelledby="build-dialog-title">
+    <div class="dialog-heading"><h2 id="build-dialog-title">Build status</h2><button type="button" class="button outline compact" data-close="build-dialog">Close</button></div>
+        <section class="build-card" id="build-card" aria-label="Build progress" hidden>
+          <p class="build-background" id="build-background" hidden>Build runs in the background</p>
+          <div class="build-card-heading">
+            <strong id="build-stage"></strong>
+            <button class="link-button" id="stop-build" type="button" hidden>Cancel build</button>
+          </div>
+          <div class="build-progress" id="build-progress" hidden>
+            <progress id="build-progress-bar" max="100" aria-label="Build stages completed"></progress>
+            <span id="build-progress-text"></span>
+          </div>
+          <p class="status" id="build-status" role="status" hidden></p>
+          <p class="build-focus" id="build-focus"></p>
+        </section>
+  </dialog>
+
+  <dialog id="project-dialog" class="workspace-dialog" aria-labelledby="project-dialog-title">
+    <div class="dialog-heading"><h2 id="project-dialog-title">Project options</h2><button type="button" class="button outline compact" data-close="project-dialog">Close</button></div>
+    <form id="project-form">
+      <label for="project-title">Project name</label>
+      <input id="project-title" type="text" maxlength="80" required>
+      <label for="move-folder">Folder</label>
+      <select id="move-folder"></select>
+      <p class="status" id="project-status" role="status" hidden></p>
+      <div class="dialog-actions">
+        <button class="button primary" id="save-project" type="submit">Save</button>
+        <button class="button outline" id="export-project" type="button">Export project</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="settings">
     <div class="dialog-heading"><h2>AI settings</h2><button type="button" class="button outline compact" data-close="settings">Close</button></div>

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { recoverBuild, processBuild, stopBuild } from '../subscription/workspace.js';
+import { recoverBuild, processBuild, startBuild, stopBuild } from '../subscription/workspace.js';
 
 function setup() {
   const chatKey = 'printlab/chats/test-chat.json';
@@ -84,4 +84,32 @@ test('a delayed progress update cannot block or overwrite a completed build', as
   release();
   assert.equal(await pendingWrite, null);
   assert.equal((await store.read(chatKey)).data.pending, undefined);
+});
+
+test('a timed-out revision retries with its original geometry and less context', async () => {
+  const { chatKey, store } = setup();
+  const jobKey = 'printlab/jobs/test-job.json';
+  const job = await store.read(jobKey);
+  const previous = { engine: 'cadquery', name: 'Subway' };
+  const conversation = Array.from({ length: 8 }, (_, index) => ({ role: 'user', text: String(index) }));
+  await store.write(jobKey, { ...job.data, input: { ...job.data.input, previous, conversation, effort: 'high' } }, job.etag);
+  const queued = [];
+  await processBuild({ id: 'test-job', phase: 'build' }, {
+    store, enqueue: (...args) => queued.push(args),
+    call: async () => ({ status: 504, payload: { code: 'model_timeout', error: 'Timed out' } }),
+  });
+  const retry = (await store.read(jobKey)).data.input;
+  assert.deepEqual(retry.previous, previous);
+  assert.deepEqual(retry.conversation, conversation.slice(-4));
+  assert.equal(retry.effort, null);
+  assert.deepEqual(queued, [['test-job', 'repair', 0]]);
+  assert.equal((await store.read(chatKey)).data.draft, 'Make a bean.');
+});
+
+test('an unavailable revision base never starts an unrelated build', async () => {
+  const { chat, store } = setup();
+  await assert.rejects(() => startBuild(store, () => assert.fail('a job was queued'), {
+    id: 'missing-base', chat: { ...chat, selected: 0, versions: [{ ref: 'a'.repeat(64) }] },
+    input: { description: 'Make each car longer' },
+  }), /unavailable model version selected/);
 });

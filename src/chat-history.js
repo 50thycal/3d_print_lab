@@ -18,6 +18,7 @@ export function newChat(folder = '') {
 }
 
 export function chatTitle(chat) {
+  if (typeof chat.title === 'string' && chat.title.trim()) return chat.title.trim().slice(0, 80);
   const firstMessage = chat.messages.find(message => message.role === 'user')?.text;
   const title = firstMessage?.split('\n')[0] || chat.versions[0]?.design?.name || chat.versions[0]?.name || 'Untitled chat';
   return title.length > 58 ? title.slice(0, 57) + '…' : title;
@@ -147,6 +148,7 @@ export function exportWorkspace(workspace, date = new Date()) {
     chats: workspace.chats.map(chat => ({
       id: chat.id,
       title: chatTitle(chat),
+      ...(chat.title && { customTitle: chat.title }),
       folder: chatFolder(chat),
       updated: chat.updated,
       messages: chat.messages,
@@ -173,6 +175,7 @@ export function importWorkspace(raw) {
       id: incomplete.has(chat.id) ? crypto.randomUUID() : chat.id, updated: Number.isFinite(chat.updated) ? chat.updated : Date.now(),
       draft: typeof chat.draft === 'string' ? chat.draft.slice(0, 4000) : '',
       measurement: typeof chat.measurement === 'string' ? chat.measurement.slice(0, 500) : '',
+      ...(typeof chat.customTitle === 'string' && { title: chat.customTitle.trim().slice(0, 80) }),
       prototype: chat.prototype === true, selected: chat.selected, folder: chatFolder(chat),
       messages: chat.messages.filter(item => ['assistant', 'user'].includes(item?.role) && typeof item.text === 'string'),
       versions: chat.versions.map((version, index) => ({

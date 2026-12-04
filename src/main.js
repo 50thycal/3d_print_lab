@@ -26,6 +26,46 @@ let busy = false;
 let conversation = [];
 let workspace = { active: null, chats: [], folders: [] };
 let selectedFolder = null;
+let managedProject;
+let librarySignature;
+let chatScroll = 0;
+let showLatestOnChat = false;
+const libraryStatus = $('library-status');
+const pages = [...document.querySelectorAll('[data-page]')];
+const pageLinks = [...document.querySelectorAll('[data-page-link]')];
+
+function renderPage() {
+  const requested = location.hash === '#preview-title' ? 'preview' : location.hash.slice(1);
+  const current = pages.some(page => page.dataset.page === requested) ? requested : 'chat';
+  const chatPage = pages.find(page => page.dataset.page === 'chat');
+  if (current !== 'chat' && !chatPage.hidden) chatScroll = $('chat-thread').scrollTop;
+  const returningToChat = current === 'chat' && chatPage.hidden;
+  for (const page of pages) page.hidden = page.dataset.page !== current;
+  if (returningToChat) {
+    if (showLatestOnChat) scrollToLatest();
+    else $('chat-thread').scrollTop = chatScroll;
+  }
+  for (const link of pageLinks) {
+    if (link.dataset.pageLink === current) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  }
+}
+
+function goTo(page) {
+  if (location.hash !== '#' + page) history.pushState(null, '', '#' + page);
+  renderPage();
+}
+
+window.addEventListener('hashchange', renderPage);
+window.addEventListener('popstate', renderPage);
+for (const link of pageLinks) link.addEventListener('click', event => {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  goTo(link.dataset.pageLink);
+  document.querySelector('[data-page="' + link.dataset.pageLink + '"] h1').focus({ preventScroll: true });
+});
+for (const page of pages) page.querySelector('h1').tabIndex = -1;
+renderPage();
 let archiveUrl;
 let archiveFile;
 let chat;
@@ -77,7 +117,8 @@ async function copyText(text, button, label) {
 
 function scrollToLatest() {
   const thread = $('chat-thread');
-  thread.scrollTop = thread.scrollHeight;
+  showLatestOnChat = !thread.getClientRects().length;
+  if (!showLatestOnChat) thread.scrollTop = thread.scrollHeight;
 }
 
 function renderConversation({ latest = false } = {}) {
@@ -208,20 +249,22 @@ function refreshControls() {
   description.placeholder = conversation.length || revising ? 'Reply or ask for a change…' : 'I want to make connectors for a modular shelf…';
   const pending = Boolean(chat?.pending || submitting?.chatId === chat?.id);
   for (const field of [description, measurement]) field.disabled = pending;
-  $('generate-label').textContent = busy ? 'Working…' : $('prototype-mode').checked ? 'Build concept' : 'Design part';
-  $('load-sample').hidden = revising || Boolean(conversation.length);
-  $('preview-jump').hidden = !revising;
-  for (const id of ['generate', 'discuss', 'prototype-mode', 'apply-edits', 'load-sample', 'new-design', 'import-json', 'chat-select', 'folder-select', 'new-folder', 'version-select', 'compare-version', 'compare-source']) $(id).disabled = busy;
+  $('generate-label').textContent = busy ? 'Working…' : $('prototype-mode').checked ? 'Build concept' : 'Build model';
+  $('load-sample').hidden = mode === 'unavailable' || revising || Boolean(conversation.length);
+  for (const id of ['generate', 'discuss', 'prototype-mode', 'apply-edits', 'load-sample', 'new-design', 'library-new-project', 'import-json', 'new-folder', 'version-select', 'compare-version', 'compare-source']) $(id).disabled = busy;
   for (const id of ['generate', 'discuss', 'prototype-mode', 'apply-edits', 'load-sample', 'import-json']) $(id).disabled ||= pending;
   $('import-chats').disabled = busy;
   $('export-chats').disabled = busy || !workspace.chats.length;
-  $('move-folder').disabled = busy || pending;
+  $('save-project').disabled = busy || Boolean(workspace.chats.find(item => item.id === managedProject)?.pending);
   for (const button of document.querySelectorAll('#chat-messages .chat-version-link, #quick-replies button')) button.disabled = busy;
   $('undo').disabled = busy || (chat?.versions[chat.selected]?.parent ?? -1) < 0;
   $('reset-view').disabled = !model || !viewer;
   const mayExport = !busy && model && !model.design.concept && (!model.design.needsReview || $('confirm-dimensions').checked);
   $('export-stl').disabled = !mayExport || Boolean(model?.previewUnavailable && !model?.asset);
   $('export-step').disabled = !mayExport;
+  $('compare-version').disabled ||= !model;
+  $('compare-source').disabled ||= !model;
+  $('apply-edits').disabled ||= !model;
   $('export-step').hidden = !model?.step && !model?.asset;
   const exportNote = model?.design.concept ? 'Concept preview. Build with Prototype mode off to enable model downloads.'
     : model?.design.needsReview && !$('confirm-dimensions').checked ? 'Confirm the dimensions below to enable downloads.' : '';
@@ -324,27 +367,70 @@ function setOptions(select, options, value) {
 
 function renderSavedChats() {
   const folders = ['', ...foldersFrom(workspace.folders ?? [], workspace.chats.map(chatFolder))];
-  const key = name => 'folder:' + name;
-  const nameFor = folder => folder || 'Unfiled';
-  const sameFolder = (a, b) => a.toLowerCase() === b.toLowerCase();
-  const count = folder => workspace.chats.filter(item => sameFolder(chatFolder(item), folder)).length;
-  setOptions($('folder-select'), [
-    new Option(`All folders (${workspace.chats.length})`, 'all'),
-    ...folders.map(folder => new Option(`${nameFor(folder)} (${count(folder)})`, key(folder))),
-  ], selectedFolder === null ? 'all' : key(folders.find(folder => sameFolder(folder, selectedFolder)) ?? selectedFolder));
-  const visible = workspace.chats.filter(item => selectedFolder === null || sameFolder(chatFolder(item), selectedFolder));
-  const items = visible.map(item => new Option(chatTitle(item) + (item.pending ? ' · Building' : ''), item.id));
-  const active = visible.some(item => item.id === chat?.id);
-  if (!active) items.unshift(new Option('Choose a saved chat…', ''));
-  setOptions($('chat-select'), items, active ? chat.id : '');
-  $('folder-chats').hidden = visible.length === 0;
+  const folderLabel = folder => folder || 'Unfiled';
+  const lower = value => value.toLowerCase();
+  const folderCount = folder => workspace.chats.filter(item => lower(chatFolder(item)) === lower(folder)).length;
+  const query = $('project-search').value.trim().toLowerCase();
+  const visible = workspace.chats.filter(item =>
+    (selectedFolder === null || lower(chatFolder(item)) === lower(selectedFolder)) &&
+    (!query || [chatTitle(item), chatFolder(item), ...item.versions.map(version => version.design?.name ?? version.name ?? '')].some(value => lower(value).includes(query))));
+  const context = chat && (chat.messages.length || chat.versions.length || chat.title) ? chatTitle(chat) : 'New project';
+  if ($('chat-project').textContent !== context) {
+    $('chat-project').textContent = context;
+    $('preview-project').textContent = context;
+  }
+  const signature = JSON.stringify([selectedFolder, query, chat?.id, folders.map(folder => [folder, folderCount(folder)]),
+    visible.map(item => [item.id, chatTitle(item), item.versions.length, Boolean(item.pending), chatFolder(item)])]);
+  if (librarySignature === signature) return;
+  librarySignature = signature;
+  const sortedFolders = [...folders].sort((a, b) => a.localeCompare(b));
+  const folderChoices = [[null, 'All projects', workspace.chats.length],
+    ...sortedFolders.map(folder => [folder, folderLabel(folder).split('/').at(-1), folderCount(folder)])];
+  $('folder-list').replaceChildren(...folderChoices.map(([folder, name, count]) => {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'folder-row';
+    button.dataset.folder = folder === null ? 'all' : 'folder:' + folder;
+    button.textContent = name;
+    const pieces = folder?.split('/') ?? [];
+    const parent = pieces.slice(0, -1).join('/');
+    if (pieces.length > 1) button.style.setProperty('--folder-depth', pieces.length - 1);
+    const showOnMobile = selectedFolder === null ? !parent : folder !== null && folder !== '' && lower(parent) === lower(selectedFolder);
+    button.classList.toggle('folder-mobile-hidden', !showOnMobile);
+    button.setAttribute('aria-pressed', String(folder === selectedFolder));
+    const total = document.createElement('span');
+    total.textContent = count;
+    button.append(total);
+    return button;
+  }));
+  document.querySelector('.library-page').classList.toggle('inside-folder', selectedFolder !== null);
+  $('folder-back').hidden = selectedFolder === null;
+  $('folder-back').textContent = selectedFolder?.includes('/') ? '‹ Parent folder' : '‹ All projects';
+  $('folder-heading').textContent = selectedFolder === null ? 'Recent projects' : folderLabel(selectedFolder);
+  $('project-list').replaceChildren(...visible.map(item => {
+    const row = document.createElement('li');
+    row.className = 'project-row';
+    row.classList.toggle('current-project', item.id === chat?.id);
+    const open = document.createElement('button');
+    open.type = 'button';
+    open.className = 'project-open';
+    open.dataset.project = item.id;
+    const name = document.createElement('strong');
+    name.textContent = chatTitle(item);
+    const info = document.createElement('small');
+    info.textContent = [folderLabel(chatFolder(item)), item.versions.length ? `${item.versions.length} ${item.versions.length === 1 ? 'version' : 'versions'}` : 'No model', item.pending && 'Building'].filter(Boolean).join(' · ');
+    open.append(name, info);
+    const actions = document.createElement('button');
+    actions.type = 'button';
+    actions.className = 'project-menu link-button';
+    actions.dataset.manage = item.id;
+    actions.textContent = '⋯';
+    actions.setAttribute('aria-label', 'Options for ' + name.textContent);
+    row.append(open, actions);
+    return row;
+  }));
   $('folder-empty').hidden = visible.length > 0;
-  $('move-chat').hidden = !workspace.chats.some(item => item.id === chat?.id);
-  setOptions($('move-folder'), [
-    new Option(`Move from ${nameFor(chatFolder(chat))}…`, ''),
-    ...folders.filter(folder => !sameFolder(chatFolder(chat), folder)).map(folder => new Option(nameFor(folder), key(folder))),
-  ], '');
-  $('move-folder').disabled = Boolean(chat?.pending || busy);
+  $('folder-empty').textContent = query ? 'No matching projects.' : 'No projects here yet.';
   $('export-chats').disabled = busy || !workspace.chats.length;
 }
 
@@ -383,6 +469,7 @@ function renderVersions() {
   $('version-select').replaceChildren(...versions.map(({ design, name }, index) =>
     new Option(versionLabel(index) + ' · ' + (design?.name ?? name), index)));
   $('version-select').value = String(selected);
+  $('new-version').hidden = !model || selected >= versions.length - 1;
   $('compare-version').replaceChildren(
     new Option('Off', -1),
     ...versions.flatMap(({ design, name }, index) => index === selected ? [] :
@@ -400,6 +487,17 @@ function renderVersions() {
 }
 
 function showModel(preserveView = false) {
+  const canvas = $('viewport').querySelector('canvas');
+  if (canvas) canvas.hidden = !model;
+  if (!model) {
+    $('preview-name').textContent = 'Model unavailable';
+    $('model-dimensions').textContent = '—';
+    $('model-check').textContent = '';
+    for (const id of ['review', 'features', 'dimension-report']) $(id).hidden = true;
+    renderVersions();
+    refreshControls();
+    return;
+  }
   const { design, dimensions, triangles } = model;
   $('preview-name').textContent = mode === 'sample' ? design.name + ' · Sample' : design.name;
   $('model-dimensions').textContent = dimensions.map(n => Number(n.toFixed(2))).join(' × ') + ' mm';
@@ -481,9 +579,12 @@ async function acceptCloudChat(next) {
   if (chat?.id === next.id) {
     const changed = next.lastJob !== chat.lastJob || next.updated > chat.updated;
     if (changed && !next.pending) {
+      const keepViewing = model && chat.selected >= 0 && next.versions.length > chat.versions.length &&
+        (comparison || chat.selected < chat.versions.length - 1);
+      if (keepViewing) next.selected = chat.selected;
       const version = next.versions[next.selected];
       let modelChanged = false;
-      if (version && (next.selected !== chat.selected || JSON.stringify(version) !== JSON.stringify(chat.versions[chat.selected]))) {
+      if (!keepViewing && version && (next.selected !== chat.selected || JSON.stringify(version) !== JSON.stringify(chat.versions[chat.selected]))) {
         try {
           const loaded = await buildVersion(version);
           if (chat?.id !== next.id) return;
@@ -492,6 +593,12 @@ async function acceptCloudChat(next) {
           mode = 'design';
         } catch (error) {
           if (chat?.id !== next.id) return;
+          if (model && next.versions[chat.selected]) next.selected = chat.selected;
+          else {
+            model = null;
+            mode = 'unavailable';
+            modelChanged = true;
+          }
           status($('version-status'), error.message, true);
         }
       }
@@ -531,6 +638,11 @@ function showBuildStatus() {
   const heading = $('build-stage');
   if (heading.textContent !== stage) heading.textContent = stage;
   $('build-card').hidden = !stage;
+  for (const id of ['chat-build-details', 'preview-build-details']) {
+    $(id).hidden = !stage;
+    if (!pending) $(id).textContent = 'Build status';
+  }
+  if (!stage && $('build-dialog').open) $('build-dialog').close();
   $('build-background').hidden = !pending;
   $('build-progress').hidden = !pending;
   if (pending) {
@@ -549,6 +661,10 @@ function showBuildStatus() {
     }
     const progressText = $('build-progress-text');
     if (progressText.textContent !== label) progressText.textContent = label;
+    const summary = bar.hasAttribute('value') ? 'Building · ' + bar.value + '%' : 'Building';
+    for (const id of ['chat-build-details', 'preview-build-details']) {
+      if ($(id).textContent !== summary) $(id).textContent = summary;
+    }
   }
   const parts = readPlanComponents(pending?.components);
   const focus = parts.length ? 'Planned parts · ' + parts.join(' · ') : '';
@@ -659,12 +775,18 @@ async function buildVersion(version) {
 }
 
 async function openChat(next) {
-  const hasVersion = Boolean(next.versions[next.selected]);
-  const candidate = await buildVersion(next.versions[next.selected]);
+  const version = next.versions[next.selected];
+  let candidate;
+  let unavailable = false;
+  try { candidate = await buildVersion(version); }
+  catch (error) {
+    if (!version) throw error;
+    unavailable = true;
+  }
   if (chat && chat.id !== next.id) persist();
   chat = next;
   model = candidate;
-  mode = hasVersion ? 'design' : 'sample';
+  mode = unavailable ? 'unavailable' : version ? 'design' : 'sample';
   compared = -1;
   comparison = null;
   conversation = chat.messages;
@@ -673,7 +795,10 @@ async function openChat(next) {
   $('prototype-mode').checked = Boolean(chat.prototype);
   clearPhoto();
   $('chat-attachments').open = Boolean(measurement.value);
-  status($('version-status'));
+  const missing = unavailable ? 'This model version could not be loaded. Choose another version or start a new project.' : '';
+  status($('version-status'), missing, unavailable);
+  status(viewerMessage, missing || (viewer ? '' : '3D preview requires WebGL. You can still inspect dimensions and download the model.'));
+  status(formStatus, missing, unavailable);
   persist(false);
   renderConversation();
   showModel();
@@ -709,7 +834,7 @@ async function setModel(design) {
 
 async function chooseVersion(index) {
   const oldIndex = chat.selected;
-  if (!chat.versions[index] || index === oldIndex) return;
+  if (!chat.versions[index] || index === oldIndex && model) return;
   const next = await buildVersion(chat.versions[index]);
   if (compared === index) {
     compared = oldIndex;
@@ -718,6 +843,9 @@ async function chooseVersion(index) {
   chat.selected = index;
   chat.updated = Date.now();
   model = next;
+  mode = 'design';
+  status(formStatus);
+  status($('version-status'));
   showModel(true);
   persist(true, true);
 }
@@ -863,6 +991,10 @@ $('design-form').addEventListener('submit', event => {
     return;
   }
   input.stage = event.submitter?.id === 'discuss' ? 'discuss' : 'build';
+  if (input.stage === 'build' && mode === 'unavailable') {
+    status(formStatus, 'Choose a saved model in Preview before revising, or start a new project to build from scratch.', true);
+    return;
+  }
   input.prototype = $('prototype-mode').checked;
   if (!input.description && !input.measurement && !input.image) {
     status(formStatus, 'Write a message or add measurements or a reference photo.', true);
@@ -994,7 +1126,8 @@ $('design-form').addEventListener('submit', event => {
   });
 });
 
-$('stop-build').addEventListener('click', () => runAction(formStatus, async () => {
+for (const id of ['chat-build-details', 'preview-build-details']) $(id).addEventListener('click', () => $('build-dialog').showModal());
+$('stop-build').addEventListener('click', () => runAction($('build-status'), async () => {
   const pending = chat?.pending;
   if (pending) await acceptCloudChat(await cloudWorkspace.stop(chat.id, pending.id));
   scheduleBuildPoll();
@@ -1006,14 +1139,66 @@ $('load-sample').addEventListener('click', () => runAction(formStatus, async () 
   status(formStatus, 'Sample loaded. Edit its features or ask for a revision.');
   afterGeneration();
 }));
-$('new-design').addEventListener('click', () => runAction(formStatus, async () => {
+for (const id of ['new-design', 'library-new-project']) $(id).addEventListener('click', () => runAction(libraryStatus, async () => {
   await openChat(newChat(selectedFolder ?? ''));
+  goTo('chat');
   description.focus();
 }));
-$('folder-select').addEventListener('change', event => {
-  selectedFolder = event.target.value === 'all' ? null : event.target.value.slice(7);
+
+$('folder-list').addEventListener('click', event => {
+  const button = event.target.closest('[data-folder]');
+  if (!button) return;
+  selectedFolder = button.dataset.folder === 'all' ? null : button.dataset.folder.slice(7);
+  $('project-search').value = '';
   renderSavedChats();
 });
+$('folder-back').addEventListener('click', () => {
+  selectedFolder = selectedFolder?.split('/').slice(0, -1).join('/') || null;
+  $('project-search').value = '';
+  renderSavedChats();
+});
+$('project-search').addEventListener('input', renderSavedChats);
+$('project-list').addEventListener('click', event => {
+  const button = event.target.closest('button');
+  if (!button || busy) return;
+  const item = workspace.chats.find(candidate => candidate.id === (button.dataset.project || button.dataset.manage));
+  if (!item) return;
+  if (button.dataset.manage) {
+    managedProject = item.id;
+    $('project-title').value = chatTitle(item);
+    setOptions($('move-folder'), ['', ...foldersFrom(workspace.folders ?? [], workspace.chats.map(chatFolder))]
+      .map(folder => new Option(folder || 'Unfiled', folder)), chatFolder(item));
+    $('project-title').disabled = $('move-folder').disabled = Boolean(item.pending);
+    refreshControls();
+    status($('project-status'), item.pending ? 'Project changes can be saved after the build finishes.' : '');
+    $('project-dialog').showModal();
+    return;
+  }
+  void runAction(libraryStatus, async () => {
+    if (chat?.id !== item.id) await openChat(item);
+    goTo('chat');
+  });
+});
+$('project-form').addEventListener('submit', event => {
+  event.preventDefault();
+  void runAction($('project-status'), async () => {
+    const target = workspace.chats.find(item => item.id === managedProject);
+    if (!target || target.pending) return;
+    const title = $('project-title').value.trim();
+    if (!title) throw new Error('Enter a project name.');
+    const updated = { ...target, title, folder: $('move-folder').value, updated: Math.max(Date.now(), target.updated + 1) };
+    if (chat.id === updated.id) {
+      chat = updated;
+      persist(true, true);
+    } else {
+      workspace.chats = workspace.chats.map(item => item.id === updated.id ? updated : item);
+      persist(false);
+      if (cloudReady) queueCloudSave(updated);
+    }
+    $('project-dialog').close();
+  });
+});
+
 $('new-folder').addEventListener('click', () => {
   const form = $('folder-form');
   form.hidden = !form.hidden;
@@ -1022,9 +1207,10 @@ $('new-folder').addEventListener('click', () => {
 });
 $('folder-form').addEventListener('submit', event => {
   event.preventDefault();
-  void runAction(formStatus, async () => {
-    const name = folderName($('folder-name').value);
-    if (!name) throw new Error('Enter a folder name of up to 40 characters.');
+  void runAction(libraryStatus, async () => {
+    const leaf = folderName($('folder-name').value);
+    const name = folderName([selectedFolder, leaf].filter(Boolean).join('/'));
+    if (!leaf || leaf.includes('/') || !name) throw new Error('Enter a folder name. The full folder path must be 40 characters or fewer.');
     workspace.folders = foldersFrom(workspace.folders ?? [], name);
     selectedFolder = workspace.folders.find(folder => folder.toLowerCase() === name.toLowerCase());
     $('folder-name').value = '';
@@ -1037,14 +1223,14 @@ $('folder-form').addEventListener('submit', event => {
     }
   });
 });
-$('move-folder').addEventListener('change', event => {
-  if (!event.target.value || !chat || chat.pending) return;
-  chat.folder = event.target.value.slice(7);
-  chat.updated = Math.max(Date.now(), chat.updated + 1);
-  selectedFolder = chat.folder;
-  persist(false, true);
+$('export-chats').addEventListener('click', () => exportChats());
+$('export-project').addEventListener('click', () => {
+  $('project-dialog').close();
+  void exportChats(managedProject);
 });
-$('export-chats').addEventListener('click', () => runAction($('archive-status'), async () => {
+
+function exportChats(projectId) {
+  return runAction($('archive-status'), async () => {
   if (!chat) return;
   $('archive-result').hidden = false;
   $('download-archive').hidden = true;
@@ -1053,7 +1239,8 @@ $('export-chats').addEventListener('click', () => runAction($('archive-status'),
   persist();
   const signal = AbortSignal.timeout(15_000);
   let signedOut = !owner;
-  const snapshot = await prepareWorkspaceBackup(workspace, async ref => {
+  const source = projectId ? { ...workspace, active: projectId, chats: workspace.chats.filter(item => item.id === projectId) } : workspace;
+  const snapshot = await prepareWorkspaceBackup(source, async ref => {
     const options = { signal, cachedOnly: signedOut || !navigator.onLine };
     try {
       return await cloudWorkspace.version(ref, options);
@@ -1078,7 +1265,8 @@ $('export-chats').addEventListener('click', () => runAction($('archive-status'),
   const skipped = missing ? ` ${missing} unavailable model ${missing === 1 ? 'version is' : 'versions are'} listed in the backup without geometry.` : '';
   const tip = missing && signedOut ? ' Sign in and export again to include any available cloud models.' : '';
   status($('archive-status'), ready + skipped + tip);
-}));
+  });
+}
 $('share-archive').addEventListener('click', async () => {
   if (!archiveFile) return;
   try { await navigator.share({ files: [archiveFile] }); }
@@ -1086,13 +1274,7 @@ $('share-archive').addEventListener('click', async () => {
     if (error.name !== 'AbortError') status($('archive-status'), 'Sharing is unavailable. Use Save backup JSON.', true);
   }
 });
-$('chat-select').addEventListener('change', event => {
-  const next = workspace.chats.find(item => item.id === event.target.value);
-  if (next) void runAction(formStatus, async () => {
-    try { await openChat(next); }
-    finally { renderSavedChats(); }
-  });
-});
+$('view-latest-version').addEventListener('click', () => runAction($('version-status'), () => chooseVersion(chat.versions.length - 1)));
 $('undo').addEventListener('click', () => runAction($('version-status'), async () => {
   await chooseVersion(chat.versions[chat.selected]?.parent);
 }));
@@ -1124,7 +1306,7 @@ $('chat-messages').addEventListener('click', event => {
   if (!link) return;
   void runAction(formStatus, async () => {
     await chooseVersion(Number(link.dataset.version));
-    $('preview-title').scrollIntoView({ block: 'start' });
+    goTo('preview');
   });
 });
 $('reset-view').addEventListener('click', () => viewer?.reset());
@@ -1201,7 +1383,7 @@ $('chat-backup').addEventListener('change', event => {
   const file = event.target.files[0];
   event.target.value = '';
   if (!file) return;
-  void runAction(formStatus, async () => {
+  void runAction(libraryStatus, async () => {
     const { chats: items, folders } = importWorkspace(await file.text());
     workspace.folders = foldersFrom(workspace.folders ?? [], folders);
     if (cloudReady) {
@@ -1216,7 +1398,7 @@ $('chat-backup').addEventListener('change', event => {
     persist(false);
     const recent = [...items].sort((a, b) => b.updated - a.updated)[0];
     await openChat(workspace.chats.find(item => item.id === recent.id));
-    status(formStatus, 'Chat backup imported.');
+    status(libraryStatus, 'Chat backup imported.');
   });
 });
 let draftTimer;

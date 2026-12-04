@@ -197,6 +197,7 @@ try {
     args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
   });
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, ignoreHTTPSErrors: true });
+  const view = (tab, name) => tab.locator(`[data-page-link="${name}"]`).click();
   await page.goto(origin);
   await page.locator('#open-settings').click();
   await page.locator('#owner-code').fill(secret);
@@ -235,7 +236,7 @@ try {
   for (const design of [detailed, patterned]) {
     await page.locator('#description').fill(design.name);
     await page.locator('#generate').click();
-    await page.getByText(design.name, { exact: true }).and(page.locator('#preview-name')).waitFor({ timeout: 75_000 });
+    await page.waitForFunction(name => document.getElementById('preview-name').textContent === name, design.name, { timeout: 75_000 });
     assert.equal(await page.locator('#feature-count').textContent(), String(design.operations.length));
     assert.equal(await page.locator('#export-stl').isEnabled(), true);
   }
@@ -269,12 +270,13 @@ try {
     await tab.goto(origin);
     const denied = await tab.request.get(origin + '/api/workspace');
     assert.equal(denied.status(), 401);
-    await tab.locator('#workspace-sign-in').click();
+    await tab.locator('#open-settings').click();
     await tab.locator('#owner-code').fill(secret);
     await tab.getByRole('button', { name: 'Unlock this browser' }).click();
     await tab.waitForFunction(() => document.getElementById('open-settings').classList.contains('connected'));
     await tab.locator('button[data-close="settings"]').click();
-    await tab.getByText(/Chats and model versions sync/).waitFor();
+    await tab.getByText(/Chats and model versions sync/).waitFor({state:'attached'});
+    await tab.waitForFunction(() => document.getElementById('save-status').textContent.includes('Chats and model versions sync'));
     return { session, tab };
   }
   async function finishQueuedBuild() {
@@ -288,8 +290,10 @@ try {
     assert.deepEqual(phases, ['plan', 'build', 'compile']);
   }
   async function queueAndClose(installation, prompt) {
+    await view(installation.tab, 'chat');
     await installation.tab.locator('#description').fill(prompt);
     await installation.tab.locator('#generate').click();
+    await installation.tab.locator('#chat-build-details').click();
     await installation.tab.getByText('Build runs in the background', { exact: true }).waitFor();
     await installation.session.close();
     await finishQueuedBuild();
@@ -302,9 +306,10 @@ try {
   assert.equal([...records.keys()].some(key => key.startsWith('printlab/job-photos/')), false);
   console.log('PASS: the photo survived a closed tab through planning and build, then was cleaned up.');
   const second = await openCleanInstall();
-  await second.tab.getByText(patterned.name, { exact: true }).and(second.tab.locator('#preview-name')).waitFor();
+  await second.tab.waitForFunction(name => document.getElementById('preview-name').textContent === name, patterned.name);
   await queueAndClose(second, 'Background revision');
   const third = await openCleanInstall();
+  await view(third.tab, 'preview');
   await third.tab.waitForFunction(() => document.getElementById('version-select').value === '1');
   await third.tab.waitForFunction(() => document.getElementById('model-summary').textContent === 'Expanded patterned model.');
   if (await third.tab.locator('#confirm-dimensions').isVisible()) await third.tab.locator('#confirm-dimensions').check();
@@ -322,11 +327,13 @@ try {
   assert.match((await readFile(await download.path(), 'utf8')).slice(0, 40), /ISO-10303-21/);
   await queueAndClose(third, 'Background dense');
   const fourth = await openCleanInstall();
+  await view(fourth.tab, 'preview');
   await fourth.tab.getByText('This model is saved. Its mesh is too detailed for the interactive preview.').waitFor();
   if (await fourth.tab.locator('#confirm-dimensions').isVisible()) await fourth.tab.locator('#confirm-dimensions').check();
   const stlDownload = fourth.tab.waitForEvent('download');
   await fourth.tab.locator('#export-stl').click();
   assert.ok((await readFile(await (await stlDownload).path())).length > 100);
+  await view(fourth.tab, 'library');
   await fourth.tab.locator('#export-chats').click();
   await fourth.tab.getByText(/Backup ready for/).waitFor();
   const archive = fourth.tab.waitForEvent('download');
@@ -339,6 +346,7 @@ try {
   assert.ok(chat.versions.every(version => version.ref && !version.design));
   assert.equal(chat.messages.length, 6);
   // A previous installation had no folder field.
+  await view(fourth.tab, 'chat');
   await fourth.session.grantPermissions(['clipboard-read', 'clipboard-write']);
   const message = fourth.tab.locator('.chat-message').first();
   await message.locator('.chat-copy').click();
@@ -350,38 +358,50 @@ try {
   legacyChat.id = 'legacy-mobile-fixture';
   legacyChat.updated = 100;
   delete legacyChat.folder;
+  await view(fourth.tab, 'library');
   await fourth.tab.locator('#chat-backup').setInputFiles({
     name: 'legacy.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(legacy)),
   });
   await fourth.tab.getByText('Chat backup imported.').waitFor();
-  await fourth.tab.locator('#folder-select').selectOption('folder:test');
-  assert.equal(await fourth.tab.locator('#chat-select').inputValue(), legacyChat.id);
+  await fourth.tab.locator('[data-folder="folder:test"]').click();
+  await fourth.tab.locator('[data-project="legacy-mobile-fixture"]').waitFor();
+  await fourth.tab.locator('#folder-back').click();
   await fourth.tab.locator('#new-folder').click();
   await fourth.tab.locator('#folder-name').fill('Workshop');
   await fourth.tab.getByRole('button', { name: 'Create', exact: true }).click();
-  await fourth.tab.locator('#move-folder').selectOption('folder:Workshop');
-  await fourth.tab.waitForFunction(() => document.getElementById('chat-select').value === 'legacy-mobile-fixture');
+  await fourth.tab.locator('#folder-back').click();
+  await fourth.tab.locator('[data-manage="legacy-mobile-fixture"]').click();
+  await fourth.tab.locator('#project-title').fill('Restored model');
+  await fourth.tab.locator('#move-folder').selectOption('Workshop');
+  await fourth.tab.getByRole('button', { name: 'Save', exact: true }).click();
   const nextInstall = await openCleanInstall();
-  await nextInstall.tab.locator('#folder-select').selectOption('folder:Workshop');
-  await nextInstall.tab.locator('#chat-select').selectOption(legacyChat.id);
+  await view(nextInstall.tab, 'library');
+  await nextInstall.tab.locator('[data-folder="folder:Workshop"]').click();
+  await nextInstall.tab.getByRole('button', { name: /Restored model/ }).first().click();
   await nextInstall.tab.waitForFunction(() => document.getElementById('version-select').options.length === 3);
   await nextInstall.session.close();
-  await fourth.tab.locator('#folder-select').selectOption('all');
-  await fourth.tab.locator('#chat-select').selectOption(chat.id);
+  await fourth.tab.locator(`[data-project="${chat.id}"]`).click();
   await fourth.tab.waitForFunction(() => document.getElementById('preview-name').textContent !== 'Mounting bracket · Sample');
   console.log('PASS: old backups enter test, folders and all versions sync to a fresh install, and clipboard copy works.');
   await fourth.tab.locator('#description').fill('Make a small bean.');
   await fourth.tab.locator('#generate').click();
+  await fourth.tab.locator('#chat-build-details').click();
   await fourth.tab.getByRole('button', { name: 'Cancel build' }).click();
   await fourth.tab.getByText('Build stopped. Your draft is ready to retry.').waitFor();
+  await fourth.tab.locator('[data-close=build-dialog]').click();
   assert.equal(await fourth.tab.locator('#description').inputValue(), 'Make a small bean.');
   assert.equal(await fourth.tab.locator('#generate').isEnabled(), true);
   console.log('PASS: Cancel build restores the draft and unlocks the build button.');
   dispatches.length = 0;
+  await view(fourth.tab, 'preview');
+  await fourth.tab.locator('#compare-version').selectOption('1');
+  await view(fourth.tab, 'chat');
   await fourth.tab.locator('#description').fill('Background reconnect');
   await fourth.tab.locator('#generate').click();
+  await fourth.tab.locator('#chat-build-details').click();
   await fourth.tab.getByText('Build runs in the background', { exact: true }).waitFor();
   assert.equal(await fourth.tab.locator('#build-progress-bar').getAttribute('value'), '0');
+  await fourth.tab.locator('[data-close=build-dialog]').click();
   await fourth.tab.evaluate(() => {
     window.scrollTo(0, document.getElementById('conversation-heading').offsetTop);
     document.getElementById('chat-thread').scrollTop = 14;
@@ -391,10 +411,16 @@ try {
   assert.equal(before[1], 14);
   const [planning] = dispatches;
   await processBuild(planning, { store, enqueue, call: fakeModel, compile });
+  await view(fourth.tab, 'library');
+  await fourth.tab.locator('#project-search').fill('Background');
+  await view(fourth.tab, 'preview');
+  await fourth.tab.locator('#preview-build-details').click();
   await fourth.tab.getByText('Planned parts · Body · Tail').waitFor({ timeout: 20_000 });
   assert.equal(await fourth.tab.getByText('Build runs in the background', { exact: true }).count(), 1);
   assert.doesNotMatch(await fourth.tab.locator('#build-status').textContent(), /background|leave this screen/i);
   assert.equal(await fourth.tab.locator('#build-progress-bar').getAttribute('value'), '33');
+  await fourth.tab.locator('[data-close=build-dialog]').click();
+  await view(fourth.tab, 'chat');
   assert.deepEqual(await position(), before, 'Planning and model changes should keep the page and chat at the same scroll positions.');
   dispatches.shift();
   await fourth.session.setOffline(true);
@@ -403,9 +429,15 @@ try {
   }
   dispatches.length = 0;
   await fourth.session.setOffline(false);
-  await fourth.tab.waitForFunction(() => document.getElementById('version-select').value === '3', null, { timeout: 30_000 });
+  await fourth.tab.waitForFunction(() => document.getElementById('version-select').options.length === 4, null, { timeout: 30_000 });
+  assert.equal(await fourth.tab.locator('#version-select').inputValue(), '2');
+  assert.equal(await fourth.tab.locator('#compare-version').inputValue(), '1');
   assert.deepEqual(await position(), before, 'A finished build should not scroll the page or chat.');
   assert.equal(await fourth.tab.locator('#build-progress').isVisible(), false);
+  await view(fourth.tab, 'preview');
+  await fourth.tab.getByRole('button', { name: 'View latest' }).click();
+  await fourth.tab.waitForFunction(() => document.getElementById('version-select').value === '3');
+  await view(fourth.tab, 'chat');
   assert.equal(requests.filter(input => input.description === 'Background reconnect' && input.stage === 'build').length, 1);
   console.log('PASS: a completed model reappears after reconnecting, with exactly one model build.');
   console.log('PASS: CAD patch, independent versions, portable backup, and valid export without a browser preview.');

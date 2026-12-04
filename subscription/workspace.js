@@ -23,6 +23,7 @@ export function readWorkspaceChat(chat) {
     id: chat.id, updated: chat.updated, messages: chat.messages, versions: chat.versions, selected: chat.selected,
     draft: typeof chat.draft === 'string' ? chat.draft.slice(0, 4000) : '',
     measurement: typeof chat.measurement === 'string' ? chat.measurement.slice(0, 500) : '',
+    ...(typeof chat.title === 'string' && { title: chat.title.trim().slice(0, 80) }),
     prototype: chat.prototype === true, folder: chatFolder(chat),
   };
 }
@@ -38,7 +39,14 @@ export async function startBuild(store, enqueue, body) {
   const id = body.id;
   if (!isId(id)) throw new Error('Invalid build ID.');
   const version = chat.versions[chat.selected];
-  const previous = version?.ref ? await readVersionDesign(store, version.ref) : body.input?.previous;
+  let previous = body.input?.previous;
+  if (version?.ref) {
+    try { previous = await readVersionDesign(store, version.ref); }
+    catch (error) {
+      if (error.code !== 'missing_version') throw error;
+      throw new Error('This chat has an unavailable model version selected. Choose another version or start a new project.');
+    }
+  }
   const input = readDesignInput({ ...body.input, previous, stage: 'build', advanced: true, repair: null, plan: null });
   const planner = body.planning ? readDesignInput({
     ...input, model: body.planning.model, effort: body.planning.effort, stage: 'plan',
@@ -270,7 +278,11 @@ export async function processBuild({ id, phase, attempt = 0 } = {}, { store, enq
     } catch (error) {
       if (error.status === 409 || error.status === 503 || !error.status && !error.code) throw error;
       const issues = [message(error)];
-      if (phase === 'build' && recoveryCodes.includes(error.code)) return next('repair', { input: { ...job.input, repair: { candidate: null, issues, checks: job.checks ?? [] } }, model });
+      if (phase === 'build' && recoveryCodes.includes(error.code)) {
+        const retry = error.code === 'model_timeout' && job.input.previous
+          ? { effort: null, conversation: (job.input.conversation ?? []).slice(-4) } : {};
+        return next('repair', { input: { ...job.input, ...retry, repair: { candidate: null, issues, checks: job.checks ?? [] } }, model });
+      }
       return fail(issues);
     }
   }
