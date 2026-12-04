@@ -86,8 +86,11 @@ function clearPending(chat, reason, now) {
 
 export async function stopBuild(store, chatId, id) {
   if (!isId(chatId) || !isId(id)) throw new Error('Invalid build ID.');
-  return updateRecord(store, chatPath(chatId), chat => chat?.pending?.id === id
-    ? clearPending(chat, 'Build stopped. Your draft is ready to retry.', Date.now()) : chat);
+  const stopped = 'Build stopped. Your draft is ready to retry.';
+  const saved = await updateRecord(store, chatPath(chatId), chat => chat?.pending?.id === id
+    ? clearPending(chat, stopped, Date.now()) : chat);
+  if (saved?.lastJob === id && saved.buildError === stopped) await store.remove?.(photoPath(id)).catch(() => {});
+  return saved;
 }
 
 export async function recoverBuild(store, enqueue, chat, now = Date.now()) {

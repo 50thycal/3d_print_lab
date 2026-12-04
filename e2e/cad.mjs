@@ -295,6 +295,7 @@ try {
     await finishQueuedBuild();
   }
   const first = await openCleanInstall();
+  await first.tab.locator('#chat-attachments summary').click();
   await first.tab.locator('#photo').setInputFiles({ name: 'reference.png', mimeType: 'image/png', buffer: photo });
   await first.tab.locator('#photo-preview').waitFor();
   await queueAndClose(first, 'Background base');
@@ -306,12 +307,14 @@ try {
   const third = await openCleanInstall();
   await third.tab.waitForFunction(() => document.getElementById('version-select').value === '1');
   await third.tab.waitForFunction(() => document.getElementById('model-summary').textContent === 'Expanded patterned model.');
+  if (await third.tab.locator('#confirm-dimensions').isVisible()) await third.tab.locator('#confirm-dimensions').check();
   const revisionDownload = third.tab.waitForEvent('download');
   await third.tab.locator('#export-step').click();
   const revisionFile = await readFile(await (await revisionDownload).path());
   assert.ok(revisionFile.length > 2_650_000, 'STEP should exceed the former combined preview budget.');
   await third.tab.locator('#version-select').selectOption('0');
   await third.tab.waitForFunction(() => document.getElementById('version-select').value === '0');
+  if (await third.tab.locator('#confirm-dimensions').isVisible()) await third.tab.locator('#confirm-dimensions').check();
   const downloadPending = third.tab.waitForEvent('download');
   await third.tab.locator('#export-step').click();
   const download = await downloadPending;
@@ -320,6 +323,7 @@ try {
   await queueAndClose(third, 'Background dense');
   const fourth = await openCleanInstall();
   await fourth.tab.getByText('This model is saved. Its mesh is too detailed for the interactive preview.').waitFor();
+  if (await fourth.tab.locator('#confirm-dimensions').isVisible()) await fourth.tab.locator('#confirm-dimensions').check();
   const stlDownload = fourth.tab.waitForEvent('download');
   await fourth.tab.locator('#export-stl').click();
   assert.ok((await readFile(await (await stlDownload).path())).length > 100);
@@ -345,7 +349,7 @@ try {
   await fourth.session.setOffline(true);
   await finishQueuedBuild();
   await fourth.session.setOffline(false);
-  await fourth.tab.waitForFunction(() => document.getElementById('version-select').value === '3', { timeout: 30_000 });
+  await fourth.tab.waitForFunction(() => document.getElementById('version-select').value === '3', null, { timeout: 30_000 });
   assert.equal(requests.filter(input => input.description === 'Background reconnect' && input.stage === 'build').length, 1);
   console.log('PASS: a completed model reappears after reconnecting, with exactly one model build.');
   console.log('PASS: CAD patch, independent versions, portable backup, and valid export without a browser preview.');
