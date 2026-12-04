@@ -75,13 +75,6 @@
           <button class="link-button" id="new-design" type="button">New project</button>
         </div>
       </header>
-        <div class="conversation-heading" id="conversation-heading" hidden>
-          <h3>Conversation</h3>
-          <div>
-            <button class="link-button" id="latest-message" type="button">Latest ↓</button>
-            <button class="link-button" id="copy-conversation" type="button">Copy chat</button>
-          </div>
-        </div>
         <span class="visually-hidden" id="copy-status" role="status"></span>
         <div class="chat-thread" id="chat-thread" role="log" aria-relevant="additions" aria-label="Design conversation" tabindex="0">
           <p class="chat-empty" id="chat-empty">What are you making? Tell me what it needs to fit and we’ll work through the details together.</p>
@@ -96,9 +89,9 @@
             <div class="composer-actions">
               <button type="button" class="composer-icon" id="attach-tools" aria-label="Add photos or files" aria-haspopup="dialog" title="Add photos or files"><span aria-hidden="true">＋</span></button>
               <button type="button" class="composer-icon" id="measure-tools" aria-label="Measurements and grid scale" aria-haspopup="dialog" title="Measurements and grid scale"><span class="ruler-icon" aria-hidden="true"></span></button>
-              <button type="button" class="composer-icon" id="suggestion-tools" aria-label="Suggested replies" aria-haspopup="dialog" title="Suggested replies" hidden><span class="reply-icon" aria-hidden="true"></span></button>
-              <button type="submit" class="button primary" id="generate"><span id="generate-label">Build</span></button>
-              <button type="submit" class="composer-icon send-icon" id="discuss" aria-label="Send message" title="Send message"><span aria-hidden="true">↑</span></button>
+              <button type="button" class="composer-icon" id="suggestion-tools" aria-label="Chat tools" aria-haspopup="dialog" title="Chat tools"><span class="reply-icon" aria-hidden="true"></span></button>
+              <label class="concept-toggle" title="Build a preview using reasonable assumptions"><input type="checkbox" role="switch" id="prototype-mode"><span>Concept</span></label>
+              <button type="submit" class="composer-icon send-icon" id="generate" aria-label="Build model" title="Build model"><span aria-hidden="true">↑</span></button>
             </div>
           </form>
         </div>
@@ -141,6 +134,7 @@
             <div id="model-dimensions">—</div>
             <p id="model-check">Waiting for geometry</p>
           </div>
+          <label class="model-color">Color <input id="model-color" type="color" value="#bedb59" aria-label="Preview color"></label>
           <button class="button outline compact" type="button" id="export-step" hidden>Download STEP</button>
           <button class="button download" type="button" id="export-stl" disabled>Download STL <span aria-hidden="true">↓</span></button>
           <p class="status" id="model-export-note" hidden></p>
@@ -248,12 +242,15 @@
             <p class="field-note">Lay the part flat and shoot from directly above, with several grid lines visible. Add a measured thickness or fit dimension if it matters.</p>
             <a class="link-button" href="/photo-grid.html" target="_blank" rel="noopener">Print a 1-inch grid ↗</a>
           </div>
-    <label class="checkbox-label"><input type="checkbox" id="prototype-mode"> Prototype mode</label>
   </dialog>
 
   <dialog id="suggestion-dialog" class="workspace-dialog" aria-labelledby="suggestion-title">
-    <div class="dialog-heading"><h2 id="suggestion-title">Suggested replies</h2><button type="button" class="button outline compact" data-close="suggestion-dialog">Close</button></div>
-    <div id="quick-replies" class="quick-replies" role="group" aria-label="Suggested replies"></div>
+    <div class="dialog-heading"><h2 id="suggestion-title">Chat tools</h2><button type="button" class="button outline compact" data-close="suggestion-dialog">Close</button></div>
+    <div class="chat-tool-actions">
+      <button type="button" class="button outline compact" id="copy-conversation">Copy chat</button>
+      <button type="button" class="button outline compact" id="discuss">Discuss only</button>
+    </div>
+    <div id="quick-replies" class="quick-replies" role="group" aria-label="Suggested replies" hidden></div>
   </dialog>
 
   <dialog id="settings">

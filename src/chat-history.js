@@ -1,4 +1,5 @@
 import { readChatHistory, validateDesign } from './spec.js';
+import { readModelColor } from './model-color.js';
 
 import { chatFolder, foldersFrom } from './folders.js';
 
@@ -19,9 +20,17 @@ export function newChat(folder = '') {
 
 export function chatTitle(chat) {
   if (typeof chat.title === 'string' && chat.title.trim()) return chat.title.trim().slice(0, 80);
+  const firstModel = chat.versions.find(version => version.design?.name || version.name);
   const firstMessage = chat.messages.find(message => message.role === 'user')?.text;
-  const title = firstMessage?.split('\n')[0] || chat.versions[0]?.design?.name || chat.versions[0]?.name || 'Untitled chat';
-  return title.length > 58 ? title.slice(0, 57) + '…' : title;
+  const subject = (firstModel?.design?.name || firstModel?.name || firstMessage?.split('\n')[0] || '').trim()
+    .replace(/^(?:(?:please|alright|all right|okay|ok)[, ]+)*(?:(?:can|could|would) you )?(?:(?:make|create|build|design|model|generate|print|give)(?: me)? |I (?:want|need)(?: to (?:make|create|build|design|model|print))? )/i, '')
+    .replace(/^(?:a|an|the) /i, '')
+    .split(/(?:[.!?;](?=\s|$)|,?\s+(?:using|for this|from (?:the|this) (?:photo|image))\b)/i)[0]
+    .trim();
+  const concise = subject.replace(/ (?:prototype|concept|test)$/i, '') || subject;
+  const words = concise.split(/\s+/).slice(0, 5);
+  const title = words.map((word, index) => index && word !== word.toLowerCase() ? word : word.replace(/^\p{Ll}/u, ch => ch.toUpperCase())).join(' ');
+  return title.slice(0, 48).trimEnd() || 'Untitled project';
 }
 
 export function addVersion(chat, design, dimensionReport) {
@@ -72,7 +81,7 @@ export function saveWorkspace(storage, workspace, chat) {
   }
   chatsById.delete(chat.id);
   const chats = [...chatsById.values()];
-  if (chat.messages.length || chat.versions.length || chat.draft || chat.measurement || chat.pending) chats.unshift(chat);
+  if (chat.messages.length || chat.versions.length || chat.draft || chat.measurement || chat.pending || chat.prototype || chat.modelColor) chats.unshift(chat);
   workspace.chats = chats.sort((a, b) => b.updated - a.updated);
   workspace.active = chat.id;
   workspace.folders = foldersFrom(workspace.folders ?? [], Array.isArray(stored?.folders) ? stored.folders : []);
@@ -157,6 +166,7 @@ export function exportWorkspace(workspace, date = new Date()) {
       draft: chat.draft,
       measurement: chat.measurement,
       ...(chat.prototype && { prototype: true }),
+      ...(readModelColor(chat.modelColor) && { modelColor: readModelColor(chat.modelColor) }),
     })),
   }, null, 2);
 }
@@ -176,6 +186,7 @@ export function importWorkspace(raw) {
       draft: typeof chat.draft === 'string' ? chat.draft.slice(0, 4000) : '',
       measurement: typeof chat.measurement === 'string' ? chat.measurement.slice(0, 500) : '',
       ...(typeof chat.customTitle === 'string' && { title: chat.customTitle.trim().slice(0, 80) }),
+      ...(readModelColor(chat.modelColor) && { modelColor: readModelColor(chat.modelColor) }),
       prototype: chat.prototype === true, selected: chat.selected, folder: chatFolder(chat),
       messages: chat.messages.filter(item => ['assistant', 'user'].includes(item?.role) && typeof item.text === 'string'),
       versions: chat.versions.map((version, index) => ({

@@ -9,6 +9,7 @@ import { subscriptionUI } from './subscription.js';
 import { addVersion, chatTitle, exportWorkspace, importWorkspace, loadWorkspace, newChat, prepareWorkspaceBackup, saveWorkspace } from './chat-history.js';
 
 import { userMessage } from './chat-message.js';
+import { defaultModelColor, readModelColor } from './model-color.js';
 import { chatFolder, folderName, foldersFrom } from './folders.js';
 import { cloudWorkspace, modelFile } from './cloud-workspace.js';
 
@@ -97,7 +98,7 @@ async function copyText(text, button, label) {
     field.value = text;
     field.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;opacity:0';
     field.readOnly = true;
-    document.body.append(field);
+    (button.closest('dialog[open]') ?? document.body).append(field);
     field.focus({ preventScroll: true });
     field.select();
     field.setSelectionRange(0, field.value.length);
@@ -191,11 +192,11 @@ function renderConversation({ latest = false } = {}) {
   renderedChat = chat?.id;
   renderedTurns = signatures;
   $('chat-empty').hidden = turns.length > 0;
-  $('conversation-heading').hidden = !turns.length;
   const last = conversation.at(-1);
   const suggestions = $('quick-replies');
   const choices = last?.role === 'assistant' ? replyChoices(last.choices, Number.isInteger(last.version)) : [];
-  $('suggestion-tools').hidden = !choices.length;
+  $('suggestion-tools').classList.toggle('has-value', Boolean(choices.length));
+  suggestions.hidden = !choices.length;
   suggestions.replaceChildren(...choices.map(choice => {
     const button = document.createElement('button');
     button.type = 'button';
@@ -214,7 +215,6 @@ function renderConversation({ latest = false } = {}) {
   if (latest || switched) scrollToLatest();
 }
 
-$('latest-message').addEventListener('click', scrollToLatest);
 $('copy-conversation').addEventListener('click', event => {
   const transcript = conversation.map(turn => (turn.role === 'user' ? 'You' : 'PrintLab') + ':\n' + turnText(turn)).join('\n\n');
   void copyText(transcript, event.currentTarget, 'Copy chat');
@@ -258,11 +258,14 @@ function refreshControls() {
   for (const field of [description, measurement]) field.disabled = pending;
   const building = Boolean(chat?.pending);
   status($('pending-reply'), building ? 'Building model…' : pending ? 'Sending…' : '');
-  $('generate-label').textContent = $('prototype-mode').checked ? 'Concept' : 'Build';
-  $('generate').setAttribute('aria-label', $('prototype-mode').checked ? 'Build concept' : 'Build model');
+  const action = $('prototype-mode').checked ? 'Build concept' : 'Build model';
+  $('generate').setAttribute('aria-label', action);
+  $('generate').title = action;
+  $('copy-conversation').disabled = !conversation.length;
+  $('model-color').disabled = !model || busy || pending;
   $('attach-tools').classList.toggle('has-value', Boolean(image));
-  $('measure-tools').classList.toggle('has-value', Boolean(measurement.value.trim() || $('prototype-mode').checked));
-  for (const id of ['attach-tools', 'measure-tools', 'suggestion-tools']) $(id).disabled = busy || pending;
+  $('measure-tools').classList.toggle('has-value', Boolean(measurement.value.trim() || $('photo-on-grid').checked));
+  for (const id of ['attach-tools', 'measure-tools']) $(id).disabled = busy || pending;
   $('load-sample').hidden = mode === 'unavailable' || revising || Boolean(conversation.length);
   for (const id of ['generate', 'discuss', 'prototype-mode', 'apply-edits', 'load-sample', 'new-design', 'library-new-project', 'import-json', 'new-folder', 'version-select', 'compare-version', 'compare-source']) $(id).disabled = busy;
   for (const id of ['generate', 'discuss', 'prototype-mode', 'apply-edits', 'load-sample', 'import-json']) $(id).disabled ||= pending;
@@ -536,7 +539,18 @@ function renderVersions() {
   $('undo').title = 'View the version this one was based on';
 }
 
+function showModelColor(color = readModelColor(chat?.modelColor) ?? defaultModelColor) {
+  if ($('model-color').value !== color) $('model-color').value = color;
+  $('viewport').style.setProperty('--current-model-color', color);
+  const rgb = Number.parseInt(color.slice(1), 16);
+  const nearBlue = Math.hypot((rgb >> 16) - 101, ((rgb >> 8) & 255) - 216, (rgb & 255) - 255) < 105;
+  const comparisonColor = nearBlue ? '#ffb36b' : '#65d8ff';
+  $('viewport').style.setProperty('--comparison-color', comparisonColor);
+  viewer?.setColors(color, comparisonColor);
+}
+
 function showModel(preserveView = false) {
+  showModelColor();
   const canvas = $('viewport').querySelector('canvas');
   if (canvas) canvas.hidden = !model;
   if (!model) {
@@ -663,7 +677,10 @@ async function acceptCloudChat(next) {
       if (next.lastJob) status(formStatus);
       renderConversation({ latest: followReply });
       if (modelChanged) showModel(true);
-      else renderVersions();
+      else {
+        showModelColor();
+        renderVersions();
+      }
     } else {
       chat.pending = next.pending;
       if (next.updated === chat.updated) chat.versions = next.versions;
@@ -1064,6 +1081,14 @@ for (const button of document.querySelectorAll('[data-close]')) {
 }
 $('design-form').addEventListener('submit', event => {
   event.preventDefault();
+  submitDesign('build');
+});
+$('discuss').addEventListener('click', () => {
+  $('suggestion-dialog').close();
+  submitDesign('discuss');
+});
+
+function submitDesign(stage) {
   const input = currentInput();
   if (input.photoGridMm !== null && !(input.photoGridMm >= 0.1 && input.photoGridMm <= 500)) {
     status(formStatus, 'Enter the width of one grid square and choose its unit.', true);
@@ -1071,7 +1096,7 @@ $('design-form').addEventListener('submit', event => {
     $('grid-size').focus();
     return;
   }
-  input.stage = event.submitter?.id === 'discuss' ? 'discuss' : 'build';
+  input.stage = stage;
   if (input.stage === 'build' && mode === 'unavailable') {
     status(formStatus, 'Choose a saved model in Preview before revising, or start a new project to build from scratch.', true);
     return;
@@ -1222,7 +1247,7 @@ $('design-form').addEventListener('submit', event => {
       throw error;
     }
   });
-});
+}
 
 for (const id of ['chat-build-details', 'preview-build-details']) $(id).addEventListener('click', () => $('build-dialog').showModal());
 $('stop-build').addEventListener('click', () => runAction($('build-status'), async () => {
@@ -1410,6 +1435,14 @@ $('chat-messages').addEventListener('click', event => {
 });
 $('reset-view').addEventListener('click', () => viewer?.reset());
 $('prototype-mode').addEventListener('change', () => { persist(); refreshControls(); });
+$('model-color').addEventListener('input', event => showModelColor(event.target.value));
+$('model-color').addEventListener('change', event => {
+  const color = readModelColor(event.target.value);
+  if (!chat || !color || chat.modelColor === color) return;
+  chat.modelColor = color;
+  chat.updated = Math.max(Date.now(), chat.updated + 1);
+  persist(false, true);
+});
 $('confirm-dimensions').addEventListener('change', refreshControls);
 $('feature-list').addEventListener('keydown', event => {
   if (event.key === 'Enter' && event.target.matches('input')) $('apply-edits').click();

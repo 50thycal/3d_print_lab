@@ -4,6 +4,7 @@ import {
   MeshStandardMaterial, OrthographicCamera, Scene, Vector3, WebGLRenderer,
 } from 'three';
 import { overlayOffset } from './geometry.js';
+import { defaultModelColor } from './model-color.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 
 export function createViewer(container) {
@@ -28,11 +29,11 @@ export function createViewer(container) {
   const fill = new DirectionalLight('#cbe6ec', 0.9);
   fill.position.set(5, 3, 4);
   scene.add(fill);
-  const material = new MeshStandardMaterial({ color: '#bedb59', roughness: 0.52 });
+  const material = new MeshStandardMaterial({ color: defaultModelColor, roughness: 0.52 });
   const wireMaterial = new LineBasicMaterial({ color: '#222b16', transparent: true, opacity: 0.67 });
   let span = 100;
   const activeOverlay = new MeshStandardMaterial({
-    color: '#bedb59', roughness: 0.53, transparent: true, opacity: 0.66, depthWrite: false,
+    color: defaultModelColor, roughness: 0.53, transparent: true, opacity: 0.66, depthWrite: false,
   });
   const otherOverlay = new MeshStandardMaterial({
     color: '#65d8ff', roughness: 0.53, transparent: true, opacity: 0.47, depthWrite: false,
@@ -133,5 +134,14 @@ export function createViewer(container) {
     frame(viewDirection);
   }
 
-  return { setModel, setHighlight, reset };
+  function setColors(current, comparison) {
+    material.color.set(current);
+    activeOverlay.color.set(current);
+    activeOutline.color.set(current);
+    otherOverlay.color.set(comparison);
+    otherOutline.color.set(comparison);
+    render();
+  }
+
+  return { setModel, setHighlight, setColors, reset };
 }

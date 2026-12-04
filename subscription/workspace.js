@@ -4,6 +4,7 @@ import { buildCadPreview } from '../src/cad-preview.js';
 import { compactChat, readVersionDesign, saveVersion } from './version-store.js';
 import { userMessage } from '../src/chat-message.js';
 import { chatFolder } from '../src/folders.js';
+import { readModelColor } from '../src/model-color.js';
 import { updateRecord } from './private-store.js';
 
 export const isId = value => typeof value === 'string' && /^[\w-]{1,80}$/.test(value);
@@ -25,6 +26,7 @@ export function readWorkspaceChat(chat) {
     draft: typeof chat.draft === 'string' ? chat.draft.slice(0, 4000) : '',
     measurement: typeof chat.measurement === 'string' ? chat.measurement.slice(0, 500) : '',
     ...(typeof chat.title === 'string' && { title: chat.title.trim().slice(0, 80) }),
+    ...(readModelColor(chat.modelColor) && { modelColor: readModelColor(chat.modelColor) }),
     prototype: chat.prototype === true, folder: chatFolder(chat),
   };
 }

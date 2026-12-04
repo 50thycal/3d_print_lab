@@ -115,6 +115,7 @@ async function fakeModel(action, input, progress) {
   }
   if (action === 'status') return { status: 200, payload: { connected: true, models: [] } };
   assert.equal(action, 'generate');
+  if (input.stage === 'discuss') return { status: 200, payload: { reply: 'Discussion reply.', design: null } };
   const longDesign = input.description === detailed.name ? detailed : input.description === patterned.name ? patterned : null;
   if (!longDesign && !input.description.startsWith('Retry ')) {
     assert.equal(input.prototype, true);
@@ -210,8 +211,11 @@ try {
   await page.locator('#photo').setInputFiles({ name: 'reference.png', mimeType: 'image/png', buffer: photo });
   await page.locator('#photo-preview').waitFor();
   await page.locator('#attachment-dialog [data-close]').click();
+  assert.equal(await page.locator('#design-form button[type=submit]').count(), 1);
+  assert.equal(await page.locator('#latest-message').count(), 0);
+  await page.getByRole('switch', { name: 'Concept' }).check();
+  assert.equal(await page.getByRole('button', { name: 'Build concept' }).count(), 1);
   await page.locator('#measure-tools').click();
-  await page.locator('#prototype-mode').check();
   await page.locator('#photo-on-grid').check();
   await page.locator('#grid-unit').selectOption('in');
   await page.locator('#grid-size').fill('0.5');
@@ -237,9 +241,8 @@ try {
   await page.reload();
   await page.waitForFunction(name => document.getElementById('preview-name').textContent === name, part.name);
   assert.equal(await page.locator('#export-stl').isDisabled(), true);
-  await page.locator('#measure-tools').click();
-  await page.locator('#prototype-mode').uncheck();
-  await page.locator('#measurement-dialog [data-close]').click();
+  await page.getByRole('switch', { name: 'Concept' }).uncheck();
+  assert.equal(await page.getByRole('button', { name: 'Build model' }).count(), 1);
   for (const design of [detailed, patterned]) {
     await page.locator('#description').fill(design.name);
     await page.locator('#generate').click();
@@ -269,6 +272,11 @@ try {
   await page.getByText(/connection to PrintLab dropped/).waitFor();
   assert.equal(await page.locator('#description').inputValue(), 'Connection test');
   console.log('PASS: timeout recovery, rejected-pattern repair, and connection-loss draft retention.');
+
+  await page.locator('#description').fill('Discuss this design.');
+  await page.getByRole('button', { name: 'Chat tools' }).click();
+  await page.getByRole('button', { name: 'Discuss only' }).click();
+  await page.getByText('Discussion reply.', { exact: true }).waitFor();
 
   cloud = true;
   async function openCleanInstall() {
@@ -322,10 +330,20 @@ try {
   assert.equal(await second.tab.locator('#chat-messages .user p').filter({ hasText: 'Background base' }).count(), 1);
   await second.tab.waitForFunction(name => document.getElementById('preview-name').textContent === name, patterned.name);
   await second.tab.getByText('Photo received by the builder', { exact: true }).waitFor();
+  assert.equal(await second.tab.locator('#chat-project').textContent(), 'Patterned Plaque');
+  await view(second.tab, 'preview');
+  const beforeColor = await second.tab.locator('#viewport canvas').screenshot();
+  await second.tab.getByLabel('Preview color').fill('#105af0');
+  const afterColor = await second.tab.locator('#viewport canvas').screenshot();
+  assert.notDeepEqual(afterColor, beforeColor, 'The color picker must repaint the actual model.');
+  await second.tab.getByText('Saved to your PrintLab workspace.').waitFor({ state: 'attached' });
+  await second.tab.waitForFunction(() => document.getElementById('save-status').textContent === 'Saved to your PrintLab workspace.');
+
   await queueAndClose(second, 'Background revision');
   const third = await openCleanInstall();
   await view(third.tab, 'preview');
   await third.tab.waitForFunction(() => document.getElementById('version-select').value === '1');
+  assert.equal(await third.tab.getByLabel('Preview color').inputValue(), '#105af0');
   await third.tab.waitForFunction(() => document.getElementById('model-summary').textContent === 'Expanded patterned model.');
   if (await third.tab.locator('#confirm-dimensions').isVisible()) await third.tab.locator('#confirm-dimensions').check();
   const revisionDownload = third.tab.waitForEvent('download');
@@ -366,8 +384,10 @@ try {
   const message = fourth.tab.locator('.chat-message').first();
   await message.locator('.chat-copy').click();
   assert.equal(await fourth.tab.evaluate(() => navigator.clipboard.readText()), await message.locator('p').textContent());
-  await fourth.tab.locator('#copy-conversation').click();
+  await fourth.tab.getByRole('button', { name: 'Chat tools' }).click();
+  await fourth.tab.getByRole('button', { name: 'Copy chat' }).click();
   assert.match(await fourth.tab.evaluate(() => navigator.clipboard.readText()), /You:\nBackground base/);
+  await fourth.tab.locator('[data-close=suggestion-dialog]').click();
   const legacy = structuredClone(backup);
   const legacyChat = legacy.chats[0];
   legacyChat.id = 'legacy-mobile-fixture';
@@ -418,7 +438,7 @@ try {
   assert.equal(await fourth.tab.locator('#build-progress-bar').getAttribute('value'), '0');
   await fourth.tab.locator('[data-close=build-dialog]').click();
   await fourth.tab.evaluate(() => {
-    window.scrollTo(0, document.getElementById('conversation-heading').offsetTop);
+    window.scrollTo(0, document.getElementById('chat-thread').offsetTop);
     document.getElementById('chat-thread').scrollTop = 14;
   });
   const position = () => fourth.tab.evaluate(() => [window.scrollY, document.getElementById('chat-thread').scrollTop]);

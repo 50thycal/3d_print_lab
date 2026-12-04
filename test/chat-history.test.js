@@ -17,7 +17,7 @@ test('migrates a legacy draft and keeps chats, messages, and model branches acro
   ]);
   const workspace = loadWorkspace(storage);
   const [first] = workspace.chats;
-  assert.equal(chatTitle(first), 'Modular shelf');
+  assert.equal(chatTitle(first), 'Mounting Bracket');
   assert.deepEqual(first.messages, messages);
   assert.equal(first.selected, 0);
   addVersion(first, { ...bracket, name: 'Second design' });
@@ -72,6 +72,7 @@ test('exports all chats with their drafts, model branches, and message links', (
   addVersion(shelf, { ...bracket, name: 'Wider bracket' });
   shelf.messages = [{ role: 'user', text: 'Shelf joint' }, { role: 'assistant', text: 'Widened it.', version: 1 }];
   shelf.draft = 'Try another width';
+  shelf.modelColor = '#9f2150';
   shelf.apiKey = 'not part of the archive';
   saveWorkspace(storage, state, shelf);
   const desk = newChat();
@@ -83,8 +84,9 @@ test('exports all chats with their drafts, model branches, and message links', (
   assert.equal(archive.activeChat, desk.id);
   assert.equal(archive.chats.length, 2);
   const saved = archive.chats.find(item => item.id === shelf.id);
-  assert.equal(saved.title, 'Shelf joint');
+  assert.equal(saved.title, 'Mounting Bracket');
   assert.equal(saved.draft, shelf.draft);
+  assert.equal(importWorkspace(JSON.stringify(archive)).chats.find(item => item.id === shelf.id).modelColor, shelf.modelColor);
   assert.deepEqual(saved.messages, shelf.messages);
   assert.deepEqual(saved.versions, shelf.versions);
   assert.equal(saved.selected, 1);
@@ -125,4 +127,14 @@ test('exports all conversations when cloud versions fail and restores a partial 
   assert.deepEqual(restored[0].messages.map(item => item.version), [undefined, undefined, 1]);
   assert.equal(restored[1].messages[0].text, 'Another chat');
   assert.equal(restored[1].selected, -1);
+});
+
+test('names projects from the first model and keeps user-set titles', () => {
+  const chat = newChat();
+  chat.messages.push({ role: 'user', text: 'Okay, make a worm from this photo, please.' });
+  assert.equal(chatTitle(chat), 'Worm');
+  chat.versions = [{ name: 'Christmas trees prototype' }, { name: 'Decorated evergreens' }];
+  assert.equal(chatTitle(chat), 'Christmas Trees');
+  chat.title = 'Holiday project';
+  assert.equal(chatTitle(chat), 'Holiday project');
 });

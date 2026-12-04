@@ -184,8 +184,8 @@ dialog p { color: var(--muted); font-size: 14px; line-height: 1.45; margin: 12px
   color: #eef7ed; background: #202a29e8; font: 11px var(--mono); pointer-events: none;
 }
 .overlay-legend span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap; }
-.overlay-legend i { width: 8px; height: 8px; background: #bedb59; border-radius: 50%; }
-.overlay-legend span:nth-child(2) i { background: #65d8ff; }
+.overlay-legend i { width: 8px; height: 8px; background: var(--current-model-color, #bedb59); border-radius: 50%; }
+.overlay-legend span:nth-child(2) i { background: var(--comparison-color, #65d8ff); }
 @media (max-width: 760px) {
   .saved-chat-picker select, .version-controls select { font-size: 16px; }
   .version-controls { padding-right: 12px; padding-left: 12px; }
@@ -242,15 +242,13 @@ dialog p { color: var(--muted); font-size: 14px; line-height: 1.45; margin: 12px
 .saved-chat-picker .link-button { min-height: 44px; }
 #folder-empty { margin-top: 8px; }
 
-.conversation-heading, .chat-message-heading {
+.chat-message-heading {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
 }
-.conversation-heading h3 { font-size: 15px; margin: 0; }
-.conversation-heading > div { display: flex; gap: 12px; }
-.conversation-heading button, .chat-copy { min-height: 44px; font-size: 14px; }
+.chat-copy { min-height: 44px; font-size: 14px; }
 .chat-thread { overscroll-behavior-y: contain; overflow-anchor: none; }
 .chat-thread ol { gap: 12px; }
 .chat-message { padding: 8px 14px 14px; }
@@ -450,8 +448,6 @@ body {
 .chat-page .project-context { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-page .page-actions { flex-wrap: nowrap; flex-shrink: 0; }
 .chat-page .page-actions button { white-space: nowrap; }
-.chat-page .conversation-heading h3 { font-size: 13px; }
-.chat-page .conversation-heading button { font-size: 12px; min-height: 40px; }
 .chat-composer { flex-shrink: 0; overflow: visible; max-height: none; padding-top: 4px; }
 #design-form {
   border: 1px solid var(--line);
@@ -474,7 +470,30 @@ body {
 }
 #design-form .status { margin: 0; max-height: 3.5em; overflow: auto; }
 .composer-actions { justify-content: flex-start; align-items: center; gap: 3px; margin: 0; }
-.composer-actions #generate { margin-inline-start: auto; min-height: 40px; padding-inline: 10px; }
+.composer-actions #generate { margin-inline-start: 4px; }
+.concept-toggle {
+  display: inline-flex; align-items: center; gap: 5px; min-height: 44px; margin-inline-start: auto;
+  font-size: 12px; font-weight: 700; white-space: nowrap; cursor: pointer;
+}
+.concept-toggle input {
+  appearance: none; width: 30px; height: 18px; margin: 0; padding: 2px; border: 1px solid #85917d;
+  border-radius: 20px; background: #e7ece2; cursor: pointer;
+}
+.concept-toggle input::before {
+  display: block; content: ""; width: 12px; height: 12px; border-radius: 50%; background: #53634b;
+}
+.concept-toggle input:checked { border-color: var(--dark); background: var(--dark); }
+.concept-toggle input:checked::before { transform: translateX(12px); background: #e8f7c3; }
+.concept-toggle input:disabled { opacity: .55; }
+.chat-tool-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 10px; }
+.chat-tool-actions .button { min-height: 44px; }
+.model-color {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: 0; font-size: 13px;
+}
+.model-color input {
+  width: 44px; height: 44px; padding: 5px; border: 1px solid var(--line); border-radius: 8px;
+  background: var(--paper, white); cursor: pointer;
+}
 .composer-icon {
   position: relative;
   display: inline-grid;
