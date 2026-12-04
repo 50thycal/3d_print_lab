@@ -69,3 +69,25 @@ export const trainRevision = {
   engine: 'cad-patch', layout: null, summary: 'Longer cars.', needsReview: false, assumptions: [],
   edits: [{ action: 'setAssembly', operationIndex: 2, pitch: 46, lengthScale: 1.2, count: null }],
 };
+
+const houseBody = mugOperation('box', 'Walls', 'add', [0, 0, 13], { size: vector(40, 32, 26) });
+const houseRoof = mugOperation('gableRoof', 'Main gable roof', 'add', [0, 0, 25.5], { width: 44, depth: 36, rise: 12 });
+export const houseModel = {
+  ...common, name: 'Gable House',
+  summary: 'A house with a continuous roof and an inset door.',
+  operations: [
+    houseBody,
+    mugOperation('box', 'Door recess', 'cut', [0, -16, 6], { size: vector(9, 3, 12) }),
+    houseRoof,
+  ],
+};
+export const houseWithRoofPattern = {
+  ...houseModel,
+  operations: [
+    ...houseModel.operations.slice(0, 2),
+    mugOperation('assemblyPattern', houseRoof.label, 'add', [0, 0, 25.5], {
+      count: 2, pitch: 12, lengthScale: 1,
+      members: [mugOperation('box', 'Roof section', 'add', [0, 0, 6], { size: vector(24, 36, 12) })],
+    }),
+  ],
+};

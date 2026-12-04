@@ -16,6 +16,15 @@ def make_shape(op):
     kind = op["kind"]
     if kind == "box":
         return cq.Workplane().box(*xyz(op["size"])).val()
+    if kind == "gableRoof":
+        half_width = op["width"] / 2
+        front = -op["depth"] / 2
+        section = cq.Wire.makePolygon([
+            cq.Vector(-half_width, front, 0),
+            cq.Vector(half_width, front, 0),
+            cq.Vector(0, front, op["rise"]),
+        ], close=True)
+        return cq.Solid.extrudeLinear(section, [], cq.Vector(0, op["depth"], 0))
     if kind == "linearPattern":
         box = cq.Workplane().box(*xyz(op["size"])).val()
         step = xyz(op["step"])
@@ -33,8 +42,12 @@ def make_shape(op):
         if scale != 1:
             unit = unit.transformGeometry(cq.Matrix([[scale, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]))
         pitch = op["pitch"]
-        if unit.BoundingBox(tolerance=0).xlen + 0.01 > pitch:
-            raise ValueError("Assembly pitch must leave a gap between neighboring copies.")
+        width = unit.BoundingBox(tolerance=0).xlen
+        if width + 0.01 > pitch:
+            raise ValueError(
+                f"Pitch {pitch:.3f} mm must leave a gap after the {width:.3f} mm wide unit. "
+                "Use a gable roof solid for a continuous roof, or increase pitch for separate copies."
+            )
         return cq.Compound.makeCompound([unit.translate((index * pitch, 0, 0)) for index in range(op["count"])])
     if kind == "cylinder":
         return cq.Solid.makeCylinder(op["radius"], op["height"])

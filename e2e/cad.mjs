@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { extname, join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
-import { birthdayMug, detailed, patterned, largeRevision, train, trainRevision } from './detailed-fixtures.mjs';
+import { birthdayMug, detailed, patterned, largeRevision, train, trainRevision, houseModel, houseWithRoofPattern } from './detailed-fixtures.mjs';
 import { handleWorkspace } from '../api/workspace.js';
 import { processBuild } from '../subscription/workspace.js';
 import { handleSubscriptionHttp } from '../api/subscription.js';
@@ -518,6 +518,25 @@ try {
   assert.equal(await assemblyBrowser.tab.locator('#version-select option').count(), 2);
   console.log('PASS: editing a shared assembly in the mobile preview creates a separate model version.');
 
+
+  const oldHouse = await compile(houseWithRoofPattern);
+  assert.equal(oldHouse.status, 422);
+  assert.match(oldHouse.payload.error, /Operation 3.*Main gable roof.*gap.*gable roof solid/i);
+  const roofPatch = applyCadPatch(houseWithRoofPattern, {
+    engine: 'cad-patch', layout: null, summary: houseModel.summary, needsReview: false, assumptions: [],
+    edits: [{ action: 'replace', operationIndex: 3, operation: houseModel.operations[2] }],
+  });
+  assert.deepEqual(roofPatch.operations.slice(0, 2), houseModel.operations.slice(0, 2));
+  const house = await compile(roofPatch);
+  assert.equal(house.status, 200, house.payload.error);
+  assert.equal(house.payload.solidCount, 1);
+  assert.deepEqual(house.payload.dimensions.map(value => Number(value.toFixed(2))), [44, 36, 37.5]);
+  const rotatedHouse = structuredClone(roofPatch);
+  rotatedHouse.operations[2].rotation.z = 90;
+  const rotated = await compile(rotatedHouse);
+  assert.equal(rotated.status, 200, rotated.payload.error);
+  assert.deepEqual(rotated.payload.dimensions.map(value => Number(value.toFixed(2))), [40, 44, 37.5]);
+  console.log('PASS: an overlapping roof pattern can be replaced with one solid gable, preserving walls and detail.');
 
   const lettering = await compile(birthdayMug);
   assert.equal(lettering.status, 200);
