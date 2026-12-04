@@ -41,6 +41,7 @@ const assets = new Map();
 let cloud = false;
 const store = {
   async read(path) { return structuredClone(records.get(path) ?? null); },
+  async remove(path) { records.delete(path); },
   async write(path, data, etag) {
     if (records.get(path)?.etag !== etag) return null;
     records.set(path, { data: structuredClone(data), etag: crypto.randomUUID() });
@@ -87,8 +88,9 @@ async function compile(design, selected) {
 }
 
 async function fakeModel(action, input, progress) {
-  if (cloud && ['Background base', 'Background revision', 'Background dense'].includes(input?.description)) {
+  if (cloud && ['Background base', 'Background revision', 'Background dense', 'Background reconnect'].includes(input?.description)) {
     requests.push(input);
+    if (input.description === 'Background base') assert.match(input.image, /^data:image\/jpeg;base64,/);
     progress('model', 'test-background');
     if (input.stage === 'plan') return { status: 200, payload: { plan: 'Preserve the base and add engraved details.', model: 'test-planner' } };
     let design = patterned;
@@ -293,7 +295,11 @@ try {
     await finishQueuedBuild();
   }
   const first = await openCleanInstall();
+  await first.tab.locator('#photo').setInputFiles({ name: 'reference.png', mimeType: 'image/png', buffer: photo });
+  await first.tab.locator('#photo-preview').waitFor();
   await queueAndClose(first, 'Background base');
+  assert.equal([...records.keys()].some(key => key.startsWith('printlab/job-photos/')), false);
+  console.log('PASS: the photo survived a closed tab through planning and build, then was cleaned up.');
   const second = await openCleanInstall();
   await second.tab.getByText(patterned.name, { exact: true }).and(second.tab.locator('#preview-name')).waitFor();
   await queueAndClose(second, 'Background revision');
@@ -332,6 +338,16 @@ try {
   assert.equal(await fourth.tab.locator('#description').inputValue(), 'Make a small bean.');
   assert.equal(await fourth.tab.locator('#generate').isEnabled(), true);
   console.log('PASS: Stop waiting restores the draft and unlocks the build button.');
+  dispatches.length = 0;
+  await fourth.tab.locator('#description').fill('Background reconnect');
+  await fourth.tab.locator('#generate').click();
+  await fourth.tab.getByText(/You can leave this screen/).waitFor();
+  await fourth.session.setOffline(true);
+  await finishQueuedBuild();
+  await fourth.session.setOffline(false);
+  await fourth.tab.waitForFunction(() => document.getElementById('version-select').value === '3', { timeout: 30_000 });
+  assert.equal(requests.filter(input => input.description === 'Background reconnect' && input.stage === 'build').length, 1);
+  console.log('PASS: a completed model reappears after reconnecting, with exactly one model build.');
   console.log('PASS: CAD patch, independent versions, portable backup, and valid export without a browser preview.');
   assert.equal([...records.values()].some(row => row.data.phase === 'finished' && row.data.input), false);
   console.log('PASS: background builds finished with the browser closed, a clean install restored both model versions, and STEP downloaded separately.');

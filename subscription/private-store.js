@@ -1,12 +1,12 @@
-import { BlobPreconditionFailedError, get, list, put } from '@vercel/blob';
+import { BlobPreconditionFailedError, del, get, list, put } from '@vercel/blob';
 
 const privateAccess = { access: 'private' };
 
 export const privateStore = {
-  async read(path) {
+  async read(path, { immutable = false } = {}) {
     // Compressed responses carry a different ETag from the stored bytes. Conditional writes need the original.
     const found = await get(path, {
-      ...privateAccess, useCache: false, headers: { 'accept-encoding': 'identity' },
+      ...privateAccess, useCache: false, ...(!immutable && { headers: { 'accept-encoding': 'identity' } }),
       abortSignal: AbortSignal.timeout(12_000),
     });
     return found ? { data: await new Response(found.stream).json(), etag: found.blob.etag } : null;
@@ -21,6 +21,9 @@ export const privateStore = {
       if (error instanceof BlobPreconditionFailedError || /already exists/i.test(error?.message)) return null;
       throw error;
     }
+  },
+  remove(path) {
+    return del(path, { abortSignal: AbortSignal.timeout(12_000) });
   },
   async paths(prefix, cursor) {
     const { blobs, cursor: next, hasMore } = await list({ prefix, cursor, limit: 100 });

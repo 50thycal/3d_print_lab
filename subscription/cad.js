@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { Sandbox } from '@vercel/sandbox';
-import { privateStore } from './private-store.js';
+import { workspaceStore } from './workspace-store.js';
 
 const install = `set -eu
 umask 077
@@ -52,12 +52,12 @@ export async function compileCad(design, selected) {
     for (const [extension, type] of [['step', 'model/step'], ['stl', 'model/stl']]) {
       const bytes = await sandbox.readFileToBuffer({ path: posix.join(task, 'result.' + extension) });
       if (!bytes) throw new Error('CAD export could not be read.');
-      if (process.env.BLOB_READ_WRITE_TOKEN) await privateStore.writeAsset(`printlab/assets/${asset}.${extension}`, bytes, type);
+      if (workspaceStore) await workspaceStore.writeAsset(`printlab/assets/${asset}.${extension}`, bytes, type);
       else if (extension === 'step' && bytes.length < 1_000_000) parsed.payload.step = bytes.toString('base64');
     }
-    if (process.env.BLOB_READ_WRITE_TOKEN) {
+    if (workspaceStore) {
       parsed.payload.asset = asset;
-      await privateStore.writeAsset(`printlab/assets/${asset}.preview.json`,
+      await workspaceStore.writeAsset(`printlab/assets/${asset}.preview.json`,
         Buffer.from(JSON.stringify(parsed.payload)), 'application/json');
     }
     return parsed;

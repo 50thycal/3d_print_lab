@@ -7,6 +7,7 @@ import { updateRecord } from './private-store.js';
 export const isId = value => typeof value === 'string' && /^[\w-]{1,80}$/.test(value);
 export const chatPath = id => 'printlab/chats/' + id + '.json';
 const jobPath = id => 'printlab/jobs/' + id + '.json';
+const photoPath = id => 'printlab/job-photos/' + id + '.json';
 const stageWindow = 6 * 60_000;
 const attemptOf = pending => pending?.attempt ?? 0;
 const sameTask = (chat, id, attempt) => chat?.pending?.id === id && attemptOf(chat.pending) === attempt;
@@ -38,13 +39,26 @@ export async function startBuild(store, enqueue, body) {
   const version = chat.versions[chat.selected];
   const previous = version?.ref ? await readVersionDesign(store, version.ref) : body.input?.previous;
   const input = readDesignInput({ ...body.input, previous, stage: 'build', advanced: true, repair: null, plan: null });
-  const planning = body.planning ? readDesignInput({
+  const planner = body.planning ? readDesignInput({
     ...input, model: body.planning.model, effort: body.planning.effort, stage: 'plan',
   }) : null;
+  const planning = planner && { model: planner.model, effort: planner.effort };
   const path = jobPath(id);
   const existing = await store.read(path);
   if (existing && existing.data.chatId !== chat.id) throw new Error('This build belongs to a different chat.');
-  if (!existing) await store.write(path, { chatId: chat.id, input, planning, phase: planning ? 'plan' : 'build' });
+  if (!existing) {
+    const { image, ...buildInput } = input;
+    if (image) {
+      if (!await store.write(photoPath(id), { image })) {
+        const photo = await store.read(photoPath(id), { immutable: true });
+        if (photo?.data.image !== image) throw new Error('This build ID already has a different photo.');
+      }
+    }
+    if (!await store.write(path, { chatId: chat.id, input: buildInput, hasPhoto: Boolean(image), planning, phase: planning ? 'plan' : 'build' })) {
+      const raced = await store.read(path);
+      if (raced?.data.chatId !== chat.id) throw new Error('This build belongs to a different chat.');
+    }
+  }
   const stored = await updateRecord(store, chatPath(chat.id), current => {
     if (current?.pending?.id === id || current?.lastJob === id) return current;
     if (current?.pending) throw new Error('This chat already has a build in progress.');
@@ -79,7 +93,10 @@ export async function stopBuild(store, chatId, id) {
 export async function recoverBuild(store, enqueue, chat, now = Date.now()) {
   if (!expired(chat, now)) return chat;
   const id = chat.pending.id;
-  const job = (await store.read(jobPath(id)))?.data;
+  const job = (await store.read(jobPath(id)).catch(error => {
+    console.warn(JSON.stringify({ event: 'printlab.background.unreadable_checkpoint', id, code: error?.code, kind: error?.name }));
+    return null;
+  }))?.data;
   const canResume = job?.chatId === chat.id && Object.hasOwn(stageNames, job.phase);
   const updated = await updateRecord(store, chatPath(chat.id), current => {
     if (!sameTask(current, id, attemptOf(chat.pending)) || !expired(current, now)) return current;
@@ -132,11 +149,14 @@ export async function processBuild({ id, phase, attempt = 0 } = {}, { store, enq
     return;
   }
 
-  const report = async (label, model, stage = phase, progressOnly = false) => updateRecord(store, chatKey, chat =>
-    sameTask(chat, id, attempt) && (!progressOnly || chat.pending.phase === phase)
-    ? { ...chat, pending: { ...chat.pending, id, phase: stage, label,
-      started: stage === chat.pending.phase ? chat.pending.started ?? Date.now() : Date.now(),
-      model: model ?? (stage === chat.pending.phase ? chat.pending.model : undefined) } } : chat);
+  const report = async (label, model, stage = phase, progressOnly = false) => updateRecord(store, chatKey, chat => {
+    if (!sameTask(chat, id, attempt) || progressOnly && chat.pending.phase !== phase) return chat;
+    const pending = chat.pending;
+    const sameStage = stage === pending.phase;
+    const modelId = model ?? (sameStage ? pending.model : undefined);
+    if (sameStage && pending.started && pending.label === label && pending.model === modelId) return chat;
+    return { ...chat, pending: { ...pending, phase: stage, label, model: modelId, started: sameStage ? pending.started ?? Date.now() : Date.now() } };
+  });
   await report(stageNames[phase]);
   let activity = Promise.resolve();
   let model;
@@ -153,11 +173,14 @@ export async function processBuild({ id, phase, attempt = 0 } = {}, { store, enq
   const next = async (nextPhase, fields) => {
     if (!sameTask((await store.read(chatKey))?.data, id, attempt)) return;
     const updated = { ...job, ...fields, phase: nextPhase };
+    if (phase === 'plan') delete updated.planning;
     // Persist the stage result before publishing the next step. Redelivery can republish it.
     if (!await store.write(path, updated, record.etag)) {
       throw Object.assign(new Error('The build checkpoint could not be saved.'), { code: 'checkpoint_conflict' });
     }
-    await report(stageNames[nextPhase], undefined, nextPhase);
+    await report(stageNames[nextPhase], undefined, nextPhase).catch(error => {
+      console.warn(JSON.stringify({ event: 'printlab.background.progress_failed', id, phase: nextPhase, kind: error?.name }));
+    });
     await enqueue(id, nextPhase, attempt);
     log('advanced', { nextPhase });
   };
@@ -172,7 +195,7 @@ export async function processBuild({ id, phase, attempt = 0 } = {}, { store, enq
       if (!sameTask(chat, id, attempt)) return chat;
       const output = { ...chat, versions: [...compact.versions], updated: Math.max(Date.now(), chat.updated + 1), lastJob: id, draft: issues?.length ? chat.draft || job.input.description : '' };
       delete output.pending;
-      const [turn, response] = buildMessages(job.input, { reply, issues, model: readModelId(model ?? job.model), planningModel: job.planningModel });
+      const [turn, response] = buildMessages({ ...job.input, image: job.hasPhoto || job.input.image }, { reply, issues, model: readModelId(model ?? job.model), planningModel: job.planningModel });
       if (candidate) {
         const selected = output.versions[output.selected];
         if (selected?.ref === versionRecord.ref) {
@@ -191,6 +214,7 @@ export async function processBuild({ id, phase, attempt = 0 } = {}, { store, enq
     });
     // Photos and rejected CAD stay in the job only while it is active.
     await store.write(path, { chatId: job.chatId, phase: 'finished' }, record.etag);
+    if (job.hasPhoto) await store.remove?.(photoPath(id)).catch(() => {});
     log(issues?.length ? 'failed' : 'completed');
   };
   const fail = issues => finish({
@@ -200,8 +224,17 @@ export async function processBuild({ id, phase, attempt = 0 } = {}, { store, enq
 
   if (deliveries > 8) return fail(['The background worker could not finish after retrying. Try building again.']);
 
+  const withPhoto = async input => {
+    if (!job.hasPhoto) return input;
+    const { data } = await store.read(photoPath(id), { immutable: true }) ?? {};
+    if (!data?.image) throw Object.assign(new Error('The reference photo is unavailable. Attach it again and retry.'), { code: 'photo_unavailable' });
+    return { ...input, image: data.image };
+  };
   if (phase === 'plan') {
-    const planned = await call('generate', job.planning, progress);
+    let planning;
+    try { planning = await withPhoto({ ...job.input, ...job.planning, stage: 'plan' }); }
+    catch (error) { if (error.code === 'photo_unavailable') return fail([message(error)]); throw error; }
+    const planned = await call('generate', planning, progress);
     if (planned.status === 409 || planned.status === 503) throw asError(planned);
     if (planned.status !== 200 && planned.payload?.code !== 'model_timeout') return fail([message(asError(planned))]);
     const plan = planned.payload.plan;
@@ -213,7 +246,7 @@ export async function processBuild({ id, phase, attempt = 0 } = {}, { store, enq
       const input = job.input.repair?.candidate?.engine === 'cadquery'
         ? { ...job.input, previous: null }
         : job.input;
-      const result = await call('generate', input, progress);
+      const result = await call('generate', await withPhoto(input), progress);
       console.info(JSON.stringify({
         event: 'printlab.background.generated', id, phase, status: result.status, code: result.payload?.code,
         model: readModelId(result.payload?.model ?? model),

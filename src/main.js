@@ -389,9 +389,12 @@ async function acceptCloudChat(next) {
       const version = next.versions[next.selected];
       if (version && (next.selected !== chat.selected || JSON.stringify(version) !== JSON.stringify(chat.versions[chat.selected]))) {
         try {
-          model = await buildVersion(version);
+          const loaded = await buildVersion(version);
+          if (chat?.id !== next.id) return;
+          model = loaded;
           mode = 'design';
         } catch (error) {
+          if (chat?.id !== next.id) return;
           status($('version-status'), error.message, true);
         }
       }
@@ -426,20 +429,33 @@ function showBuildStatus() {
   refreshControls();
 }
 
+let buildPollFailures = 0;
 function scheduleBuildPoll() {
   clearTimeout(pollTimer);
   if (!owner || document.hidden || !workspace.chats.some(item => item.pending)) return;
   pollTimer = setTimeout(async () => {
     try {
       if (!busy) {
-        for (const item of workspace.chats.filter(item => item.pending)) await acceptCloudChat(await cloudWorkspace.status(item.id));
+        let unavailable = false;
+        const pending = workspace.chats.filter(item => item.pending);
+        for (const item of pending) {
+          try { await acceptCloudChat(await cloudWorkspace.status(item.id)); }
+          catch { unavailable = true; }
+        }
+        if (unavailable) {
+          buildPollFailures++;
+          status($('save-status'), 'Some build statuses are temporarily unavailable. Checking again…', true);
+        } else if (buildPollFailures) {
+          buildPollFailures = 0;
+          status($('save-status'));
+        }
       }
     } catch (error) {
       status($('save-status'), error.message, true);
     } finally {
       scheduleBuildPoll();
     }
-  }, 3500);
+  }, Math.min(30_000, 8_000 * (1 + buildPollFailures)));
 }
 
 async function syncWorkspace() {
@@ -452,7 +468,7 @@ async function syncWorkspace() {
   cloudLoading = true;
   try {
     const local = [...workspace.chats];
-    const remote = await cloudWorkspace.list();
+    const { chats: remote, storage, unavailable } = await cloudWorkspace.list();
     if (!owner) return;
     const remoteIds = new Map(remote.map(item => [item.id, item]));
     for (const item of remote) {
@@ -465,18 +481,26 @@ async function syncWorkspace() {
     }
     cloudReady = true;
     for (const item of local) {
+      if (storage === 'sandbox' && !unavailable && item.pending && !remoteIds.has(item.id)) {
+        await acceptCloudChat({ ...item, pending: undefined, updated: Math.max(Date.now(), item.updated + 1),
+          buildError: 'The previous cloud build is unavailable. Your draft is preserved. Reattach any reference photo to retry.' });
+        continue;
+      }
+      if (storage === 'sandbox' && !remoteIds.has(item.id) && item.versions.some(version => !version.design)) continue;
       if (!item.pending && (!remoteIds.has(item.id) || !remoteIds.get(item.id).pending && item.updated > remoteIds.get(item.id).updated)) queueCloudSave(item);
     }
     const recent = workspace.chats.find(item => item.pending) ?? workspace.chats[0];
     if (!chat.messages.length && !chat.versions.length && !description.value && recent && recent.id !== chat.id) {
       await runAction(formStatus, () => openChat(recent));
     }
-    status($('save-status'), 'Chats and model versions sync to your PrintLab workspace.');
-    scheduleBuildPoll();
+    status($('save-status'), unavailable ? 'Some saved chats could not be loaded. Checking again when you reconnect.' :
+      storage === 'sandbox' ? 'New builds are saved to the backup workspace. Older cloud models may be unavailable.' :
+      'Chats and model versions sync to your PrintLab workspace.', Boolean(unavailable));
   } catch (error) {
     status($('save-status'), error.message, true);
   } finally {
     cloudLoading = false;
+    scheduleBuildPoll();
   }
 }
 
@@ -720,8 +744,8 @@ $('design-form').addEventListener('submit', event => {
         await acceptCloudChat(next);
       } catch (error) {
         const cached = await cloudWorkspace.status(job.chatId).catch(() => null);
-        if (cached?.pending?.id === job.id) {
-          const resumed = await cloudWorkspace.resume(job.chatId, job.id).catch(() => cached);
+        if (cached?.pending?.id) {
+          const resumed = await cloudWorkspace.resume(job.chatId, cached.pending.id).catch(() => cached);
           await acceptCloudChat(resumed);
         } else if (cached?.lastJob === job.id) await acceptCloudChat(cached);
         else throw error;
@@ -986,6 +1010,7 @@ for (const field of [description, measurement]) field.addEventListener('input', 
   const id = chat.id;
   draftTimer = setTimeout(() => { if (chat?.id === id) persist(); }, 450);
 });
+window.addEventListener('online', () => { if (owner) void syncWorkspace(); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && chat && !chat.pending) persist();
   else if (!document.hidden && owner) void syncWorkspace();

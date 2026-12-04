@@ -2,12 +2,12 @@ import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { compactChat, expandChat, isVersionId, readVersionDesign, saveVersion } from '../subscription/version-store.js';
 import { ownerSession } from '../subscription/access.js';
-import { privateStore } from '../subscription/private-store.js';
+import { workspaceStore, usingSandboxStorage } from '../subscription/workspace-store.js';
 import { enqueueBuild } from '../subscription/queue.js';
 import { chatPath, isId, readWorkspaceChat, saveChat, startBuild, resumeBuild, recoverBuild, stopBuild } from '../subscription/workspace.js';
 
 export async function handleWorkspace(request, response, {
-  store = process.env.BLOB_READ_WRITE_TOKEN ? privateStore : null, enqueue = enqueueBuild,
+  store = workspaceStore, enqueue = enqueueBuild,
   secret = process.env.PRINTLAB_OWNER_CODE,
 } = {}) {
   response.setHeader('Cache-Control', 'private, no-store');
@@ -43,10 +43,10 @@ export async function handleWorkspace(request, response, {
         const chat = await recoverBuild(store, enqueue, record?.data ?? null);
         const presented = await clientChat(chat);
         if (references && record && chat === record.data && presented !== chat) await store.write(path, presented, record.etag);
-        return json(200, { chat: presented });
+        return json(200, { chat: presented, ...(usingSandboxStorage && { storage: 'sandbox' }) });
       }
       const result = await store.paths('printlab/chats/', params.get('cursor') || undefined);
-      return json(200, { ids: result.paths.map(path => path.slice('printlab/chats/'.length, -5)), cursor: result.cursor });
+      return json(200, { ids: result.paths.map(path => path.slice('printlab/chats/'.length, -5)), cursor: result.cursor, ...(usingSandboxStorage && { storage: 'sandbox' }) });
     }
     if (request.method !== 'POST') return json(405, { error: 'Method unavailable.' });
     if (request.headers.origin !== 'https://' + request.headers.host || !request.headers['content-type']?.startsWith('application/json')) return json(403, { error: 'Open PrintLab directly and retry.' });

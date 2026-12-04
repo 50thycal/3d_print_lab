@@ -1,10 +1,11 @@
+import { workspaceStore } from '../subscription/workspace-store.js';
 import { compileCad } from '../subscription/cad.js';
 import { sandboxRequest } from '../subscription/sandbox.js';
 import { handleSubscription } from '../subscription/access.js';
 import { readModelId } from '../src/spec.js';
 
 export async function handleSubscriptionHttp(request, response, {
-  secret = process.env.PRINTLAB_OWNER_CODE, call = sandboxRequest, compile = compileCad, cloud = Boolean(process.env.BLOB_READ_WRITE_TOKEN),
+  secret = process.env.PRINTLAB_OWNER_CODE, call = sandboxRequest, compile = compileCad, cloud = Boolean(workspaceStore),
 } = {}) {
   response.setHeader('Cache-Control', 'no-store');
   const started = Date.now();
