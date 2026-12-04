@@ -531,12 +531,13 @@ function showBuildStatus() {
   const heading = $('build-stage');
   if (heading.textContent !== stage) heading.textContent = stage;
   $('build-card').hidden = !stage;
+  $('build-background').hidden = !pending;
   const parts = readPlanComponents(pending?.components);
   const focus = parts.length ? 'Planned parts · ' + parts.join(' · ') : '';
   const focusLine = $('build-focus');
   if (focusLine.textContent !== focus) focusLine.textContent = focus;
   status($('build-status'), pending
-    ? [pending.label, pending.model, 'You can leave this screen.'].filter(Boolean).join(' · ')
+    ? [pending.label, pending.model].filter(Boolean).join(' · ')
     : chat?.buildError ?? (count ? `${count} ${count === 1 ? 'chat has a build' : 'chats have builds'} running in the background.` : ''),
     Boolean(!pending && chat?.buildError));
   $('build-card').classList.toggle('building', Boolean(pending));

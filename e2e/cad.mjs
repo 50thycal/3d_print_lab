@@ -290,7 +290,7 @@ try {
   async function queueAndClose(installation, prompt) {
     await installation.tab.locator('#description').fill(prompt);
     await installation.tab.locator('#generate').click();
-    await installation.tab.getByText(/You can leave this screen/).waitFor();
+    await installation.tab.getByText('Build runs in the background', { exact: true }).waitFor();
     await installation.session.close();
     await finishQueuedBuild();
   }
@@ -372,15 +372,15 @@ try {
   console.log('PASS: old backups enter test, folders and all versions sync to a fresh install, and clipboard copy works.');
   await fourth.tab.locator('#description').fill('Make a small bean.');
   await fourth.tab.locator('#generate').click();
-  await fourth.tab.getByRole('button', { name: 'Stop waiting' }).click();
+  await fourth.tab.getByRole('button', { name: 'Cancel build' }).click();
   await fourth.tab.getByText('Build stopped. Your draft is ready to retry.').waitFor();
   assert.equal(await fourth.tab.locator('#description').inputValue(), 'Make a small bean.');
   assert.equal(await fourth.tab.locator('#generate').isEnabled(), true);
-  console.log('PASS: Stop waiting restores the draft and unlocks the build button.');
+  console.log('PASS: Cancel build restores the draft and unlocks the build button.');
   dispatches.length = 0;
   await fourth.tab.locator('#description').fill('Background reconnect');
   await fourth.tab.locator('#generate').click();
-  await fourth.tab.getByText(/You can leave this screen/).waitFor();
+  await fourth.tab.getByText('Build runs in the background', { exact: true }).waitFor();
   await fourth.tab.evaluate(() => {
     window.scrollTo(0, document.getElementById('conversation-heading').offsetTop);
     document.getElementById('chat-thread').scrollTop = 14;
@@ -391,6 +391,8 @@ try {
   const [planning] = dispatches;
   await processBuild(planning, { store, enqueue, call: fakeModel, compile });
   await fourth.tab.getByText('Planned parts · Body · Tail').waitFor({ timeout: 20_000 });
+  assert.equal(await fourth.tab.getByText('Build runs in the background', { exact: true }).count(), 1);
+  assert.doesNotMatch(await fourth.tab.locator('#build-status').textContent(), /background|leave this screen/i);
   assert.deepEqual(await position(), before, 'Planning and model changes should keep the page and chat at the same scroll positions.');
   dispatches.shift();
   await fourth.session.setOffline(true);
