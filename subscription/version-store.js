@@ -4,9 +4,10 @@ import { validateDesign } from '../src/spec.js';
 export const isVersionId = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 export const versionPath = ref => `printlab/versions/${ref}.json`;
 
-export async function readVersionDesign(store, ref) {
+export async function readVersionDesign(store, ref, legacyStore) {
   if (!isVersionId(ref)) throw new Error('Invalid model version.');
-  const found = await store.read(versionPath(ref));
+  const path = versionPath(ref);
+  const found = await store.read(path) ?? await legacyStore?.read(path, { immutable: true });
   if (!found) throw Object.assign(new Error('This saved model version is unavailable.'), { code: 'missing_version' });
   return found.data;
 }
@@ -34,9 +35,9 @@ export async function compactChat(store, chat) {
   return { ...chat, versions };
 }
 
-export async function expandChat(store, chat) {
+export async function expandChat(store, chat, legacyStore) {
   if (!chat?.versions.some(version => version.ref)) return chat;
   const versions = await Promise.all(chat.versions.map(async ({ ref, name, ...version }) =>
-    ref ? { ...version, design: await readVersionDesign(store, ref) } : version));
+    ref ? { ...version, design: await readVersionDesign(store, ref, legacyStore) } : version));
   return { ...chat, versions };
 }

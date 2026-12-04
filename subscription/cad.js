@@ -15,7 +15,7 @@ fi
 `;
 
 export async function compileCad(design, selected) {
-  const hasText = design.operations.some(operation => operation.kind === 'text');
+  const hasText = design.operations.some(operation => operation.kind === 'text' || operation.members?.some(member => member.kind === 'text'));
   const [sandbox, compiler, font] = await Promise.all([
     Sandbox.getOrCreate({
       name: 'printlab-cadquery', persistent: true, runtime: 'python3.13',

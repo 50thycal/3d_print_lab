@@ -122,6 +122,13 @@ function scrollToLatest() {
   if (!showLatestOnChat) thread.scrollTop = thread.scrollHeight;
 }
 
+const photoReceiptText = {
+  waiting: 'Photo saved · waiting for the model to receive it',
+  planning: 'Photo received by the planner',
+  building: 'Photo received by the builder',
+  unavailable: 'Photo unavailable · attach it again to retry',
+};
+
 function renderConversation({ latest = false } = {}) {
   const list = $('chat-messages');
   const pendingTurn = submitting?.chatId === chat?.id ? submitting?.turn : null;
@@ -156,6 +163,12 @@ function renderConversation({ latest = false } = {}) {
         issues.append(line);
       }
       item.append(issues);
+    }
+    if (turn.role === 'assistant' && Object.hasOwn(photoReceiptText, turn.photoReceipt)) {
+      const receipt = document.createElement('small');
+      receipt.className = 'chat-model';
+      receipt.textContent = photoReceiptText[turn.photoReceipt];
+      item.append(receipt);
     }
     if (turn.role === 'assistant' && (turn.model || turn.planningModel)) {
       const tag = document.createElement('small');
@@ -265,6 +278,7 @@ function refreshControls() {
   $('compare-version').disabled ||= !model;
   $('compare-source').disabled ||= !model;
   $('apply-edits').disabled ||= !model;
+  for (const control of document.querySelectorAll('[data-assembly-edit]')) control.disabled = busy || pending;
   $('export-step').hidden = !model?.step && !model?.asset;
   const exportNote = model?.design.concept ? 'Concept preview. Build with Prototype mode off to enable model downloads.'
     : model?.design.needsReview && !$('confirm-dimensions').checked ? 'Confirm the dimensions below to enable downloads.' : '';
@@ -327,8 +341,44 @@ function renderFeatures() {
     item.append(jump);
     if (advanced) {
       const kind = document.createElement('p');
-      kind.textContent = feature.kind === 'text' ? `Lettering · “${feature.text}”` : feature.kind;
+      kind.textContent = feature.kind === 'text' ? `Lettering · “${feature.text}”`
+        : feature.kind === 'assemblyPattern' ? `${feature.count} copies · ${feature.pitch} mm pitch · ${feature.lengthScale}× length`
+        : feature.kind;
       item.append(kind);
+      if (feature.kind === 'assemblyPattern') {
+        const controls = document.createElement('div');
+        controls.className = 'feature-grid';
+        const fields = new Map();
+        for (const [key, title, step] of [
+          ['count', 'Copies', '1'], ['pitch', 'Pitch (mm)', 'any'], ['lengthScale', 'Length scale', 'any'],
+        ]) {
+          const label = document.createElement('label');
+          label.textContent = title;
+          const input = document.createElement('input');
+          input.type = 'number';
+          input.step = step;
+          input.value = feature[key];
+          input.dataset.assemblyEdit = '';
+          label.append(input);
+          controls.append(label);
+          fields.set(key, input);
+        }
+        const update = document.createElement('button');
+        update.type = 'button';
+        update.className = 'button outline compact';
+        update.dataset.assemblyEdit = '';
+        update.textContent = 'Apply to all copies';
+        const original = model;
+        update.addEventListener('click', () => {
+          if (model !== original || !chat || chat.pending || submitting?.chatId === chat.id) return;
+          void runAction($('feature-status'), async () => {
+            const design = structuredClone(original.design);
+            for (const [key, input] of fields) design.operations[index][key] = input.valueAsNumber;
+            await setModel(validateDesign(design));
+          });
+        });
+        item.append(controls, update);
+      }
       return item;
     }
     const inputs = document.createElement('div');
@@ -675,6 +725,7 @@ function showBuildStatus() {
       if ($(id).textContent !== summary) $(id).textContent = summary;
     }
   }
+  status($('build-photo-receipt'), photoReceiptText[pending?.photoReceipt] ?? '');
   const parts = readPlanComponents(pending?.components);
   const focus = parts.length ? 'Planned parts · ' + parts.join(' · ') : '';
   const focusLine = $('build-focus');
@@ -1081,6 +1132,7 @@ $('design-form').addEventListener('submit', event => {
     refreshControls();
     renderConversation({ latest: true });
     let activeModel = null;
+    let photoReceipt;
     let plannedParts = [];
     const progress = (message, modelId) => {
       if (modelId) activeModel = modelId;
@@ -1095,6 +1147,7 @@ $('design-form').addEventListener('submit', event => {
         let label = 'Connecting to ChatGPT…';
         progress(prefix + label);
         return subscription.generate(request, (phase, modelId) => {
+          if (phase === 'photoReceived') photoReceipt = request.stage === 'plan' ? 'planning' : 'building';
           label = {
             waiting: 'Waiting for ChatGPT to respond…',
             reasoning: 'ChatGPT is reasoning through your request…',
@@ -1148,6 +1201,7 @@ $('design-form').addEventListener('submit', event => {
       });
       const reply = { role: 'assistant', text: result.reply.reply, choices: result.reply.choices };
       if (result.repaired) reply.text += '\n\nPrintLab corrected the geometry after the first check.';
+      if (photoReceipt) reply.photoReceipt = photoReceipt;
       if (result.modelId) reply.model = result.modelId;
       if (planningModel) reply.planningModel = planningModel;
       if (result.issues) reply.issues = result.issues;

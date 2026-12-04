@@ -14,7 +14,7 @@ const shapes = {
   sweep: { radius: number, points: { type: 'array', items: vector } },
   text: { text, fontSize: number, depth: number },
 };
-const definitions = Object.entries(shapes).map(([kind, attributes]) => {
+function definition(kind, attributes) {
   const properties = {
     kind: { type: 'string', enum: [kind] },
     label: text, action: { type: 'string', enum: ['add', 'cut'] },
@@ -22,7 +22,12 @@ const definitions = Object.entries(shapes).map(([kind, attributes]) => {
     position: vector, rotation: vector, ...attributes,
   };
   return { type: 'object', additionalProperties: false, required: Object.keys(properties), properties };
-});
+}
+const memberDefinitions = Object.entries(shapes).map(([kind, attributes]) => definition(kind, attributes));
+const assemblyMembers = { type: 'array', items: { anyOf: memberDefinitions } };
+const definitions = [...memberDefinitions, definition('assemblyPattern', {
+  members: assemblyMembers, count: number, pitch: number, lengthScale: number,
+})];
 const properties = {
   engine: { type: 'string', enum: ['cadquery'] }, layout: { type: 'string', enum: ['single', 'plate'] }, name: text, summary: text, needsReview: { type: 'boolean' },
   assumptions: { type: 'array', items: text },
@@ -34,10 +39,13 @@ const editFields = {
   operationIndex: { type: 'integer' },
   operation: { anyOf: definitions },
 };
+const nullableNumber = { anyOf: [number, { type: 'null' }] };
 const editTypes = [
   { action: { type: 'string', enum: ['append'] }, operation: editFields.operation },
   { action: { type: 'string', enum: ['replace'] }, ...editFields },
   { action: { type: 'string', enum: ['remove'] }, operationIndex: editFields.operationIndex },
+  { action: { type: 'string', enum: ['setAssembly'] }, operationIndex: editFields.operationIndex,
+    count: nullableNumber, pitch: nullableNumber, lengthScale: nullableNumber },
 ];
 const patchProperties = {
   engine: { type: 'string', enum: ['cad-patch'] },
@@ -59,17 +67,25 @@ export function applyCadPatch(base, patch) {
       typeof patch.needsReview !== 'boolean') throw new Error('The CAD revision did not contain usable edits.');
   const replacements = new Map();
   const appended = [];
-  for (const { action, operationIndex, operation } of patch.edits) {
+  for (const { action, operationIndex, operation, count, pitch, lengthScale } of patch.edits) {
     if (action === 'append' && operation) {
       appended.push(operation);
       continue;
     }
     const validTarget = Number.isInteger(operationIndex) && operationIndex > 0 &&
       operationIndex <= base.operations.length && !replacements.has(operationIndex);
-    if (!validTarget || !(action === 'remove' || action === 'replace' && operation)) {
+    if (!validTarget || !(action === 'remove' || action === 'replace' && operation || action === 'setAssembly')) {
       throw new Error('The CAD revision has an invalid or duplicate operation number.');
     }
-    replacements.set(operationIndex, action === 'remove' ? null : operation);
+    if (action === 'setAssembly') {
+      const source = base.operations[operationIndex - 1];
+      if (source.kind !== 'assemblyPattern' || [count, pitch, lengthScale].every(value => value == null)) {
+        throw new Error('Choose a repeated assembly and provide at least one new parameter.');
+      }
+      replacements.set(operationIndex, {
+        ...source, count: count ?? source.count, pitch: pitch ?? source.pitch, lengthScale: lengthScale ?? source.lengthScale,
+      });
+    } else replacements.set(operationIndex, action === 'remove' ? null : operation);
   }
   const operations = base.operations.flatMap((operation, index) => {
     const replacement = replacements.get(index + 1);
@@ -85,7 +101,7 @@ export function applyCadPatch(base, patch) {
   });
 }
 
-export const cadInstructions = `For patterns, a real helix, or a smoothly curved hook, use the CAD design variant (engine cadquery). You may combine its operations in order. Position and Euler rotation apply to each operation after creation. A box is centered in XYZ. Use linearPattern for repeated box-shaped ribs, treads, teeth along a rack, or rectangular cuts. Supply the box size, the count, and a step vector in local millimeters. The row starts at the origin before placement. Boxes in a row must have a visible gap, and each add must intersect the part. Use separate rows for separate sides. Prefer a pattern over listing many identical shapes. Cylinders and cones are centered on XY and start at Z=0. A sphere is centered at the origin. A thread starts at Z=0, runs along +Z, and adds a continuous helical ridge only (no core); add a cylinder of rootRadius first, with enough axial length to cover the thread, and overlap it with the ridge. The compiler determines the ridge profile from pitch. A sweep follows 2–12 XYZ points through a smooth spline with a circular section of the specified radius. Add an overlap where the sweep meets the rest of the part. Supply complete operations with stable labels across revisions. On engraved or raised lettering, use one text operation per line with the requested spelling and capitalization. Text uses a bold Latin font, is centered in local XY, and extrudes from z=0 to depth along local +Z before rotation and placement. Use fontSize 4–12 mm for typical printed labels and depth with at least 0.3 mm of overlap into the part. For a curved body, add an integrated flat plaque that overlaps the body and supports every glyph; use the plaque’s flat face for the inscription. Do not make separate strokes or flyaway glyphs and do not mark requested text optional. Say that the letters are on a flat plaque when applicable. Use layout "plate" only when the user explicitly wants multiple separate pieces, up to eight. Place individual pieces side by side with gaps and their bottoms on the same plane. Each raised detail must overlap its own base by a visible amount and protrude beyond its surface. Each cut must cross material and leave some of the body intact. For a flat underside, start the body on that plane where practical. If a trimming box is needed, put the entire box below the desired plane with its top face at that plane. Avoid repeating a previous cut. Prefer a few bold details per piece for a first pass. Avoid exact tangency. For rounded organic bodies, put decorative eyes or bumps well into a stable rounded head, away from joins, sweep end caps, or seams. In a digital prototype, mark only small, nonessential decorative additions as optional (for example eyes or texture). Mark all bases, structural features, mounting details, cuts, and features explicitly requested by the user as optional false. The CAD compiler may leave out an optional feature that cannot join the body. Use distinct operation labels and build each piece with its own base operations first. Use the standard design variant for elementary shapes. Preserve the current engine on revisions unless geometry requires an upgrade.`;
+export const cadInstructions = `For patterns, a real helix, or a smoothly curved hook, use the CAD design variant (engine cadquery). You may combine its operations in order. Position and Euler rotation apply to each operation after creation. A box is centered in XYZ. Use assemblyPattern to repeat an entire multi-feature unit, such as a train car. List its local additions and cuts once in members, with an added base first. Units repeat along local X starting at zero. Pitch is their center-to-center distance in millimeters. A lengthScale of 1 is unchanged; change it to scale geometry along local X across every copy. For a connected train, add a spine or connecting geometry before the assembly and ensure each unit overlaps it; adjust it separately when needed. Use setAssembly to update count, pitch or lengthScale without rewriting members; set unrelated fields to null. Use linearPattern for repeated box-shaped ribs, treads, teeth along a rack, or rectangular cuts. Supply the box size, the count, and a step vector in local millimeters. The row starts at the origin before placement. Boxes in a row must have a visible gap, and each add must intersect the part. Use separate rows for separate sides. Prefer a pattern over listing many identical shapes. Cylinders and cones are centered on XY and start at Z=0. A sphere is centered at the origin. A thread starts at Z=0, runs along +Z, and adds a continuous helical ridge only (no core); add a cylinder of rootRadius first, with enough axial length to cover the thread, and overlap it with the ridge. The compiler determines the ridge profile from pitch. A sweep follows 2–12 XYZ points through a smooth spline with a circular section of the specified radius. Add an overlap where the sweep meets the rest of the part. Supply complete operations with stable labels across revisions. On engraved or raised lettering, use one text operation per line with the requested spelling and capitalization. Text uses a bold Latin font, is centered in local XY, and extrudes from z=0 to depth along local +Z before rotation and placement. Use fontSize 4–12 mm for typical printed labels and depth with at least 0.3 mm of overlap into the part. For a curved body, add an integrated flat plaque that overlaps the body and supports every glyph; use the plaque’s flat face for the inscription. Do not make separate strokes or flyaway glyphs and do not mark requested text optional. Say that the letters are on a flat plaque when applicable. Use layout "plate" only when the user explicitly wants multiple separate pieces, up to eight. Place individual pieces side by side with gaps and their bottoms on the same plane. Each raised detail must overlap its own base by a visible amount and protrude beyond its surface. Each cut must cross material and leave some of the body intact. For a flat underside, start the body on that plane where practical. If a trimming box is needed, put the entire box below the desired plane with its top face at that plane. Avoid repeating a previous cut. Prefer a few bold details per piece for a first pass. Avoid exact tangency. For rounded organic bodies, put decorative eyes or bumps well into a stable rounded head, away from joins, sweep end caps, or seams. In a digital prototype, mark only small, nonessential decorative additions as optional (for example eyes or texture). Mark all bases, structural features, mounting details, cuts, and features explicitly requested by the user as optional false. The CAD compiler may leave out an optional feature that cannot join the body. Use distinct operation labels and build each piece with its own base operations first. Use the standard design variant for elementary shapes. Preserve the current engine on revisions unless geometry requires an upgrade.`;
 
 const invalid = () => { throw new Error('The CAD design contains unsupported operations or dimensions.'); };
 const bounded = (value, min, max, field) => {
@@ -109,16 +125,36 @@ export function validateCadDesign(value) {
       !Array.isArray(value.assumptions) ||
       value.assumptions.length > 10 || typeof value.needsReview !== 'boolean') invalid();
   let characterCount = 0;
-  const operations = value.operations.map((operation, index) => {
+  let repeatedWork = 0;
+  function validateOperation(operation, index, allowAssembly) {
     const { kind, action } = operation ?? {};
     try {
-      if (!Object.hasOwn(shapes, kind) || !['add', 'cut'].includes(action) || (!index && action !== 'add')) invalid();
+      const assembly = kind === 'assemblyPattern' && allowAssembly;
+      if ((!assembly && !Object.hasOwn(shapes, kind)) || !['add', 'cut'].includes(action) || (!index && action !== 'add')) invalid();
       const result = {
         kind, action, label: words(operation.label, 70),
         position: coordinates(operation.position, -500, 500, 'position'),
         rotation: coordinates(operation.rotation, -360, 360, 'rotation'),
         ...(index > 0 && action === 'add' && operation.optional === true && { optional: true }),
       };
+      if (assembly) {
+        if (action !== 'add' || !Array.isArray(operation.members) || operation.members.length < 1 || operation.members.length > 24) {
+          throw new Error('An assembly needs 1–24 member operations and must be added.');
+        }
+        result.count = bounded(operation.count, 2, 12, 'count');
+        result.pitch = bounded(operation.pitch, 0.2, 500, 'pitch');
+        result.lengthScale = bounded(operation.lengthScale, 0.25, 4, 'lengthScale');
+        if (!Number.isInteger(result.count) || result.pitch * (result.count - 1) >= 500) {
+          throw new Error('Use a whole number of copies and keep their spacing within the 500 mm envelope.');
+        }
+        delete result.optional;
+        const charactersBefore = characterCount;
+        result.members = operation.members.map((member, memberIndex) => validateOperation(member, memberIndex, false));
+        characterCount += (characterCount - charactersBefore) * (result.count - 1);
+        repeatedWork += result.count * result.members.reduce((sum, member) => sum + (member.kind === 'linearPattern' ? member.count : 1), 0);
+        if (repeatedWork > 600 || characterCount > 120) throw new Error('Reduce the total number of repeated features or letters.');
+        return result;
+      }
       for (const [key, schema] of Object.entries(shapes[kind])) {
         if (schema.type === 'number') result[key] = bounded(operation[key], key === 'tipRadius' ? 0 : 0.2, 500, key);
       }
@@ -157,10 +193,11 @@ export function validateCadDesign(value) {
       }
       return result;
     } catch (error) {
-      const label = typeof operation.label === 'string' ? operation.label.trim().slice(0, 70) : '';
-      throw new Error(`Operation ${index + 1}${label ? ' “' + label + '”' : ''} (${Object.hasOwn(shapes, kind) ? kind : 'unsupported type'}): ${error.message}`);
+      const label = typeof operation?.label === 'string' ? operation.label.trim().slice(0, 70) : '';
+      throw new Error(`Operation ${index + 1}${label ? ' “' + label + '”' : ''} (${kind === 'assemblyPattern' || Object.hasOwn(shapes, kind) ? kind : 'unsupported type'}): ${error.message}`);
     }
-  });
+  }
+  const operations = value.operations.map((operation, index) => validateOperation(operation, index, true));
   const assumptions = value.assumptions.map(item => words(item, 240));
   return {
     engine: 'cadquery', ...(value.layout && { layout }), name: words(value.name, 80), summary: words(value.summary, 650),

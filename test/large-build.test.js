@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { birthdayMug, detailed, patterned } from '../e2e/detailed-fixtures.mjs';
 import { saveChat, startBuild } from '../subscription/workspace.js';
-import { expandChat } from '../subscription/version-store.js';
+import { expandChat, readVersionDesign, versionPath } from '../subscription/version-store.js';
 import { finishChatTurn, validateDesign } from '../src/spec.js';
 import { buildCadPreview } from '../src/cad-preview.js';
 
@@ -78,4 +78,21 @@ test('CAD lettering preserves literal words and rejects unsupported or excessive
   assert.throws(() => validateDesign(invalid('Happy 🎉')), /one line/);
   assert.throws(() => validateDesign(invalid('x'.repeat(49))), /Operation 2/);
   assert.equal(validateDesign(invalid('Happy birthday')).operations[1].optional, undefined);
+});
+
+test('missing current CAD versions can be recovered from the private legacy store', async () => {
+  const ref = 'a'.repeat(64);
+  const legacyReads = [];
+  const primary = { read: async () => null };
+  const legacy = { read: async path => {
+    legacyReads.push(path);
+    return path === versionPath(ref) ? { data: patterned } : null;
+  } };
+  const chat = { versions: [{ ref, parent: -1 }] };
+  assert.deepEqual((await expandChat(primary, chat, legacy)).versions, [{ parent: -1, design: patterned }]);
+  assert.deepEqual(legacyReads, [versionPath(ref)]);
+  await assert.rejects(readVersionDesign(primary, 'b'.repeat(64), legacy), { code: 'missing_version' });
+  const current = { read: async () => ({ data: detailed }) };
+  assert.deepEqual(await readVersionDesign(current, ref, legacy), detailed);
+  assert.equal(legacyReads.length, 2);
 });

@@ -297,6 +297,7 @@ export class Codex {
         threadId, input, outputSchema, effort,
       });
       expected = started.turn.id;
+      if (input.some(item => item.type === 'localImage')) onProgress?.('photoReceived');
       if (completions.has(expected)) settle(null, completions.get(expected));
       const final = await completed;
       if (final.status !== 'completed') throw codexFailure(final.error);

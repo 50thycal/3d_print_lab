@@ -7,11 +7,12 @@ import { tmpdir } from 'node:os';
 import { extname, join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
-import { birthdayMug, detailed, patterned, largeRevision } from './detailed-fixtures.mjs';
+import { birthdayMug, detailed, patterned, largeRevision, train, trainRevision } from './detailed-fixtures.mjs';
 import { handleWorkspace } from '../api/workspace.js';
 import { processBuild } from '../subscription/workspace.js';
 import { handleSubscriptionHttp } from '../api/subscription.js';
 import { finishChatTurn } from '../src/spec.js';
+import { applyCadPatch } from '../src/cad-spec.js';
 
 const run = promisify(execFile);
 const secret = 'printlab-e2e-local-owner-secret';
@@ -92,6 +93,7 @@ async function fakeModel(action, input, progress) {
     requests.push(input);
     if (input.description === 'Background base') assert.match(input.image, /^data:image\/jpeg;base64,/);
     progress('model', 'test-background');
+    if (input.image) progress('photoReceived');
     if (input.stage === 'plan') return { status: 200, payload: { plan: 'Preserve the base and add engraved details.', components: ['Body', 'Tail'], model: 'test-planner' } };
     let design = patterned;
     if (input.description === 'Background revision') {
@@ -319,6 +321,7 @@ try {
   const second = await openCleanInstall();
   assert.equal(await second.tab.locator('#chat-messages .user p').filter({ hasText: 'Background base' }).count(), 1);
   await second.tab.waitForFunction(name => document.getElementById('preview-name').textContent === name, patterned.name);
+  await second.tab.getByText('Photo received by the builder', { exact: true }).waitFor();
   await queueAndClose(second, 'Background revision');
   const third = await openCleanInstall();
   await view(third.tab, 'preview');
@@ -455,6 +458,37 @@ try {
   console.log('PASS: CAD patch, independent versions, portable backup, and valid export without a browser preview.');
   assert.equal([...records.values()].some(row => row.data.phase === 'finished' && row.data.input), false);
   console.log('PASS: background builds finished with the browser closed, a clean install restored both model versions, and STEP downloaded separately.');
+
+  const originalTrain = await compile(train);
+  assert.equal(originalTrain.status, 200, originalTrain.payload.error);
+  assert.equal(originalTrain.payload.solidCount, 1);
+  const longerTrain = await compile(applyCadPatch(train, trainRevision));
+  assert.equal(longerTrain.status, 200, longerTrain.payload.error);
+  assert.equal(longerTrain.payload.solidCount, 1);
+  assert.ok(Math.abs(originalTrain.payload.dimensions[0] - 196) < 0.01);
+  assert.ok(Math.abs(longerTrain.payload.dimensions[0] - 227.2) < 0.01);
+  const overlappingTrain = await compile(applyCadPatch(train, {
+    ...trainRevision, edits: [{ ...trainRevision.edits[0], pitch: 40 }],
+  }));
+  assert.equal(overlappingTrain.status, 422);
+  assert.match(overlappingTrain.payload.error, /gap/i);
+  console.log('PASS: all five complex cars lengthen together, stay connected and reject overlapping copies.');
+  const assemblyBrowser = await openCleanInstall();
+  await assemblyBrowser.tab.locator('#new-design').click();
+  await assemblyBrowser.tab.locator('#attach-tools').click();
+  await assemblyBrowser.tab.locator('#model-file').setInputFiles({
+    name: 'train.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(train)),
+  });
+  await assemblyBrowser.tab.waitForFunction(() => document.getElementById('preview-name').textContent === 'Test train');
+  await assemblyBrowser.tab.locator('#features > summary').click();
+  await assemblyBrowser.tab.getByText('Cars', { exact: true }).click();
+  await assemblyBrowser.tab.getByLabel('Pitch (mm)', { exact: true }).fill('46');
+  await assemblyBrowser.tab.getByLabel('Length scale', { exact: true }).fill('1.2');
+  await assemblyBrowser.tab.getByRole('button', { name: 'Apply to all copies' }).click();
+  await assemblyBrowser.tab.waitForFunction(() => document.getElementById('version-select').value === '1');
+  assert.equal(await assemblyBrowser.tab.locator('#version-select option').count(), 2);
+  console.log('PASS: editing a shared assembly in the mobile preview creates a separate model version.');
+
 
   const lettering = await compile(birthdayMug);
   assert.equal(lettering.status, 200);

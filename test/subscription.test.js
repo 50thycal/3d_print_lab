@@ -121,7 +121,7 @@ createInterface({ input: process.stdin }).on('line', line => {
       image: 'data:image/png;base64,aW1hZ2U=', previous: null, photoGrid: true,
       conversation: [{ role: 'user', text: 'A shelf bracket' }, { role: 'assistant', text: clarification[1].reply }],
     }, (phase, model) => phases.push(model ?? phase));
-    assert.deepEqual(phases, ['photo-model', 'alternate-model', 'reasoning', 'replying']);
+    assert.deepEqual(phases, ['photo-model', 'alternate-model', 'reasoning', 'replying', 'photoReceived']);
     assert.equal(result[0], 200);
     assert.equal(result[1].reply, 'I made the bracket.');
     assert.equal(result[1].model, 'alternate-model');

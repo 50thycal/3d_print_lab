@@ -49,3 +49,23 @@ export const birthdayMug = {
     mugOperation('text', 'Inscription line two', 'add', [0, -40.5, 35], { text: 'happy birthday', fontSize: 7, depth: 1.2 }, [90, 0, 0]),
   ],
 };
+
+export const train = {
+  ...common, name: 'Test train',
+  operations: [
+    mugOperation('box', 'Spine', 'add', [87.5, 0, 3], { size: vector(175, 6, 4) }),
+    mugOperation('assemblyPattern', 'Cars', 'add', [0, 0, 0], {
+      count: 5, pitch: 40, lengthScale: 1,
+      members: [
+        mugOperation('box', 'Car body', 'add', [0, 0, 10], { size: vector(36, 16, 12) }),
+        mugOperation('box', 'Roof', 'add', [0, 0, 16], { size: vector(34, 15, 4) }),
+        mugOperation('box', 'Windows', 'cut', [0, 0, 12], { size: vector(17, 19, 3) }),
+        mugOperation('cylinder', 'Roof vent', 'add', [8, 0, 17], { radius: 3, height: 3 }),
+      ],
+    }),
+  ],
+};
+export const trainRevision = {
+  engine: 'cad-patch', layout: null, summary: 'Longer cars.', needsReview: false, assumptions: [],
+  edits: [{ action: 'setAssembly', operationIndex: 2, pitch: 46, lengthScale: 1.2, count: null }],
+};

@@ -35,14 +35,14 @@ export async function saveChat(store, chat) {
     current?.pending || current?.updated > chat.updated ? current : { ...compact, ...(current?.lastJob && { lastJob: current.lastJob }), ...(current?.buildError && { buildError: current.buildError }) });
 }
 
-export async function startBuild(store, enqueue, body) {
+export async function startBuild(store, enqueue, body, legacyStore) {
   const chat = await compactChat(store, readWorkspaceChat(body.chat));
   const id = body.id;
   if (!isId(id)) throw new Error('Invalid build ID.');
   const version = chat.versions[chat.selected];
   let previous = body.input?.previous;
   if (version?.ref) {
-    try { previous = await readVersionDesign(store, version.ref); }
+    try { previous = await readVersionDesign(store, version.ref, legacyStore); }
     catch (error) {
       if (error.code !== 'missing_version') throw error;
       throw new Error('This chat has an unavailable model version selected. Choose another version or start a new project.');
@@ -74,7 +74,7 @@ export async function startBuild(store, enqueue, body) {
     if (current?.pending) throw new Error('This chat already has a build in progress.');
     if (current?.updated > chat.updated) throw new Error('This chat changed on another device. Reopen it and try again.');
     const messages = [...chat.messages, userMessage(input, id)];
-    return { ...chat, messages, pending: { id, phase: planning ? 'plan' : 'build', planned: Boolean(planning), started: Date.now() } };
+    return { ...chat, messages, pending: { id, phase: planning ? 'plan' : 'build', planned: Boolean(planning), ...(input.image && { photoReceipt: 'waiting' }), started: Date.now() } };
   });
   if (stored.lastJob !== id) await enqueue(id, existing?.data.phase ?? (planning ? 'plan' : 'build'), attemptOf(stored.pending));
   return stored;
@@ -117,7 +117,7 @@ export async function recoverBuild(store, enqueue, chat, now = Date.now()) {
     if (!canResume || attemptOf(current.pending)) {
       return clearPending(current, 'The background build stalled. Your draft is ready to retry.', now);
     }
-    return { ...current, pending: { id, phase: job.phase, planned: current.pending.planned, attempt: 1, started: now, label: 'Restarting the stalled build' } };
+    return { ...current, pending: { id, phase: job.phase, planned: current.pending.planned, photoReceipt: job.photoReceipt ?? current.pending.photoReceipt, attempt: 1, started: now, label: 'Restarting the stalled build' } };
   });
   if (updated?.pending?.id === id && attemptOf(updated.pending) === 1 && updated.pending.started === now) {
     try {
@@ -141,6 +141,7 @@ function buildMessages(input, result) {
   const response = { role: 'assistant', text: result.reply.reply, choices: result.reply.choices };
   if (result.model) response.model = result.model;
   if (result.planningModel) response.planningModel = result.planningModel;
+  if (result.photoReceipt) response.photoReceipt = result.photoReceipt;
   if (result.issues?.length) response.issues = result.issues;
   return [turn, response];
 }
@@ -162,22 +163,26 @@ export async function processBuild({ id, phase, attempt = 0 } = {}, { store, enq
     return;
   }
 
+  let photoReceipt = job.photoReceipt ?? (job.hasPhoto ? 'waiting' : undefined);
   const report = async (label, model, stage = phase, progressOnly = false, components = job.components) => updateRecord(store, chatKey, chat => {
     if (!sameTask(chat, id, attempt) || progressOnly && chat.pending.phase !== phase) return chat;
     const pending = chat.pending;
     const sameStage = stage === pending.phase;
     const modelId = model ?? (sameStage ? pending.model : undefined);
-    if (sameStage && pending.started && pending.label === label && pending.model === modelId && JSON.stringify(pending.components) === JSON.stringify(components)) return chat;
-    return { ...chat, pending: { ...pending, phase: stage, label, model: modelId, components: components ?? pending.components, started: sameStage ? pending.started ?? Date.now() : Date.now() } };
+    if (sameStage && pending.started && pending.label === label && pending.model === modelId && pending.photoReceipt === photoReceipt && JSON.stringify(pending.components) === JSON.stringify(components)) return chat;
+    return { ...chat, pending: { ...pending, phase: stage, label, model: modelId, photoReceipt, components: components ?? pending.components, started: sameStage ? pending.started ?? Date.now() : Date.now() } };
   });
   await report(stageNames[phase]);
   let activity = Promise.resolve();
   let model;
+  let currentLabel = stageNames[phase];
   const progress = (event, name) => {
     if (event === 'model') model = readModelId(name);
     const label = { reasoning: 'Reasoning through the design', replying: 'Preparing the CAD response' }[event];
-    if (!label && event !== 'model') return;
-    activity = activity.then(() => report(label ?? stageNames[phase], model, phase, true)).catch(() => {});
+    if (event === 'photoReceived' && job.hasPhoto) photoReceipt = phase === 'plan' ? 'planning' : 'building';
+    else if (event !== 'model' && !label) return;
+    if (label) currentLabel = label;
+    activity = activity.then(() => report(currentLabel, model, phase, true)).catch(() => {});
   };
 
   const log = (status, detail = {}) => console.info(JSON.stringify({
@@ -185,7 +190,7 @@ export async function processBuild({ id, phase, attempt = 0 } = {}, { store, enq
   }));
   const next = async (nextPhase, fields) => {
     if (!sameTask((await store.read(chatKey))?.data, id, attempt)) return;
-    const updated = { ...job, ...fields, phase: nextPhase };
+    const updated = { ...job, ...fields, photoReceipt, phase: nextPhase };
     if (phase === 'plan') delete updated.planning;
     // Persist the stage result before publishing the next step. Redelivery can republish it.
     if (!await store.write(path, updated, record.etag)) {
@@ -208,7 +213,7 @@ export async function processBuild({ id, phase, attempt = 0 } = {}, { store, enq
       if (!sameTask(chat, id, attempt)) return chat;
       const output = { ...chat, versions: [...compact.versions], updated: Math.max(Date.now(), chat.updated + 1), lastJob: id, draft: issues?.length ? chat.draft || job.input.description : '' };
       delete output.pending;
-      const [turn, response] = buildMessages({ ...job.input, image: job.hasPhoto || job.input.image }, { reply, issues, model: readModelId(model ?? job.model), planningModel: job.planningModel });
+      const [turn, response] = buildMessages({ ...job.input, image: job.hasPhoto || job.input.image }, { reply, issues, model: readModelId(model ?? job.model), planningModel: job.planningModel, photoReceipt });
       if (candidate) {
         const selected = output.versions[output.selected];
         if (selected?.ref === versionRecord.ref) {
@@ -243,7 +248,10 @@ export async function processBuild({ id, phase, attempt = 0 } = {}, { store, enq
   const withPhoto = async input => {
     if (!job.hasPhoto) return input;
     const { data } = await store.read(photoPath(id), { immutable: true }) ?? {};
-    if (!data?.image) throw Object.assign(new Error('The reference photo is unavailable. Attach it again and retry.'), { code: 'photo_unavailable' });
+    if (!data?.image) {
+      photoReceipt = 'unavailable';
+      throw Object.assign(new Error('The reference photo is unavailable. Attach it again and retry.'), { code: 'photo_unavailable' });
+    }
     return { ...input, image: data.image };
   };
   if (phase === 'plan') {

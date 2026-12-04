@@ -22,6 +22,20 @@ def make_shape(op):
         return cq.Compound.makeCompound([
             box.translate(tuple(component * index for component in step)) for index in range(op["count"])
         ])
+    if kind == "assemblyPattern":
+        unit = None
+        for index, member in enumerate(op["members"]):
+            label = f'Assembly member {index + 1} “{member["label"]}”'
+            unit, _ = add_to_model(unit, member, label)
+        if len(unit.Solids()) != 1:
+            raise ValueError("Each repeated unit must form one connected solid.")
+        scale = op["lengthScale"]
+        if scale != 1:
+            unit = unit.transformGeometry(cq.Matrix([[scale, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0]]))
+        pitch = op["pitch"]
+        if unit.BoundingBox(tolerance=0).xlen + 0.01 > pitch:
+            raise ValueError("Assembly pitch must leave a gap between neighboring copies.")
+        return cq.Compound.makeCompound([unit.translate((index * pitch, 0, 0)) for index in range(op["count"])])
     if kind == "cylinder":
         return cq.Solid.makeCylinder(op["radius"], op["height"])
     if kind == "cone":
@@ -60,6 +74,10 @@ def place(op, label):
         return shape.translate(xyz(op["position"]))
     except FileNotFoundError:
         raise
+    except ValueError as error:
+        if op["kind"] == "assemblyPattern":
+            raise ValueError(f"{label}: {error}") from None
+        raise ValueError(f"{label} could not form geometry. Check its dimensions and placement.") from None
     except Exception:
         hint = "Use a gentler curve or smaller profile radius." if op["kind"] == "sweep" else "Check its dimensions and placement."
         raise ValueError(f"{label} could not form geometry. {hint}") from None
@@ -99,6 +117,24 @@ def apply_operation(before, shape, cut, label, connected_detail):
     raise ValueError(f"{label} could not join cleanly. Move it away from a tangent edge and increase overlap.")
 
 
+def add_to_model(before, op, label, optional=False):
+    cut = op["action"] == "cut"
+    shape = place(op, label)
+    if op["kind"] == "text":
+        if before is None:
+            raise ValueError(f"{label} requires a base with a flat face, such as a plaque.")
+        for glyph in shape.Solids():
+            volume = glyph.Volume()
+            try:
+                overlap = glyph.intersect(before).Volume()
+            except Exception:
+                raise ValueError(f"{label} could not intersect the base. Check lettering depth and placement.") from None
+            if overlap <= 0.00001 or (not cut and volume - overlap <= 0.00001):
+                raise ValueError(f"{label} requires every letter to overlap the flat base and raised letters to protrude.")
+    result = apply_operation(before, shape, cut, label, optional)
+    return result, shape
+
+
 def build(design, selection=None):
     result = None
     selected = None
@@ -109,19 +145,7 @@ def build(design, selection=None):
         cut = op["action"] == "cut"
         optional = bool(before is not None and design.get("concept") and not cut and op.get("optional"))
         try:
-            shape = place(op, label)
-            if op["kind"] == "text":
-                if before is None:
-                    raise ValueError(f"{label} requires a base with a flat face, such as a plaque.")
-                for glyph in shape.Solids():
-                    volume = glyph.Volume()
-                    try:
-                        overlap = glyph.intersect(before).Volume()
-                    except Exception:
-                        raise ValueError(f"{label} could not intersect the base. Check lettering depth and placement.") from None
-                    if overlap <= 0.00001 or (not cut and volume - overlap <= 0.00001):
-                        raise ValueError(f"{label} requires every letter to overlap the flat base and raised letters to protrude.")
-            result = apply_operation(before, shape, cut, label, optional)
+            result, shape = add_to_model(before, op, label, optional)
         except ValueError:
             if not optional or index == selection:
                 raise

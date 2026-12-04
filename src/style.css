@@ -291,7 +291,7 @@ dialog p { color: var(--muted); font-size: 14px; line-height: 1.45; margin: 12px
 .build-progress span { min-width: 18ch; text-align: right; }
 .build-card .link-button { min-height: 44px; flex-shrink: 0; }
 .build-card .status { margin: 0; }
-.build-card.building .status { height: 3lh; overflow: auto; }
+.build-card.building .status:not(#build-photo-receipt) { height: 3lh; overflow: auto; }
 .build-focus { color: #394b31; font-size: 14px; line-height: 1.45; }
 .build-card.building .build-focus { height: 2lh; overflow: auto; overflow-wrap: anywhere; }
 #save-status { margin: 10px 0 0; }

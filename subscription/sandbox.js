@@ -42,6 +42,19 @@ async function atStage(stage, callback) {
 
 export async function sandboxRequest(action, input, onProgress) {
   const deadline = AbortSignal.timeout(action === 'generate' ? 225_000 : 65_000);
+  let photoReported = false;
+  const report = (phase, model) => {
+    if (phase === 'photoReceived') {
+      if (photoReported) return;
+      photoReported = true;
+    }
+    onProgress?.(phase, model);
+  };
+  const readResponse = bytes => {
+    const result = JSON.parse(bytes.toString('utf8'));
+    if (result.photoReceived === true) report('photoReceived');
+    return result;
+  };
   if (action === 'generate') onProgress?.('connecting');
   const files = await atStage('read-source', sources);
   const sandbox = await atStage('open-sandbox', () => Sandbox.getOrCreate({
@@ -84,8 +97,8 @@ export async function sandboxRequest(action, input, onProgress) {
         let event;
         try { event = JSON.parse(line); }
         catch { event = { phase: line }; }
-        if (['model', 'reasoning', 'replying'].includes(event?.phase)) {
-          onProgress(event.phase, readModelId(event.model));
+        if (['model', 'reasoning', 'replying', 'photoReceived'].includes(event?.phase)) {
+          report(event.phase, readModelId(event.model));
         }
       }
     })().catch(() => { /* Generation can still succeed if log streaming fails. */ });
@@ -93,12 +106,12 @@ export async function sandboxRequest(action, input, onProgress) {
     if (call.exitCode !== 0) throw new Error('The ChatGPT worker did not respond.');
     const result = await sandbox.readFileToBuffer({ path: responsePath }, { signal: deadline });
     if (!result) throw new Error('No response from the ChatGPT worker.');
-    return JSON.parse(result.toString('utf8'));
+    return readResponse(result);
   } catch (error) {
     if (action === 'generate' && deadline.aborted) {
       // The sandbox may have saved its response before the command monitor lost contact.
       const saved = await sandbox.readFileToBuffer({ path: responsePath }, { signal: AbortSignal.timeout(5000) }).catch(() => null);
-      try { if (saved) return JSON.parse(saved.toString('utf8')); }
+      try { if (saved) return readResponse(saved); }
       catch { /* A partial response cannot be used. */ }
       return { status: 504, payload: { code: 'model_timeout', error: 'The ChatGPT worker did not return before its deadline.' } };
     }

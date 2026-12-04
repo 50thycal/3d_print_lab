@@ -4,17 +4,17 @@ import { compactChat, expandChat, isVersionId, readVersionDesign, saveVersion } 
 import { foldersFrom, folderName } from '../src/folders.js';
 import { updateRecord } from '../subscription/private-store.js';
 import { ownerSession } from '../subscription/access.js';
-import { workspaceStore, usingSandboxStorage } from '../subscription/workspace-store.js';
+import { legacyVersionStore, workspaceStore, usingSandboxStorage } from '../subscription/workspace-store.js';
 import { enqueueBuild } from '../subscription/queue.js';
 import { chatPath, isId, readWorkspaceChat, saveChat, startBuild, resumeBuild, recoverBuild, stopBuild } from '../subscription/workspace.js';
 
 export async function handleWorkspace(request, response, {
-  store = workspaceStore, enqueue = enqueueBuild,
+  store = workspaceStore, enqueue = enqueueBuild, legacyStore = legacyVersionStore,
   secret = process.env.PRINTLAB_OWNER_CODE,
 } = {}) {
   response.setHeader('Cache-Control', 'private, no-store');
   const references = request.headers['x-printlab-versions'] === 'refs';
-  const clientChat = async chat => references ? compactChat(store, chat) : expandChat(store, chat);
+  const clientChat = async chat => references ? compactChat(store, chat) : expandChat(store, chat, legacyStore);
   const json = (status, data) => response.status(status).json(data);
   if (!secret || secret.length < 24 || !ownerSession(request.headers.cookie, secret, Math.floor(Date.now() / 1000))) return json(401, { error: 'Sign in to your PrintLab workspace first.' });
   if (!store) return json(503, { error: 'Cloud history is unavailable.' });
@@ -37,7 +37,7 @@ export async function handleWorkspace(request, response, {
       const version = params.get('version');
       if (version) {
         if (!isVersionId(version)) return json(400, { error: 'Invalid model version.' });
-        return json(200, { design: await readVersionDesign(store, version) });
+        return json(200, { design: await readVersionDesign(store, version, legacyStore) });
       }
       const id = params.get('id');
       if (id) {
@@ -67,7 +67,7 @@ export async function handleWorkspace(request, response, {
     if (action === 'save') return json(200, { chat: await clientChat(await saveChat(store, readWorkspaceChat(request.body.chat))) });
     if (action === 'stop') return json(200, { chat: await clientChat(await stopBuild(store, request.body.chatId, request.body.id)) });
     if (action === 'resume') return json(200, { chat: await clientChat(await resumeBuild(store, enqueue, request.body.chatId, request.body.id)) });
-    if (action === 'start') return json(202, { chat: await clientChat(await startBuild(store, enqueue, request.body)) });
+    if (action === 'start') return json(202, { chat: await clientChat(await startBuild(store, enqueue, request.body, legacyStore)) });
     return json(400, { error: 'Unknown workspace action.' });
   } catch (error) {
     if (response.headersSent) return response.destroy(error);

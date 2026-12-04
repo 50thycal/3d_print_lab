@@ -90,10 +90,12 @@ function call(payload) {
     }, async res => {
       try {
         if (res.headers['content-type'] === 'application/x-ndjson') {
+          let photoReceived = false;
           for await (const line of createInterface({ input: res })) {
             const event = JSON.parse(line);
-            if (['model', 'reasoning', 'replying'].includes(event.phase)) console.log(JSON.stringify({ phase: event.phase, model: event.model }));
-            if (event.result) return resolve(event.result);
+            if (['model', 'reasoning', 'replying', 'photoReceived'].includes(event.phase)) console.log(JSON.stringify({ phase: event.phase, model: event.model }));
+            photoReceived ||= event.phase === 'photoReceived';
+            if (event.result) return resolve({ ...event.result, ...(photoReceived && { photoReceived }) });
           }
           return reject(new Error('Worker response ended early.'));
         }
