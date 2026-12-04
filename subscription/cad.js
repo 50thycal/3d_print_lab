@@ -15,12 +15,14 @@ fi
 `;
 
 export async function compileCad(design, selected) {
-  const [sandbox, compiler] = await Promise.all([
+  const hasText = design.operations.some(operation => operation.kind === 'text');
+  const [sandbox, compiler, font] = await Promise.all([
     Sandbox.getOrCreate({
       name: 'printlab-cadquery', persistent: true, runtime: 'python3.13',
       resources: { vcpus: 2 }, timeout: 10 * 60_000, keepLastSnapshots: { count: 1 },
     }),
     readFile(join(process.cwd(), 'subscription/build-cad.py')),
+    hasText ? readFile(join(process.cwd(), 'subscription/fonts/DejaVuSans-Bold-Latin.ttf')) : null,
   ]);
   if (sandbox.expiresAt && sandbox.expiresAt.getTime() - Date.now() < 175_000) {
     await sandbox.extendTimeout(195_000).catch(() => {});
@@ -32,23 +34,27 @@ export async function compileCad(design, selected) {
   const script = posix.join(task, 'build-cad.py');
   const input = posix.join(task, 'design.json');
   const output = posix.join(task, 'result.json');
+  const fontPath = posix.join(task, 'DejaVuSans-Bold-Latin.ttf');
   try {
     await sandbox.writeFiles([
       { path: script, content: compiler },
       { path: input, content: Buffer.from(JSON.stringify(design)) },
+      ...(font ? [{ path: fontPath, content: font }] : []),
     ]);
     const ready = await sandbox.runCommand('flock', [posix.join(root, 'setup.lock'), 'bash', '-c', install, 'printlab', root]);
     if (ready.exitCode !== 0) throw new Error('Could not install the CAD worker.');
     const run = await sandbox.runCommand({
       cmd: 'timeout', args: ['145', 'python', script, input, output, selected === null || selected === undefined ? '' : String(selected)],
-      env: { PYTHONPATH: posix.join(root, 'packages') },
+      env: { PYTHONPATH: posix.join(root, 'packages'), ...(font && { PRINTLAB_CAD_FONT: fontPath }) },
     });
     if (run.exitCode === 124) return { status: 422, payload: { error: 'CadQuery did not finish within its build time. Try adding the details in a smaller pass.', code: 'compile_timeout' } };
     if (run.exitCode !== 0) throw new Error('The CAD worker could not build this design.');
     const result = await sandbox.readFileToBuffer({ path: output });
     const parsed = JSON.parse(result.toString('utf8'));
     if (parsed.status !== 200 || selected != null) return parsed;
-    const asset = createHash('sha256').update(compiler).update(JSON.stringify(design)).digest('hex');
+    const assetHash = createHash('sha256').update(compiler).update(JSON.stringify(design));
+    if (font) assetHash.update(font);
+    const asset = assetHash.digest('hex');
     for (const [extension, type] of [['step', 'model/step'], ['stl', 'model/stl']]) {
       const bytes = await sandbox.readFileToBuffer({ path: posix.join(task, 'result.' + extension) });
       if (!bytes) throw new Error('CAD export could not be read.');

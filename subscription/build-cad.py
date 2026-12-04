@@ -1,6 +1,7 @@
 from OCP.BRepTools import BRepTools
 import base64
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -35,6 +36,13 @@ def make_shape(op):
             [(-min(radius / 3, pitch * 0.2), -half), (op["crestHeight"], 0), (-min(radius / 3, pitch * 0.2), half)]
         ).close()
         return profile.sweep(path, isFrenet=True).val()
+    if kind == "text":
+        font = Path(os.environ.get("PRINTLAB_CAD_FONT", Path(__file__).parent / "fonts" / "DejaVuSans-Bold-Latin.ttf"))
+        if not font.is_file():
+            raise FileNotFoundError("The CAD lettering font is unavailable.")
+        shape = cq.Compound.makeText(op["text"], op["fontSize"], op["depth"], fontPath=str(font))
+        bounds = shape.BoundingBox(tolerance=0)
+        return shape.translate((-(bounds.xmin + bounds.xmax) / 2, -(bounds.ymin + bounds.ymax) / 2, 0))
     if kind == "sweep":
         points = [cq.Vector(*xyz(point)) for point in op["points"]]
         edge = cq.Edge.makeLine(*points) if len(points) == 2 else cq.Edge.makeSpline(points)
@@ -50,6 +58,8 @@ def place(op, label):
             if angle:
                 shape = shape.rotate((0, 0, 0), tuple(int(i == axis) for i in range(3)), angle)
         return shape.translate(xyz(op["position"]))
+    except FileNotFoundError:
+        raise
     except Exception:
         hint = "Use a gentler curve or smaller profile radius." if op["kind"] == "sweep" else "Check its dimensions and placement."
         raise ValueError(f"{label} could not form geometry. {hint}") from None
@@ -100,6 +110,17 @@ def build(design, selection=None):
         optional = bool(before is not None and design.get("concept") and not cut and op.get("optional"))
         try:
             shape = place(op, label)
+            if op["kind"] == "text":
+                if before is None:
+                    raise ValueError(f"{label} requires a base with a flat face, such as a plaque.")
+                for glyph in shape.Solids():
+                    volume = glyph.Volume()
+                    try:
+                        overlap = glyph.intersect(before).Volume()
+                    except Exception:
+                        raise ValueError(f"{label} could not intersect the base. Check lettering depth and placement.") from None
+                    if overlap <= 0.00001 or (not cut and volume - overlap <= 0.00001):
+                        raise ValueError(f"{label} requires every letter to overlap the flat base and raised letters to protrude.")
             result = apply_operation(before, shape, cut, label, optional)
         except ValueError:
             if not optional or index == selection:

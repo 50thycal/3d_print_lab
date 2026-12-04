@@ -232,7 +232,9 @@ export async function processBuild({ id, phase, attempt = 0 } = {}, { store, enq
     log(issues?.length ? 'failed' : 'completed');
   };
   const fail = issues => finish({
-    reply: { reply: 'I couldn’t finish this build. The previous model is still available.', choices: ['Try a focused detail pass', 'Review the requested changes'] },
+    reply: { reply: job.input.previous
+      ? 'I couldn’t finish this revision. Your previous model is still available.'
+      : 'I couldn’t finish this build. Your request is saved and ready to retry.', choices: ['Try a focused detail pass', 'Review the requested changes'] },
     issues,
   });
 

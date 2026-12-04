@@ -30,3 +30,22 @@ export const largeRevision = {
     })),
   ],
 };
+
+const mugVector = (x, y, z) => ({ x, y, z });
+const mugOperation = (kind, label, action, position, dimensions, rotation = [0, 0, 0]) => ({
+  kind, label, action, position: mugVector(...position), ...dimensions, rotation: mugVector(...rotation),
+});
+
+export const birthdayMug = {
+  engine: 'cadquery', layout: 'single', name: 'Birthday mug lettering test',
+  summary: 'A two-line raised inscription on an integrated plaque.', needsReview: true, assumptions: [],
+  operations: [
+    mugOperation('cylinder', 'Mug body', 'add', [0, 0, 0], { radius: 39, height: 78 }),
+    mugOperation('box', 'Lettering plaque', 'add', [0, -35, 40], { size: mugVector(63, 12, 26) }),
+    mugOperation('cylinder', 'Handle stock', 'add', [52, 4, 41], { radius: 17, height: 8 }, [90, 0, 0]),
+    mugOperation('cylinder', 'Handle opening', 'cut', [52, 8, 41], { radius: 11, height: 16 }, [90, 0, 0]),
+    mugOperation('cylinder', 'Hollow bowl', 'cut', [0, 0, 4], { radius: 35, height: 78 }),
+    mugOperation('text', 'Inscription line one', 'add', [0, -40.5, 44], { text: 'I don’t know', fontSize: 7.5, depth: 1.2 }, [90, 0, 0]),
+    mugOperation('text', 'Inscription line two', 'add', [0, -40.5, 35], { text: 'happy birthday', fontSize: 7, depth: 1.2 }, [90, 0, 0]),
+  ],
+};

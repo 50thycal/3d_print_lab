@@ -327,7 +327,7 @@ function renderFeatures() {
     item.append(jump);
     if (advanced) {
       const kind = document.createElement('p');
-      kind.textContent = feature.kind;
+      kind.textContent = feature.kind === 'text' ? `Lettering · “${feature.text}”` : feature.kind;
       item.append(kind);
       return item;
     }

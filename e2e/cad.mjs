@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { extname, join, resolve, sep } from 'node:path';
 import { promisify } from 'node:util';
 import { chromium } from 'playwright';
-import { detailed, patterned, largeRevision } from './detailed-fixtures.mjs';
+import { birthdayMug, detailed, patterned, largeRevision } from './detailed-fixtures.mjs';
 import { handleWorkspace } from '../api/workspace.js';
 import { processBuild } from '../subscription/workspace.js';
 import { handleSubscriptionHttp } from '../api/subscription.js';
@@ -455,6 +455,17 @@ try {
   console.log('PASS: CAD patch, independent versions, portable backup, and valid export without a browser preview.');
   assert.equal([...records.values()].some(row => row.data.phase === 'finished' && row.data.input), false);
   console.log('PASS: background builds finished with the browser closed, a clean install restored both model versions, and STEP downloaded separately.');
+
+  const lettering = await compile(birthdayMug);
+  assert.equal(lettering.status, 200);
+  assert.equal(lettering.payload.solidCount, 1);
+  assert.deepEqual(lettering.payload.omittedOperations, []);
+  const misplaced = structuredClone(birthdayMug);
+  misplaced.operations.at(-1).position.x += 22;
+  const invalidLettering = await compile(misplaced);
+  assert.equal(invalidLettering.status, 422);
+  assert.match(invalidLettering.payload.error, /every letter to overlap/);
+  console.log('PASS: birthday text compiles on a single solid and a misplaced line is rejected.');
 
   console.log('PASS: 121 explicit CAD operations and their patterned equivalent reached the mobile preview.');
   console.log('PASS: mobile owner sign-in, photo and scale, planning, real CadQuery compile, one repair, visible preview, failed-repair fallback, and reload.');

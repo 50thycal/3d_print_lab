@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { detailed, patterned } from '../e2e/detailed-fixtures.mjs';
+import { birthdayMug, detailed, patterned } from '../e2e/detailed-fixtures.mjs';
 import { saveChat, startBuild } from '../subscription/workspace.js';
 import { expandChat } from '../subscription/version-store.js';
 import { finishChatTurn, validateDesign } from '../src/spec.js';
@@ -65,4 +65,17 @@ test('legacy chats larger than the old limit compact into independent portable v
   });
   assert.ok(queued);
   assert.equal(rows.get('printlab/jobs/next-job.json').data.input.previous.name, 'Latest');
+});
+
+test('CAD lettering preserves literal words and rejects unsupported or excessive input', () => {
+  const design = validateDesign(birthdayMug);
+  assert.equal(design.operations.at(-2).text, 'I don’t know');
+  assert.equal(design.operations.at(-1).text, 'happy birthday');
+  const invalid = text => ({ ...birthdayMug, operations: [
+    birthdayMug.operations[0], { ...birthdayMug.operations.at(-1), text, optional: true },
+  ] });
+  assert.throws(() => validateDesign(invalid('Happy\nbirthday')), /one line/);
+  assert.throws(() => validateDesign(invalid('Happy 🎉')), /one line/);
+  assert.throws(() => validateDesign(invalid('x'.repeat(49))), /Operation 2/);
+  assert.equal(validateDesign(invalid('Happy birthday')).operations[1].optional, undefined);
 });
