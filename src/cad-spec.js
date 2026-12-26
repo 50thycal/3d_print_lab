@@ -22,7 +22,7 @@ const shapes = {
   extrude: { profile: ref('outline'), holes: { type: 'array', items: ref('outline') }, depth: number, cornerRadius: number, smooth: flag },
   revolve: { profile: ref('outline'), wall: number, angle: number, cornerRadius: number, smooth: flag },
   stroke: { path: ref('flatPath'), width: number, depth: number, cornerRadius: number, smooth: flag, follow: flag },
-  pipe: { path: ref('spacePath'), radius: number, cornerRadius: number },
+  pipe: { path: ref('spacePath'), radius: number, cornerRadius: number, smooth: flag },
   loft: { sections: { type: 'array', items: ref('loftSection') }, ruled: flag },
   torus: { ringRadius: number, tubeRadius: number },
   roundedBox: { size: vector, radius: number, edges: { type: 'string', enum: ['vertical', 'top', 'all'] } },
@@ -81,6 +81,7 @@ const patchProperties = {
   layout: { anyOf: [{ type: 'null' }, { type: 'string', enum: ['single', 'plate'] }] },
   needsReview: { type: 'boolean' },
   assumptions: { type: 'array', items: text },
+  outdatedAssumptions: { type: 'array', items: { type: 'integer' } },
   edits: { type: 'array', items: { anyOf: editTypes.map(properties => ({
     type: 'object', additionalProperties: false, required: Object.keys(properties), properties,
   })) } },
@@ -126,11 +127,15 @@ export function applyCadPatch(base, patch, rejected) {
     return replacement === null ? [] : [replacement ?? operation];
   });
   operations.push(...appended);
+  // A note about something this change removed would mislead, and new notes matter more than old ones.
+  const added = [...new Set(patch.assumptions)].slice(0, 10);
+  const outdated = Array.isArray(patch.outdatedAssumptions) ? patch.outdatedAssumptions : [];
+  const kept = base.assumptions.filter((note, index) => !outdated.includes(index + 1) && !added.includes(note));
   return validateCadDesign({
     ...base, summary: patch.summary,
     layout: patch.layout ?? base.layout,
     needsReview: base.needsReview || patch.needsReview,
-    assumptions: [...new Set([...base.assumptions, ...patch.assumptions])].slice(0, 10),
+    assumptions: [...kept.slice(0, 10 - added.length), ...added],
     operations,
   }, rejected);
 }
@@ -151,14 +156,14 @@ PATHS. A path has a start and ordered segments. Each segment goes to a point. Se
 - extrude: profile and holes lie in local XY and extrude from z=0 to depth along +Z. To stand a profile upright facing the front, use rotation (90, 0, 0): local X stays X, local Y becomes up, and the depth runs from y=0 toward -Y. For a side profile whose width runs along X, such as a stand, a wave or a gusset, use rotation (90, 0, 90): local X becomes Y, local Y becomes up, and the depth runs along +X. Holes stay inside the outline. Example, a round arch 80 wide, 70 tall with 12 mm legs: profile start (-40,0), segments to (-40,30); to (40,30) via (0,70); to (40,0); to (28,0); to (28,30); to (-28,30) via (0,58); to (-28,0).
 - revolve: the profile is a half section. x is the distance from the axis and y is the height, which becomes Z. Keep every x at 0 or more. angle is 360 for a full turn. For a hollow vessel open at the top (cup, vase, bowl, pot), draw only the solid outside shape, from the axis at the bottom, up the outside, to the axis at the top, and set wall to the wall thickness, for example start (0,0), to (30,0), to (38,80), to (0,80), wall 3. The app hollows it evenly. With wall set, smooth true gives a flowing side and keeps the foot and rim flat, so a curvy vase needs only a few points. Set wall 0 for a solid part, or when you draw the wall yourself.
 - stroke: a line of constant width with round ends, drawn on local XY and extruded from z=0 to depth. Use follow false on a flat face. On a curved surface such as a mug, vase or dome, use follow true: put the drawing plane outside the part with its local +Z pointing away from the part, and the lines drop straight onto the surface. They are then cut in, or raised, by exactly depth. To draw on the front of an upright round body, use rotation (90, 0, 0) and a position in front of it, for example y = -(radius + 5). The drawing must fall wholly on the part and stay within about 60 degrees of the side that faces it. closed joins the end to the start. For engraving, action cut, width 0.8 or more, depth 0.8 to 1.2. Place z so that it starts below the face and ends above it: on a face at height H for a cut E deep use depth E+0.5 and position z = H-E. For raised lines, action add, z = H-0.4. Draw an icon as several strokes, each with its own label, such as cup body, cup handle and steam.
-- pipe: points in XYZ, radius is the tube radius. cornerRadius bends the corners and must be larger than the tube radius, or 0 for ball joints. Run each end at least 1 mm into the part it joins.
+- pipe: points in XYZ, radius is the tube radius. For anything that should feel round in the hand or flow, such as a mug handle, hook or carrying loop, set smooth true and give 4 to 7 points along the curve (via and cornerRadius are then ignored), or draw it with arcs. Straight legs with small rounded corners look bent and knuckled. Use smooth false with a cornerRadius only for real straight runs such as a rail or a square bracket. Then cornerRadius bends the corners and must be larger than the tube radius, or 0 for ball joints. Run each end at least 1 mm into the part it joins.
 - loft: 2 to 8 sections in increasing z. width runs along X and depth along Y. A circle is an ellipse of equal width and depth. ruled true gives straight sides.
 - torus lies flat, centered at the origin. roundedBox is centered like a box. edges vertical rounds the four upright edges and keeps top and bottom flat. top rounds the edges around the top face only. all rounds everything.
 - repeat: members are built once as a unit, starting with an added member. The first copy sits exactly where the members say, relative to the repeat's own position. For linear mode, count copies move by step, and rows copies of that row move by rowStep. Use rows 1 and rowStep 0 for one row. For circular mode, put the members at their radius, for example a hole at x=20, and copies turn about local Z through angle. Set fields the mode does not use to count, step 0, rows 1, rowStep 0 or angle 360. The whole repeat is one add or one cut, so to cut a row of slots give the repeat the action cut and the members the action add.
 - box is centered in XYZ. Cylinders and cones are centered on XY and start at Z=0. A sphere is centered. gableRoof has a triangular section spanning width along X, rising from Z=0 to rise, with the ridge along Y for depth.
 - assemblyPattern repeats separated units along X with a pitch and a lengthScale. Pitch must exceed the unit's scaled length. For a connected train, add a spine first. setAssembly updates count, pitch or lengthScale. linearPattern repeats one box by a step vector.
 - thread starts at Z=0 and is only the ridge, so add a cylinder of rootRadius first. sweep is an older spline tube. Prefer pipe.
-- text: one operation per line, centered in local XY, extruded from z=0 to depth. Keep the spelling and capitals as asked. fontSize 4 to 12 mm for labels and more for signs. Capitals are about 0.75 x fontSize tall, and a line is about 0.65 x fontSize wide per character, so check that it fits. At least 0.3 mm of overlap into the face. On a curved surface use follow true and place the word in front of it, exactly as for a stroke. Use follow false on a flat face. Never mark requested text optional.
+- text: one operation per line, centered in local XY, extruded from z=0 to depth. Keep the spelling and capitals as asked. fontSize 5 to 12 mm for labels and more for signs. A normal nozzle blurs letters smaller than 5 mm, so make room for bigger ones where you can, and say so in the reply when you cannot. Capitals are about 0.75 x fontSize tall, and a line is about 0.65 x fontSize wide per character, so check that it fits. At least 0.3 mm of overlap into the face. On a curved surface use follow true and place the word in front of it, exactly as for a stroke. Use follow false on a flat face. Never mark requested text optional.
 
 JOINING. Work out the height of the face before placing anything on it, from the operations that made it. Every added feature must overlap the body by at least 0.4 mm. Every cut must reach real material. A cut that should go through must pass both faces by 0.5 mm. Never let two surfaces only just touch. Build the main body first, then large features, then cuts, then surface details, then text. Keep the underside flat at one height so the part can sit on the bed. Avoid walls under 1.2 mm and raised or engraved lines under 0.8 mm wide. Model the part the way it should be printed, on its largest flat face, and say so in reply if that is not how it is used. When a revision touches an area where existing features already collide, such as a title buried in a rail, move them apart as part of the change.
 

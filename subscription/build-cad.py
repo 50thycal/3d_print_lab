@@ -120,6 +120,14 @@ def piece_points(piece, error=0.05):
     return [center + spoke * math.cos(angle * i / steps) + side * math.sin(angle * i / steps) for i in range(steps + 1)]
 
 
+def pipe_pieces(op):
+    """The bends of a tube: one flowing curve through the points, or straight legs with rounded corners."""
+    closed, pieces = op["path"]["closed"], read_path(op["path"], False)
+    if op.get("smooth"):
+        return smooth_arcs(pieces, closed), closed
+    return rounded(pieces, op["cornerRadius"], closed), closed
+
+
 def polyline(pieces, error=0.05):
     points = []
     for piece in pieces:
@@ -177,7 +185,7 @@ def arc_between(start, end, heading):
 
 
 def smooth_arcs(pieces, closed):
-    """A smooth flat curve made of tangent arcs. The kernel handles arcs far better than splines."""
+    """A smooth curve made of tangent arcs, flat or in space. The kernel handles arcs far better than splines."""
     fine = smooth_points(pieces, closed, 8)
     if len(fine) < 3:
         return [piece for piece in pieces if piece[0] == "line"] or pieces
@@ -365,8 +373,7 @@ def swept_tube(wire, radius, start, tangent, length, **options):
 
 
 def pipe(op):
-    radius, closed = op["radius"], op["path"]["closed"]
-    pieces = rounded(read_path(op["path"], False), op["cornerRadius"], closed)
+    radius, (pieces, closed) = op["radius"], pipe_pieces(op)
     for piece in pieces:
         if piece[0] == "arc" and piece[4][1] <= radius:
             raise ShapeError(f"A bend of radius {size_of(piece[4][1])} mm is too tight for a tube of radius {size_of(radius)} mm. Widen the bend or use a thinner tube.")
@@ -965,8 +972,8 @@ def tube_path(op, before=None):
         points, _, closed = surface_stroke(before, op)
         return points, closed
     if op["kind"] == "pipe":
-        closed = op["path"]["closed"]
-        return polyline(rounded(read_path(op["path"], False), op["cornerRadius"], closed), max(0.05, op["radius"] * 0.03)), closed
+        pieces, closed = pipe_pieces(op)
+        return polyline(pieces, max(0.05, op["radius"] * 0.03)), closed
     points = [cq.Vector(*xyz(value)) for value in op["points"]]
     lines = [("line", a, b) for a, b in zip(points, points[1:]) if (b - a).Length > 1e-3]
     closed = len(lines) > 2 and (points[0] - points[-1]).Length < 1e-3
