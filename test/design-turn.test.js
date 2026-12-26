@@ -65,12 +65,12 @@ test('repairs a wrong socket depth once and measures the replacement against the
   assert.deepEqual(received[1].repair.checks, checks);
   assert.deepEqual(received[1].repair.candidate, wrongDepth);
   assert.match(received[1].repair.issues[0], /Branch socket.*expected 90 × 39.2 × 42 mm, measured 90 × 39.2 × 44.5 mm/);
-  assert.match(progressMessages[1], /fix the failed/);
+  assert.match(progressMessages[1], /Round 2 · fixing Branch socket/);
   assert.equal(result.repaired, true);
   assert.equal(result.candidate.dimensionReport.length, 4);
 });
 
-test('a second mismatch leaves the existing preview available and does not retry again', async () => {
+test('a mismatch that never improves stops by itself and is named in the reply', async () => {
   let calls = 0;
   const result = await runDesignTurn(input, {
     build, progress: () => {},
@@ -79,10 +79,17 @@ test('a second mismatch leaves the existing preview available and does not retry
       return answer(wrongDepth, calls === 1 ? checks : []);
     },
   });
-  assert.equal(calls, 2);
+  assert.equal(calls, 4);
+  assert.match(result.reply.reply, /Not right yet: Branch socket/);
+  assert.match(result.check.missing[0].reason, /44.5 mm/);
+  assert.equal(result.candidate.dimensionReport.length, 4);
+});
+
+test('a design that never forms a solid leaves the previous model in place', async () => {
+  const result = await runDesignTurn(input, { build: () => { throw new Error('No solid.'); }, progress: () => {}, generate: async () => answer(wrongDepth) });
   assert.equal(result.candidate, undefined);
   assert.match(result.reply.reply, /previous model/);
-  assert.match(result.issues[0], /44.5 mm/);
+  assert.deepEqual(result.issues, ['No solid.']);
 });
 
 test('a conversation-only reply does not build geometry or call the repair route', async () => {

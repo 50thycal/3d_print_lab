@@ -530,3 +530,19 @@ body {
 #attachment-dialog .photo-header, #measurement-dialog > label { margin-top: 12px; }
 #suggestion-dialog .quick-replies button { min-height: 44px; }
 @media (max-width: 760px) { .chat-page .page-actions { gap: 4px; } .chat-page .page-actions .link-button { font-size: 12px; } }
+
+/* What was checked, one tap below the reply. */
+.check-details { margin-top: 10px; border-top: 1px solid var(--line); }
+.check-details > summary { display: flex; align-items: center; min-height: 44px; color: var(--focus); font-size: 14px; font-weight: 650; cursor: pointer; list-style: none; }
+.check-details > summary::-webkit-details-marker { display: none; }
+.check-details > summary::after { content: '›'; margin-left: 6px; font-size: 18px; line-height: 1; transition: transform .15s; }
+.check-details[open] > summary::after { transform: rotate(90deg); }
+.check-details.has-missing > summary { color: #8f3d17; }
+.check-details ul { display: grid; gap: 8px; margin: 0 0 10px; padding: 0; list-style: none; }
+.check-details li { display: grid; grid-template-columns: 20px 1fr; font-size: 14px; line-height: 1.4; }
+.check-details li > span { color: var(--focus); font-weight: 750; }
+.check-details .check-missing > span, .check-details .check-wrong > span, .check-details .check-partly > span { color: #8f3d17; }
+.check-details strong { font-weight: 550; overflow-wrap: anywhere; }
+.check-details small { display: block; color: var(--muted); font-size: 13px; }
+.check-details p { margin-bottom: 8px; color: var(--muted); font-size: 13px; }
+.keep-going { margin: 4px 0 8px; min-height: 44px; }

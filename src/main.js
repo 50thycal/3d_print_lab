@@ -137,6 +137,55 @@ function photoReceiptText(receipt, count) {
   return Object.hasOwn(labels, receipt) ? labels[receipt] : '';
 }
 
+const checkMarks = { met: ['✓', 'Matches'], partly: ['~', 'Partly'], wrong: ['✕', 'Not right'], missing: ['✕', 'Missing'] };
+
+// The reply stays short. What was compared, corrected or left out is one tap away.
+function checkDetails(check) {
+  const details = document.createElement('details');
+  details.className = 'check-details';
+  const summary = document.createElement('summary');
+  const missing = check.missing ?? [];
+  const met = (check.items ?? []).filter(item => item.status === 'met').length;
+  summary.textContent = missing.length ? `${missing.length} ${missing.length === 1 ? 'thing' : 'things'} not right yet`
+    : check.items?.length ? `${met} of ${check.items.length} requests checked` : 'What I checked';
+  details.classList.toggle('has-missing', missing.length > 0);
+  const list = document.createElement('ul');
+  const add = (kind, label, note) => {
+    const [mark, spoken] = checkMarks[kind];
+    const row = document.createElement('li');
+    row.className = 'check-' + kind;
+    const icon = document.createElement('span');
+    icon.textContent = mark;
+    icon.setAttribute('role', 'img');
+    icon.setAttribute('aria-label', spoken);
+    const text = document.createElement('div');
+    const name = document.createElement('strong');
+    name.textContent = label;
+    text.append(name);
+    if (note && kind !== 'met') {
+      const reason = document.createElement('small');
+      reason.textContent = note;
+      text.append(reason);
+    }
+    row.append(icon, text);
+    list.append(row);
+  };
+  for (const item of missing) add('missing', item.label, item.reason);
+  for (const item of check.items ?? []) if (!missing.some(entry => entry.label === item.requirement)) add(item.status, item.requirement, item.evidence);
+  const notes = [
+    check.rounds > 1 && `Took ${check.rounds} rounds.`,
+    check.adjusted?.length && `Moved into contact with the surface: ${check.adjusted.join(', ')}.`,
+    !check.pictured && 'The solid was checked, but the finished shape was not compared with your request.',
+  ].filter(Boolean).join(' ');
+  details.append(summary, list);
+  if (notes) {
+    const line = document.createElement('p');
+    line.textContent = notes;
+    details.append(line);
+  }
+  return details;
+}
+
 function renderConversation({ latest = false } = {}) {
   const list = $('chat-messages');
   const pendingTurn = submitting?.chatId === chat?.id ? submitting?.turn : null;
@@ -172,6 +221,7 @@ function renderConversation({ latest = false } = {}) {
       }
       item.append(issues);
     }
+    if (turn.role === 'assistant' && turn.check) item.append(checkDetails(turn.check));
     const receiptText = turn.role === 'assistant' && photoReceiptText(turn.photoReceipt, turn.photoCount);
     if (receiptText) {
       const receipt = document.createElement('small');
@@ -203,6 +253,7 @@ function renderConversation({ latest = false } = {}) {
   const last = conversation.at(-1);
   const suggestions = $('quick-replies');
   const choices = last?.role === 'assistant' ? replyChoices(last.choices, Number.isInteger(last.version)) : [];
+  showKeepGoing();
   $('suggestion-tools').classList.toggle('has-value', Boolean(choices.length));
   suggestions.hidden = !choices.length;
   suggestions.replaceChildren(...choices.map(choice => {
@@ -222,6 +273,13 @@ function renderConversation({ latest = false } = {}) {
   }));
   if (latest || switched) scrollToLatest();
 }
+
+$('keep-going').addEventListener('click', () => {
+  const missing = conversation.at(-1)?.check?.missing ?? [];
+  if (!missing.length || busy || chat?.pending) return;
+  description.value = ('Keep working on this. Still to fix:\n' + missing.map(item => '- ' + item.label).join('\n')).slice(0, description.maxLength);
+  $('design-form').requestSubmit();
+});
 
 $('copy-conversation').addEventListener('click', event => {
   const transcript = conversation.map(turn => (turn.role === 'user' ? 'You' : 'PrintLab') + ':\n' + turnText(turn)).join('\n\n');
@@ -265,7 +323,8 @@ function refreshControls() {
   const pending = Boolean(chat && (chat.pending || submitting?.chatId === chat.id));
   for (const field of [description, measurement]) field.disabled = pending;
   const building = Boolean(chat?.pending);
-  status($('pending-reply'), building ? 'Building model…' : pending ? 'Sending…' : '');
+  showKeepGoing();
+  status($('pending-reply'), building ? pendingSummary(chat.pending) : pending ? 'Sending…' : '');
   const action = $('prototype-mode').checked ? 'Build concept' : 'Build model';
   $('generate').setAttribute('aria-label', action);
   $('generate').title = action;
@@ -709,6 +768,17 @@ async function acceptCloudChat(next) {
   showBuildStatus();
 }
 
+function showKeepGoing() {
+  const last = conversation.at(-1);
+  const unfinished = last?.role === 'assistant' && last.check?.missing?.length && Number.isInteger(last.version);
+  $('keep-going').hidden = !unfinished || Boolean(chat?.pending || submitting) || busy;
+}
+
+function pendingSummary({ phase, label, round }) {
+  if (round && phase === 'repair' && label) return label + '…';
+  return { plan: 'Planning the shape…', compile: 'Checking the solid…', recompile: 'Checking the fixes…', review: 'Comparing the model with your request…' }[phase] ?? 'Building model…';
+}
+
 function showBuildStatus() {
   const pending = chat?.pending;
   const count = workspace.chats.filter(item => item.pending).length;
@@ -716,8 +786,9 @@ function showBuildStatus() {
     plan: 'Planning the shape',
     build: 'Building the CAD model',
     compile: 'Checking the solid',
-    repair: 'Repairing failed geometry',
-    recompile: 'Checking the repaired solid',
+    review: 'Comparing it with your request',
+    repair: 'Fixing details',
+    recompile: 'Checking the fixes',
   };
   const stage = pending ? phases[pending.phase] ?? 'Queued for a background build'
     : chat?.buildError ? 'Build interrupted' : count ? 'Background builds' : '';
@@ -732,12 +803,12 @@ function showBuildStatus() {
   $('build-background').hidden = !pending;
   $('build-progress').hidden = !pending;
   if (pending) {
-    const steps = pending.planned === false ? ['build', 'compile'] :
-      pending.planned || pending.phase === 'plan' ? ['plan', 'build', 'compile'] : [];
-    const step = steps.indexOf(pending.phase);
+    const steps = pending.planned === false ? ['build', 'compile', 'review'] :
+      pending.planned || pending.phase === 'plan' ? ['plan', 'build', 'compile', 'review'] : [];
+    // Later rounds have no fixed length, so the bar shows activity instead of a percentage.
+    const step = pending.round ? -1 : steps.indexOf(pending.phase);
     const bar = $('build-progress-bar');
-    const extraCheck = pending.phase === 'repair' || pending.phase === 'recompile';
-    let label = extraCheck ? 'Extra step' : 'In progress';
+    let label = pending.round ? `Round ${pending.round + 1}. It keeps going until the model matches or stops improving.` : 'In progress';
     if (step >= 0) {
       const percent = Math.round(100 * step / steps.length);
       if (bar.value !== percent || !bar.hasAttribute('value')) bar.value = percent;
@@ -747,7 +818,7 @@ function showBuildStatus() {
     }
     const progressText = $('build-progress-text');
     if (progressText.textContent !== label) progressText.textContent = label;
-    const summary = bar.hasAttribute('value') ? 'Building · ' + bar.value + '%' : 'Building';
+    const summary = pending.round ? 'Fixing · round ' + (pending.round + 1) : bar.hasAttribute('value') ? 'Building · ' + bar.value + '%' : 'Building';
     for (const id of ['chat-build-details', 'preview-build-details']) {
       if ($(id).textContent !== summary) $(id).textContent = summary;
     }
@@ -763,6 +834,7 @@ function showBuildStatus() {
     Boolean(!pending && chat?.buildError));
   $('build-card').classList.toggle('building', Boolean(pending));
   $('stop-build').hidden = !pending || !owner;
+  $('stop-build').textContent = pending?.round ? 'Stop and keep the best' : 'Cancel build';
   refreshControls();
 }
 
@@ -907,9 +979,9 @@ function installModel(candidate) {
   return next;
 }
 
-async function buildPreview(design, checks = []) {
+async function buildPreview(design, checks = [], options) {
   return design.engine === 'cadquery'
-    ? buildCadPreview(design, checks, subscription.compile)
+    ? buildCadPreview(design, checks, value => subscription.compile(value, null, options))
     : buildModel(design, wasmUrl, checks);
 }
 
@@ -1285,11 +1357,11 @@ function submitDesign(stage) {
           // Let the status paint before building geometry.
           await new Promise(resolve => setTimeout(resolve, 40));
           if (design.engine === 'cadquery') progress('Building the solid in CadQuery…');
-          return buildPreview(design, checks);
+          return buildPreview(design, checks, { tolerant: true });
         },
       });
       const reply = { role: 'assistant', text: result.reply.reply, choices: result.reply.choices };
-      if (result.repaired) reply.text += '\n\nPrintLab corrected the geometry after the first check.';
+      if (result.check) reply.check = result.check;
       if (photoReceipt) {
         reply.photoReceipt = photoReceipt;
         reply.photoCount = input.images.length;

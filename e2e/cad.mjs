@@ -37,6 +37,7 @@ const buriedEye = {
 };
 const compiled = [];
 const requests = [];
+const reviews = [];
 const records = new Map();
 const dispatches = [];
 const assets = new Map();
@@ -52,11 +53,11 @@ const store = {
   async paths(prefix) { return { paths: [...records.keys()].filter(path => path.startsWith(prefix)), cursor: null }; },
   async asset(path) { return assets.has(path) ? { stream: new Response(assets.get(path)).body } : null; },
 };
-async function enqueue(id, phase) {
-  if (!dispatches.some(task => task.id === id && task.phase === phase)) dispatches.push({ id, phase });
+async function enqueue(id, phase, attempt = 0, step = 0, wait = 0) {
+  if (!dispatches.some(task => task.id === id && task.phase === phase && task.step === step && task.wait === wait)) dispatches.push({ id, phase, attempt, step, wait });
 }
 
-async function compile(design, selected) {
+async function compile(design, selected, { tolerant = false } = {}) {
   const folder = await mkdtemp(join(tmpdir(), 'printlab-e2e-cad-'));
   try {
     const input = join(folder, 'input.json');
@@ -69,9 +70,12 @@ async function compile(design, selected) {
       ? ['-c', 'import runpy,sys; main=runpy.run_path(sys.argv[1])["main"]; main.__globals__["PREVIEW_BUDGET"]=100; main(*sys.argv[2:])', script]
       : [script];
     await run(process.env.PRINTLAB_PYTHON || 'python3', [
-      ...command, input, output, selected == null ? '' : String(selected),
+      ...command, input, output, selected == null ? '' : String(selected), ...(tolerant ? ['tolerant'] : []),
     ], { timeout: 90_000 });
     const result = JSON.parse(await readFile(output, 'utf8'));
+    if (result.status === 200 && tolerant) {
+      result.payload.render = 'data:image/png;base64,' + (await readFile(join(folder, 'output.png'))).toString('base64');
+    }
     if (result.status === 200 && selected == null) {
       const step = await readFile(join(folder, 'output.step'));
       if (cloud) {
@@ -90,6 +94,12 @@ async function compile(design, selected) {
 }
 
 async function fakeModel(action, input, progress) {
+  if (input?.stage === 'review') {
+    reviews.push(input);
+    assert.match(input.render, /^data:image\/png;base64,/);
+    assert.ok(input.built.dimensions.every(value => value > 0));
+    return { status: 200, payload: { review: [{ requirement: 'The requested part', status: 'met', evidence: 'It is visible.', fix: '' }] } };
+  }
   if (cloud && input?.description === 'Build the house with paired window trim.') {
     assert.equal(input.images.length, 4);
     progress('photoReceived');
@@ -241,16 +251,20 @@ try {
   assert.equal(await page.locator('#export-stl').isDisabled(), true);
   assert.equal(await page.locator('#viewport canvas').count(), 1);
   assert.deepEqual(compiled, [
-    { status: 422, code: 'empty_solid', count: undefined },
+    { status: 200, code: undefined, count: 1 },
     { status: 200, code: undefined, count: 1 },
   ]);
 
-  await page.locator('#description').fill('Fail both attempts while keeping my last model.');
+  await page.locator('#description').fill('Fail every attempt at one detail.');
   await page.locator('#generate').click();
-  await page.getByText(/Flatten underside.*removed the entire part/).waitFor({ timeout: 60_000 });
+  await page.getByText('1 thing not right yet').waitFor({ timeout: 60_000 });
+  await page.getByText(/Not right yet: Flatten underside\./).waitFor();
+  assert.equal(await page.getByText('It would have removed the whole part.').isVisible(), false);
+  await page.getByText('1 thing not right yet').click();
+  assert.equal(await page.getByText('It would have removed the whole part.').isVisible(), true);
+  assert.equal(await page.getByRole('button', { name: 'Keep going' }).isVisible(), true);
   assert.equal(await page.locator('#preview-name').textContent(), part.name);
-  assert.equal(requests.filter(input => input.repair).length, 2);
-  assert.equal(compiled.filter(result => result.code === 'empty_solid').length, 3);
+  assert.equal(requests.filter(input => input.repair).length, 4);
   await page.reload();
   await page.waitForFunction(name => document.getElementById('preview-name').textContent === name, part.name);
   assert.equal(await page.locator('#export-stl').isDisabled(), true);
@@ -315,7 +329,7 @@ try {
       await processBuild(task, { store, enqueue, call: fakeModel, compile });
     }
     dispatches.length = 0;
-    assert.deepEqual(phases, ['plan', 'build', 'compile']);
+    assert.deepEqual(phases, ['plan', 'build', 'compile', 'review']);
   }
   async function queueAndClose(installation, prompt) {
     await view(installation.tab, 'chat');
@@ -468,7 +482,7 @@ try {
   await fourth.tab.getByText('Planned parts · Body · Tail').waitFor({ timeout: 20_000 });
   assert.equal(await fourth.tab.getByText('Build runs in the background', { exact: true }).count(), 1);
   assert.doesNotMatch(await fourth.tab.locator('#build-status').textContent(), /background|leave this screen/i);
-  assert.equal(await fourth.tab.locator('#build-progress-bar').getAttribute('value'), '33');
+  assert.equal(await fourth.tab.locator('#build-progress-bar').getAttribute('value'), '25');
   await fourth.tab.locator('[data-close=build-dialog]').click();
   await view(fourth.tab, 'chat');
   assert.deepEqual(await position(), before, 'Planning and model changes should keep the page and chat at the same scroll positions.');
