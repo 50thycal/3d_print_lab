@@ -1,8 +1,8 @@
-async function workspaceRequest(query = '', body, signal = AbortSignal.timeout(body ? 60_000 : 25_000)) {
+async function workspaceRequest(query = '', body, signal = AbortSignal.timeout(body ? 60_000 : 25_000), cache = 'no-store') {
   const headers = { 'X-PrintLab-Versions': 'refs' };
   const response = await fetch('/api/workspace' + query, body ? {
     method: 'POST', signal, headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  } : { cache: 'no-store', headers, signal });
+  } : { cache, headers, signal });
   const data = await response.json().catch(() => null);
   if (!response.ok || !data) throw Object.assign(new Error(data?.error || 'Could not reach the PrintLab workspace.'), { status: response.status });
   return data;
@@ -50,25 +50,21 @@ export const cloudWorkspace = {
   async version(ref, { signal, cachedOnly } = {}) {
     if (recentVersions.has(ref)) return rememberVersion(ref, recentVersions.get(ref));
     if (cachedOnly) throw new Error('Model version is not cached.');
-    const { design } = await workspaceRequest('?version=' + encodeURIComponent(ref), undefined, signal);
+    const { design } = await workspaceRequest('?version=' + encodeURIComponent(ref), undefined, signal, 'default');
     return rememberVersion(ref, design);
   },
-  preview: asset => workspaceRequest('?asset=' + asset + '&format=preview.json'),
+  // Named by its contents, so the browser may keep it.
+  preview: asset => workspaceRequest('?asset=' + asset + '&format=preview.json', undefined, undefined, 'default'),
   async list() {
     let cursor;
     let storage;
     let unavailable = 0;
     const chats = [];
     do {
-      const page = await workspaceRequest(cursor ? '?cursor=' + encodeURIComponent(cursor) : '');
+      const page = await workspaceRequest('?chats' + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), undefined, AbortSignal.timeout(45_000));
       storage = page.storage;
-      for (let index = 0; index < page.ids.length; index += 8) {
-        const batch = await Promise.allSettled(page.ids.slice(index, index + 8).map(cloudWorkspace.status));
-        for (const result of batch) {
-          if (result.status === 'fulfilled' && result.value) chats.push(result.value);
-          else unavailable++;
-        }
-      }
+      chats.push(...page.chats);
+      unavailable += page.unavailable;
       cursor = page.cursor;
     } while (cursor);
     return { chats, storage, unavailable };

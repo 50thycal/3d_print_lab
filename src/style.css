@@ -552,3 +552,25 @@ body {
 .check-picture { display: block; contain: inline-size; overflow-x: auto; margin-bottom: 10px; border: 1px solid var(--line); border-radius: 8px; background: #fafafa; }
 .check-picture img { display: block; width: 640px; max-width: none; aspect-ratio: 5 / 2; }
 .keep-going { margin: 4px 0 8px; min-height: 44px; }
+
+/* Every tap shows that it landed, and anything on its way says so. */
+button, a, summary, label, select { touch-action: manipulation; }
+.project-open:active, .folder-row:active, .project-row.opening { background: #dcebb9; border-radius: 8px; }
+.button:active:enabled, .composer-icon:active:enabled, .page-nav a:active { filter: brightness(.93); }
+.link-button:active:enabled { opacity: .6; }
+.project-row.opening .project-open small::after { content: " · Opening…"; }
+.viewport.loading-model .viewport-message { align-content: center; gap: 14px; padding-bottom: 60px; }
+.viewport.loading-model .viewport-message::before, .status.is-loading::before, .check-picture.is-loading::before {
+  content: ""; width: 26px; height: 26px; border-radius: 50%;
+  border: 3px solid rgb(203 234 121 / .28); border-top-color: #cbea79; animation: turn .8s linear infinite;
+}
+.status.is-loading { display: flex; align-items: center; gap: 10px; }
+.status.is-loading[hidden] { display: none; }
+.status.is-loading::before { flex: none; width: 16px; height: 16px; border-width: 2px; border-color: var(--line); border-top-color: var(--focus); }
+.check-picture.is-loading { position: relative; }
+.check-picture.is-loading::before { position: absolute; top: 40%; left: 45%; border-color: var(--line); border-top-color: var(--focus); }
+.retry-model { position: absolute; left: 50%; top: 62%; transform: translateX(-50%); min-height: 44px; }
+@keyframes turn { to { transform: rotate(1turn); } }
+@media (prefers-reduced-motion: reduce) {
+  .viewport.loading-model .viewport-message::before, .status.is-loading::before, .check-picture.is-loading::before { animation-duration: 3s; }
+}

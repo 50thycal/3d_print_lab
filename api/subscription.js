@@ -1,13 +1,18 @@
 import { workspaceStore } from '../subscription/workspace-store.js';
 import { compileCad } from '../subscription/cad.js';
 import { sandboxRequest } from '../subscription/sandbox.js';
-import { handleSubscription } from '../subscription/access.js';
+import { handleSubscription, ownerSession } from '../subscription/access.js';
 import { readModelId } from '../src/spec.js';
 
 export async function handleSubscriptionHttp(request, response, {
   secret = process.env.PRINTLAB_OWNER_CODE, call = sandboxRequest, compile = compileCad, cloud = Boolean(workspaceStore),
 } = {}) {
   response.setHeader('Cache-Control', 'no-store');
+  if (request.method === 'GET' && new URL(request.url ?? '/', 'https://localhost').searchParams.has('owner')) {
+    const available = secret?.length >= 24;
+    const owner = Boolean(available && ownerSession(request.headers.cookie, secret, Math.floor(Date.now() / 1000)));
+    return response.status(200).json({ available: Boolean(available), owner, ...(owner && cloud && { cloud: true }) });
+  }
   const started = Date.now();
   let streaming = false;
   const send = event => response.write(JSON.stringify(event) + '\n');

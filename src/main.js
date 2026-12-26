@@ -26,6 +26,8 @@ let addingPhotos = false;
 let photoRequest = 0;
 let apiKey = '';
 let busy = false;
+let afterBusy = null; // The last tap made while something else was finishing.
+let loading = null; // The model being fetched for the open project.
 let conversation = [];
 let workspace = { active: null, chats: [], folders: [] };
 let selectedFolder = null;
@@ -59,6 +61,8 @@ function goTo(page) {
   renderPage();
 }
 
+// Safari shows a pressed button only on pages that listen for touches.
+document.addEventListener('touchstart', () => {}, { passive: true });
 window.addEventListener('hashchange', renderPage);
 window.addEventListener('popstate', renderPage);
 for (const link of pageLinks) link.addEventListener('click', event => {
@@ -190,7 +194,9 @@ function checkDetails(check) {
     const image = document.createElement('img');
     image.alt = 'The finished model from several sides, with one view cut in half';
     // Load it on the first tap.
+    link.classList.add('is-loading');
     details.addEventListener('toggle', () => { image.src ||= link.href; }, { once: true });
+    image.addEventListener('load', () => link.classList.remove('is-loading'));
     image.addEventListener('error', () => link.remove());
     link.append(image);
     details.append(summary, link);
@@ -320,6 +326,7 @@ function showConnection(connected) {
   $('open-settings').classList.toggle('connected', Boolean(connected || apiKey));
 }
 const subscription = subscriptionUI({ onChange: state => {
+  showLibraryLoading();
   showConnection(state.connected);
   if (owner === Boolean(state.owner) && workspaceEnabled === Boolean(state.cloud)) return;
   owner = Boolean(state.owner);
@@ -335,7 +342,7 @@ const subscription = subscriptionUI({ onChange: state => {
 } });
 
 function refreshControls() {
-  const revising = mode === 'design';
+  const revising = mode === 'design' || Boolean(loading && chat.versions.length);
   description.placeholder = conversation.length || revising ? 'Reply or ask for a change…' : 'I want to make connectors for a modular shelf…';
   const pending = Boolean(chat && (chat.pending || submitting?.chatId === chat.id));
   for (const field of [description, measurement]) field.disabled = pending;
@@ -507,6 +514,15 @@ function setOptions(select, options, value) {
   if (select.value !== value) select.value = value;
 }
 
+// A new browser starts with an empty list, so say that the projects are on their way.
+function showLibraryLoading() {
+  const empty = !$('project-list').childElementCount;
+  const waiting = empty && !$('project-search').value.trim() && !cloudReady && (cloudLoading || subscription.checking());
+  $('folder-empty').hidden = !empty;
+  $('folder-empty').textContent = waiting ? 'Loading your projects…' : $('project-search').value.trim() ? 'No matching projects.' : 'No projects here yet.';
+  $('folder-empty').classList.toggle('is-loading', waiting);
+}
+
 function renderSavedChats() {
   const folders = ['', ...foldersFrom(workspace.folders ?? [], workspace.chats.map(chatFolder))];
   const folderLabel = folder => folder || 'Unfiled';
@@ -572,8 +588,7 @@ function renderSavedChats() {
     row.append(open, actions);
     return row;
   }));
-  $('folder-empty').hidden = visible.length > 0;
-  $('folder-empty').textContent = query ? 'No matching projects.' : 'No projects here yet.';
+  showLibraryLoading();
   $('export-chats').disabled = busy || !workspace.chats.length;
 }
 
@@ -582,8 +597,8 @@ function versionLabel(index) {
 }
 
 function renderDimensionComparison() {
-  $('dimension-comparison').hidden = !comparison;
-  if (!comparison) return;
+  $('dimension-comparison').hidden = !comparison || !model;
+  if (!comparison || !model) return;
   $('dimension-current').textContent = versionLabel(chat.selected);
   $('dimension-reference').textContent = versionLabel(compared);
   const rows = model.dimensions.map((size, index) => {
@@ -623,7 +638,7 @@ function renderVersions() {
   $('compare-source').hidden = parent < 0 || compared === parent || !viewer;
   if (parent >= 0) $('compare-source').textContent = 'Compare with ' + versionLabel(parent);
   renderDimensionComparison();
-  $('overlay-legend').hidden = !comparison || !viewer;
+  $('overlay-legend').hidden = !comparison || !model || !viewer;
   $('overlay-active').textContent = versionLabel(selected);
   $('overlay-other').textContent = versionLabel(compared);
   $('undo').title = 'View the version this one was based on';
@@ -653,8 +668,11 @@ function showModel(preserveView = false) {
   showStill();
   const canvas = $('viewport').querySelector('canvas');
   if (canvas) canvas.hidden = !model;
+  $('viewport').classList.remove('loading-model');
+  $('retry-model').hidden = true;
   if (!model) {
-    $('preview-name').textContent = 'Model unavailable';
+    $('preview-name').textContent = loading ? '' : 'Model unavailable';
+    $('preview-name').hidden = Boolean(loading);
     $('model-dimensions').textContent = '—';
     $('model-check').textContent = '';
     for (const id of ['review', 'features', 'dimension-report']) $(id).hidden = true;
@@ -699,7 +717,7 @@ function showModel(preserveView = false) {
   if (viewer) {
     viewer.setModel(model, comparison, preserveView);
     status(viewerMessage, model.previewUnavailable ? 'This model is saved. Its mesh is too detailed for the interactive preview.' : '');
-  }
+  } else status(viewerMessage, '3D preview requires WebGL. You can still inspect dimensions and download the model.');
   renderVersions();
   refreshControls();
 }
@@ -747,29 +765,12 @@ async function acceptCloudChat(next) {
       const thread = $('chat-thread');
       const followReply = Boolean(chat.pending && thread.clientHeight &&
         thread.scrollHeight - thread.scrollTop - thread.clientHeight < 40);
-      const keepViewing = model && chat.selected >= 0 && next.versions.length > chat.versions.length &&
+      const keepViewing = (model || loading) && chat.selected >= 0 && next.versions.length > chat.versions.length &&
         (comparison || chat.selected < chat.versions.length - 1);
       if (keepViewing) next.selected = chat.selected;
-      const version = next.versions[next.selected];
-      let modelChanged = false;
-      if (!keepViewing && version && (next.selected !== chat.selected || JSON.stringify(version) !== JSON.stringify(chat.versions[chat.selected]))) {
-        try {
-          const loaded = await buildVersion(version);
-          if (chat?.id !== next.id) return;
-          model = loaded;
-          modelChanged = true;
-          mode = 'design';
-        } catch (error) {
-          if (chat?.id !== next.id) return;
-          if (model && next.versions[chat.selected]) next.selected = chat.selected;
-          else {
-            model = null;
-            mode = 'unavailable';
-            modelChanged = true;
-          }
-          status($('version-status'), error.message, true);
-        }
-      }
+      const reload = !keepViewing && next.versions[next.selected] &&
+        !(next.selected === chat.selected && sameModel(next.versions[next.selected], chat.versions[chat.selected]));
+      const fallback = { selected: chat.selected, model, mode };
       chat = next;
       if (submitting?.chatId !== next.id || next.lastJob === submitting.id) description.value = next.draft;
       measurement.value = next.measurement;
@@ -777,7 +778,7 @@ async function acceptCloudChat(next) {
       conversation = next.messages;
       if (next.lastJob) status(formStatus);
       renderConversation({ latest: followReply });
-      if (modelChanged) showModel(true);
+      if (reload) void openModel({ preserveView: true, fallback });
       else {
         showModelColor();
         renderVersions();
@@ -912,6 +913,7 @@ async function syncWorkspace() {
     return;
   }
   cloudLoading = true;
+  showLibraryLoading();
   try {
     const local = [...workspace.chats];
     const [listing, cloudFolders] = await Promise.all([cloudWorkspace.list(), cloudWorkspace.folders().catch(() => null)]);
@@ -946,10 +948,7 @@ async function syncWorkspace() {
     }
     const recent = workspace.chats.find(item => item.pending) ?? workspace.chats[0];
     if (!chat.messages.length && !chat.versions.length && !description.value && recent && recent.id !== chat.id) {
-      await runAction(formStatus, async () => {
-        for (const line of [formStatus, libraryStatus]) status(line, `Opening ${chatTitle(recent)}…`);
-        try { await openChat(recent); } finally { status(libraryStatus); }
-      });
+      whenFree(() => openChat(recent));
     }
     status($('save-status'), unavailable ? 'Some saved chats could not be loaded. Checking again when you reconnect.' :
       storage === 'sandbox' ? 'New builds are saved to the backup workspace. Older cloud models may be unavailable.' :
@@ -958,34 +957,121 @@ async function syncWorkspace() {
     status($('save-status'), error.message, true);
   } finally {
     cloudLoading = false;
+    showLibraryLoading();
     scheduleBuildPoll();
   }
 }
 
-async function buildVersion(version) {
+// Recently opened models stay in memory, so going back to one is immediate.
+const openedModels = new Map();
+const modelKey = version => version?.asset ?? version?.ref ?? null;
+const sameModel = (a, b) => Boolean(a && b) && (Boolean(a.asset) && a.asset === b.asset || JSON.stringify(a) === JSON.stringify(b));
+
+function rememberModel(version, value) {
+  for (const key of new Set([modelKey(version), value.asset])) {
+    if (!key) continue;
+    openedModels.delete(key);
+    openedModels.set(key, value);
+  }
+  while (openedModels.size > 10) openedModels.delete(openedModels.keys().next().value);
+  return value;
+}
+
+/** Point a version at its rebuilt file, so it is only rebuilt once. */
+function keepRebuiltFile(version, asset) {
+  if (!asset || version.asset === asset) return;
+  for (const item of workspace.chats) {
+    const matches = item.versions.filter(entry => entry === version || entry.ref && entry.ref === version.ref);
+    if (!matches.length) continue;
+    for (const entry of matches) entry.asset = asset;
+    if (cloudReady && !item.pending) queueCloudSave(item);
+  }
+  try { saveWorkspace(localStorage, workspace, chat); } catch { /* The next visit rebuilds it again. */ }
+}
+
+async function buildVersion(version, onRebuild) {
   if (!version) return buildPreview(bracket);
+  const known = openedModels.get(modelKey(version));
+  if (known) return rememberModel(version, known);
+  const saved = version.asset && (async () => {
+    try { return await cloudWorkspace.preview(version.asset); }
+    catch (error) {
+      // A missing file has to be rebuilt. Anything else is worth one more try before that.
+      if (error.status === 404) return null;
+      if (error.status === 401) throw error;
+      return cloudWorkspace.preview(version.asset).catch(again => { if (again.status === 404) return null; throw again; });
+    }
+  })();
+  if (saved) saved.catch(() => {});
   const design = version.design ?? await cloudWorkspace.version(version.ref);
-  if (!version.asset) return buildPreview(design);
+  const files = await saved;
+  if (files) return rememberModel(version, await buildCadPreview(design, [], async () => ({ ...files, asset: version.asset, omittedOperations: [] })));
+  if (design.engine === 'cadquery') onRebuild?.();
+  const rebuilt = await buildPreview(design);
+  keepRebuiltFile(version, rebuilt.asset);
+  return rememberModel(version, rebuilt);
+}
+
+/**
+ * Show the selected version of the open project. The screen changes at once and the model follows.
+ * With a fallback, a version that cannot be loaded puts the earlier one back.
+ */
+async function openModel({ preserveView = false, fallback, save = false } = {}) {
+  const version = chat.versions[chat.selected];
+  const target = { chatId: chat.id };
+  loading = target;
+  const finish = (value, nextMode) => {
+    loading = null;
+    model = value;
+    mode = nextMode;
+    status($('version-status'));
+    showModel(preserveView);
+    if (save) persist(true, true);
+  };
+  const known = version && openedModels.get(modelKey(version));
+  if (known) return finish(known, 'design');
+  model = null;
+  mode = 'loading';
+  status($('version-status'));
+  showLoading();
   try {
-    return await buildCadPreview(design, [], async () => ({ ...await cloudWorkspace.preview(version.asset), omittedOperations: [] }));
-  } catch {
-    return buildPreview(design);
+    const value = await buildVersion(version, () => { if (loading === target) showLoading(true); });
+    if (loading === target) finish(value, version ? 'design' : 'sample');
+  } catch (error) {
+    if (loading !== target) return; // Another project or version was opened meanwhile.
+    loading = null;
+    if (fallback?.model && chat.versions[fallback.selected]) {
+      chat.selected = fallback.selected;
+      model = fallback.model;
+      mode = fallback.mode;
+      showModel(preserveView);
+      status($('version-status'), error.message, true);
+      return;
+    }
+    mode = 'unavailable';
+    showModel();
+    if (version) {
+      const missing = error.status === 404 ? 'This model version could not be loaded. Choose another version or start a new project.'
+        : 'This model could not be loaded. Try again, or choose another version.';
+      status($('version-status'), missing, true);
+      status(viewerMessage, missing);
+      $('retry-model').hidden = error.status === 404;
+    } else status(viewerMessage, 'The geometry engine could not load.');
   }
 }
 
-async function openChat(next) {
-  const version = next.versions[next.selected];
-  let candidate;
-  let unavailable = false;
-  try { candidate = await buildVersion(version); }
-  catch (error) {
-    if (!version) throw error;
-    unavailable = true;
-  }
+function showLoading(rebuilding = false) {
+  showModel();
+  const label = chat.versions.length > 1 ? versionLabel(chat.selected) : 'model';
+  $('viewport').classList.add('loading-model');
+  status(viewerMessage, rebuilding
+    ? `Rebuilding ${label} from its design. This can take up to a minute, and only happens once.`
+    : `Loading ${label}…`);
+}
+
+function openChat(next) {
   if (chat && chat.id !== next.id) persist();
   chat = next;
-  model = candidate;
-  mode = unavailable ? 'unavailable' : version ? 'design' : 'sample';
   compared = -1;
   comparison = null;
   conversation = chat.messages;
@@ -993,13 +1079,10 @@ async function openChat(next) {
   measurement.value = chat.measurement || '';
   $('prototype-mode').checked = Boolean(chat.prototype);
   clearPhoto();
-  const missing = unavailable ? 'This model version could not be loaded. Choose another version or start a new project.' : '';
-  status($('version-status'), missing, unavailable);
-  status(viewerMessage, missing || (viewer ? '' : '3D preview requires WebGL. You can still inspect dimensions and download the model.'));
-  status(formStatus, missing, unavailable);
+  status(formStatus);
+  void openModel();
   persist(false);
   renderConversation();
-  showModel();
   showBuildStatus();
 }
 
@@ -1012,6 +1095,7 @@ function installModel(candidate) {
     compared = comparison && previousIndex >= 0 ? previousIndex : -1;
     comparison = compared >= 0 ? previous : null;
   }
+  loading = null;
   model = candidate;
   mode = 'design';
   chat.updated = Date.now();
@@ -1030,22 +1114,23 @@ async function setModel(design) {
   persist(true, true);
 }
 
-async function chooseVersion(index) {
-  const oldIndex = chat.selected;
-  if (!chat.versions[index] || index === oldIndex && model) return;
-  const next = await buildVersion(chat.versions[index]);
+function chooseVersion(index) {
+  if (!chat.versions[index] || index === chat.selected && (model || loading)) return;
+  const fallback = { selected: chat.selected, model, mode };
   if (compared === index) {
-    compared = oldIndex;
+    compared = model ? chat.selected : -1;
     comparison = model;
   }
   chat.selected = index;
   chat.updated = Date.now();
-  model = next;
-  mode = 'design';
   status(formStatus);
-  status($('version-status'));
-  showModel(true);
-  persist(true, true);
+  void openModel({ preserveView: true, fallback, save: true });
+}
+
+// A tap is never dropped. One made while something else is finishing runs right after it.
+function whenFree(callback) {
+  if (busy) afterBusy = callback;
+  else callback();
 }
 
 async function runAction(element, callback) {
@@ -1060,6 +1145,9 @@ async function runAction(element, callback) {
   } finally {
     busy = false;
     refreshControls();
+    const next = afterBusy;
+    afterBusy = null;
+    next?.();
   }
 }
 
@@ -1263,6 +1351,7 @@ $('discuss').addEventListener('click', () => {
   submitDesign('discuss');
 });
 
+let waitingToSend = null;
 function submitDesign(stage) {
   if (addingPhotos) return;
   const input = currentInput();
@@ -1284,7 +1373,16 @@ function submitDesign(stage) {
   }
   const withSubscription = subscription.connected();
   if (!apiKey && !withSubscription) {
-    $('open-settings').click();
+    if (!subscription.checking()) return $('open-settings').click();
+    if (waitingToSend) return;
+    waitingToSend = chat?.id;
+    status(formStatus, 'Connecting to ChatGPT…');
+    void subscription.settled().then(() => {
+      const same = waitingToSend === chat?.id;
+      waitingToSend = null;
+      status(formStatus);
+      if (same) submitDesign(stage);
+    });
     return;
   }
   if (!chat || busy || chat.pending) return;
@@ -1332,6 +1430,12 @@ function submitDesign(stage) {
     conversation = [...earlier, turn];
     refreshControls();
     renderConversation({ latest: true });
+    if (loading) {
+      // This path sends the design from the browser, so wait for the model that is still on its way.
+      status(formStatus, 'Loading the model first…');
+      while (loading) await new Promise(resolve => setTimeout(resolve, 100));
+      input.previous = mode === 'design' ? model.design : null;
+    }
     let activeModel = null;
     let photoReceipt;
     let plannedParts = [];
@@ -1431,7 +1535,9 @@ function submitDesign(stage) {
 for (const id of ['chat-build-details', 'preview-build-details']) $(id).addEventListener('click', () => $('build-dialog').showModal());
 $('stop-build').addEventListener('click', () => runAction($('build-status'), async () => {
   const pending = chat?.pending;
-  if (pending) await acceptCloudChat(await cloudWorkspace.stop(chat.id, pending.id));
+  if (!pending) return;
+  status($('build-status'), 'Stopping…');
+  await acceptCloudChat(await cloudWorkspace.stop(chat.id, pending.id));
   scheduleBuildPoll();
 }));
 
@@ -1443,7 +1549,7 @@ $('load-sample').addEventListener('click', () => runAction($('attachment-status'
   goTo('preview');
 }));
 for (const id of ['new-design', 'library-new-project']) $(id).addEventListener('click', () => runAction(libraryStatus, async () => {
-  await openChat(newChat(selectedFolder ?? ''));
+  openChat(newChat(selectedFolder ?? ''));
   goTo('chat');
   description.focus();
 }));
@@ -1463,7 +1569,7 @@ $('folder-back').addEventListener('click', () => {
 $('project-search').addEventListener('input', renderSavedChats);
 $('project-list').addEventListener('click', event => {
   const button = event.target.closest('button');
-  if (!button || busy) return;
+  if (!button) return;
   const item = workspace.chats.find(candidate => candidate.id === (button.dataset.project || button.dataset.manage));
   if (!item) return;
   if (button.dataset.manage) {
@@ -1477,12 +1583,14 @@ $('project-list').addEventListener('click', event => {
     $('project-dialog').showModal();
     return;
   }
-  void runAction(libraryStatus, async () => {
-    if (chat?.id !== item.id) {
-      status(libraryStatus, `Opening ${chatTitle(item)}…`);
-      await openChat(item);
-      status(libraryStatus);
-    }
+  const row = button.closest('.project-row');
+  if (busy) row.classList.add('opening');
+  whenFree(() => {
+    row.classList.remove('opening');
+    const current = workspace.chats.find(candidate => candidate.id === item.id);
+    if (!current) return;
+    if (chat?.id !== current.id) openChat(current);
+    else if (mode === 'unavailable') void openModel();
     goTo('chat');
   });
 });
@@ -1581,24 +1689,22 @@ $('share-archive').addEventListener('click', async () => {
     if (error.name !== 'AbortError') status($('archive-status'), 'Sharing is unavailable. Use Save backup JSON.', true);
   }
 });
-$('view-latest-version').addEventListener('click', () => runAction($('version-status'), () => chooseVersion(chat.versions.length - 1)));
-$('undo').addEventListener('click', () => runAction($('version-status'), async () => {
-  await chooseVersion(chat.versions[chat.selected]?.parent);
-}));
+$('view-latest-version').addEventListener('click', () => whenFree(() => chooseVersion(chat.versions.length - 1)));
+$('undo').addEventListener('click', () => whenFree(() => chooseVersion(chat.versions[chat.selected]?.parent)));
 $('version-select').addEventListener('change', event => {
   const index = Number(event.target.value);
-  void runAction($('version-status'), async () => {
-    try { await chooseVersion(index); }
-    finally { renderVersions(); }
-  });
+  whenFree(() => chooseVersion(index));
 });
+$('retry-model').addEventListener('click', () => void openModel({ preserveView: true }));
 function compareWith(index) {
   return runAction($('version-status'), async () => {
     try {
       const reference = chat.versions[index];
+      if (reference) status($('version-status'), `Loading ${versionLabel(index)} to compare…`);
       const candidate = reference ? await buildVersion(reference) : null;
       comparison = candidate;
       compared = candidate ? index : -1;
+      status($('version-status'));
       viewer?.setModel(model, comparison, true);
     } finally {
       renderVersions();
@@ -1611,10 +1717,8 @@ $('compare-source').addEventListener('click', () => compareWith(chat.versions[ch
 $('chat-messages').addEventListener('click', event => {
   const link = event.target.closest('button[data-version]');
   if (!link) return;
-  void runAction(formStatus, async () => {
-    await chooseVersion(Number(link.dataset.version));
-    goTo('preview');
-  });
+  goTo('preview');
+  whenFree(() => chooseVersion(Number(link.dataset.version)));
 });
 $('reset-view').addEventListener('click', () => viewer?.reset());
 $('prototype-mode').addEventListener('change', () => { persist(); refreshControls(); });
@@ -1655,6 +1759,9 @@ async function download(format) {
   document.body.append(link);
   link.click();
   link.remove();
+  // The file comes from the workspace, so the browser can take a moment to react.
+  status($('model-export-note'), 'Starting your download…');
+  setTimeout(() => refreshControls(), 5000);
 }
 for (const format of ['stl', 'step']) $('export-' + format).addEventListener('click', () => runAction($('version-status'), () => download(format)));
 $('export-json').addEventListener('click', () => saveFile(JSON.stringify(model.design, null, 2), exportName() + '.json', 'application/json'));
@@ -1713,7 +1820,7 @@ $('chat-backup').addEventListener('change', event => {
     }
     persist(false);
     const recent = [...items].sort((a, b) => b.updated - a.updated)[0];
-    await openChat(workspace.chats.find(item => item.id === recent.id));
+    openChat(workspace.chats.find(item => item.id === recent.id));
     status(libraryStatus, 'Chat backup imported.');
   });
 });
@@ -1736,19 +1843,7 @@ try {
 } catch {
   status(viewerMessage, '3D preview requires WebGL. You can still inspect dimensions and download the model.');
 }
-void runAction(formStatus, async () => {
-  try { workspace = loadWorkspace(localStorage); }
-  catch { /* Storage may be unavailable in this browser. */ }
-  const initial = workspace.chats.find(item => item.id === workspace.active) ?? newChat();
-  try {
-    await openChat(initial);
-    if (owner) setTimeout(syncWorkspace, 0);
-  } catch (error) {
-    if (!initial.versions.length) {
-      status(viewerMessage, 'The geometry engine could not load.');
-      throw error;
-    }
-    await openChat(newChat());
-    status(formStatus, 'The saved model could not be opened. Your saved chat is still listed.', true);
-  }
-});
+try { workspace = loadWorkspace(localStorage); }
+catch { /* Storage may be unavailable in this browser. */ }
+openChat(workspace.chats.find(item => item.id === workspace.active) ?? newChat());
+if (owner) setTimeout(syncWorkspace, 0);

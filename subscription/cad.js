@@ -14,18 +14,39 @@ if [ ! -f "$1/ready" ]; then
 fi
 `;
 
+/** The same design and compiler always give the same solid, so a finished build is never repeated. */
+export async function finishedBuild(store, asset) {
+  try {
+    const found = await store?.asset(`printlab/assets/${asset}.preview.json`);
+    if (!found?.stream) return null;
+    const payload = await new Response(found.stream).json();
+    // A build that dropped or moved something reports that itself. Repeat it instead of hiding it.
+    if (payload.failures?.length || payload.adjusted?.length || !(payload.stl || payload.previewUnavailable)) return null;
+    return { status: 200, payload: { ...payload, asset } };
+  } catch {
+    return null;
+  }
+}
+
 // tolerant: build everything that can be built, report all failures and draw pictures of the result.
 export async function compileCad(design, selected, { tolerant = false } = {}) {
   const hasText = design.operations.some(operation => operation.kind === 'text' || operation.members?.some(member => member.kind === 'text'));
-  const [sandbox, compiler, renderer, font] = await Promise.all([
-    Sandbox.getOrCreate({
-      name: 'printlab-cadquery' + sandboxSuffix, persistent: true, runtime: 'python3.13',
-      resources: { vcpus: 2 }, timeout: 10 * 60_000, keepLastSnapshots: { count: 1 },
-    }),
+  const [compiler, renderer, font] = await Promise.all([
     readFile(join(process.cwd(), 'subscription/build-cad.py')),
     readFile(join(process.cwd(), 'subscription/render_views.py')),
     hasText ? readFile(join(process.cwd(), 'subscription/fonts/DejaVuSans-Bold-Latin.ttf')) : null,
   ]);
+  const assetHash = createHash('sha256').update(compiler).update(JSON.stringify(design));
+  if (font) assetHash.update(font);
+  const asset = assetHash.digest('hex');
+  if (selected == null && !tolerant) {
+    const saved = await finishedBuild(workspaceStore, asset);
+    if (saved) return saved;
+  }
+  const sandbox = await Sandbox.getOrCreate({
+    name: 'printlab-cadquery' + sandboxSuffix, persistent: true, runtime: 'python3.13',
+    resources: { vcpus: 2 }, timeout: 10 * 60_000, keepLastSnapshots: { count: 1 },
+  });
   if (sandbox.expiresAt && sandbox.expiresAt.getTime() - Date.now() < 175_000) {
     await sandbox.extendTimeout(195_000).catch(() => {});
   }
@@ -55,9 +76,6 @@ export async function compileCad(design, selected, { tolerant = false } = {}) {
     const result = await sandbox.readFileToBuffer({ path: output });
     const parsed = JSON.parse(result.toString('utf8'));
     if (parsed.status !== 200 || selected != null) return parsed;
-    const assetHash = createHash('sha256').update(compiler).update(JSON.stringify(design));
-    if (font) assetHash.update(font);
-    const asset = assetHash.digest('hex');
     for (const [extension, type] of [['step', 'model/step'], ['stl', 'model/stl']]) {
       const bytes = await sandbox.readFileToBuffer({ path: posix.join(task, 'result.' + extension) });
       if (!bytes) throw new Error('CAD export could not be read.');

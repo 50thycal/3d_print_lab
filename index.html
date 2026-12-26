@@ -123,7 +123,8 @@
         <div class="viewport" id="viewport">
           <div class="viewport-badge"><span aria-hidden="true"></span> MILLIMETERS</div>
           <img id="viewer-still" class="viewer-still" alt="The model from several sides, with one view cut in half" hidden>
-          <div class="viewport-message" id="viewer-message">Loading sample model…</div>
+          <div class="viewport-message" id="viewer-message" role="status">Loading…</div>
+          <button class="button primary retry-model" id="retry-model" type="button" hidden>Try again</button>
           <div class="overlay-legend" id="overlay-legend" hidden>
             <span><i aria-hidden="true"></i><b id="overlay-active"></b></span>
             <span><i aria-hidden="true"></i><b id="overlay-other"></b></span>

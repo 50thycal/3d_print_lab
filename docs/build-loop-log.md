@@ -91,6 +91,27 @@ By eye, it was not good enough:
 
 **Retest with the real model:** "make them real S scrolls that curl into a spiral at both ends, and make the rose window bigger". The app found a problem after the first compile, repaired it by itself in round 2, and finished with 5 of 5. By eye: two mirrored double spirals, a 28 mm rose window, nothing else changed, and the old 18 mm note was replaced.
 
+## Opening a project
+
+Reported from a phone: "I click on it and it does nothing and seems to be slow". `node lab/open.mjs <checkout>` times it at phone size, with 350 ms per request, a processor slowed four times, and an 8 second rebuild. The live app took up to 38 seconds for that rebuild.
+
+| Step | Before | After |
+| --- | --- | --- |
+| Open the app until the projects are listed | 2.6 s | under 0.1 s |
+| Tap a project until something changes | 1.7 s | under 0.1 s |
+| Tap a project until the model shows | 1.7 s | 1.0 s |
+| Tap a version whose file is gone until something changes | 10.4 s | under 0.1 s |
+| Open that version again on the next visit | 10.7 s, rebuilt again | 1.5 s |
+
+What was wrong, in order of cost:
+
+- **A version without a saved file was rebuilt every time it was opened.** Restored and copied versions hit this. The rebuilt file is now kept and the version points at it. The server also reuses any finished build of the same design.
+- **Nothing changed on screen until the model had loaded,** and every other tap was dropped meanwhile. The project or version now opens at once and the model follows. A tap during other work waits its turn.
+- **A slow connection counted as a missing file** and started a rebuild. Only a missing file does now.
+- **The library waited for ChatGPT's status, then asked for each project separately.** It now starts right away with one request.
+- Model files were downloaded again on every visit. The browser keeps them now.
+- The compiler measured the same solids over and over. Remembering the answers saves 4 to 40 percent with identical output.
+
 ## Where it stands
 
 Real builds on the ChatGPT plan: 8 started, 8 finished as one solid model (or the separate pieces asked for), 6 in one round and 2 in two rounds.

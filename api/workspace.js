@@ -16,6 +16,16 @@ export async function handleWorkspace(request, response, {
   const references = request.headers['x-printlab-versions'] === 'refs';
   const clientChat = async chat => references ? compactChat(store, chat) : expandChat(store, chat, legacyStore);
   const json = (status, data) => response.status(status).json(data);
+  // Model files and saved versions are named by their contents, so they never change.
+  const keep = () => response.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
+  const loadChat = async id => {
+    const path = chatPath(id);
+    const record = await store.read(path);
+    const chat = await recoverBuild(store, enqueue, record?.data ?? null);
+    const presented = await clientChat(chat);
+    if (references && record && chat === record.data && presented !== chat) await store.write(path, presented, record.etag);
+    return presented;
+  };
   if (!secret || secret.length < 24 || !ownerSession(request.headers.cookie, secret, Math.floor(Date.now() / 1000))) return json(401, { error: 'Sign in to your PrintLab workspace first.' });
   if (!store) return json(503, { error: 'Cloud history is unavailable.' });
   try {
@@ -30,6 +40,7 @@ export async function handleWorkspace(request, response, {
         const found = await store.asset(`printlab/assets/${asset}.${format}`);
         if (!found?.stream) return json(404, { error: 'This model file is unavailable.' });
         response.setHeader('Content-Type', format === 'preview.json' ? 'application/json' : format === 'png' ? 'image/png' : 'application/octet-stream');
+        keep();
         const name = params.get('name')?.match(/^[a-z0-9-]{1,120}$/)?.[0] ?? 'printlab-part';
         if (!['png', 'preview.json'].includes(format)) response.setHeader('Content-Disposition', `attachment; filename="${name}.${format}"`);
         return await pipeline(Readable.fromWeb(found.stream), response);
@@ -37,20 +48,30 @@ export async function handleWorkspace(request, response, {
       const version = params.get('version');
       if (version) {
         if (!isVersionId(version)) return json(400, { error: 'Invalid model version.' });
-        return json(200, { design: await readVersionDesign(store, version, legacyStore) });
+        const design = await readVersionDesign(store, version, legacyStore);
+        keep();
+        return json(200, { design });
       }
       const id = params.get('id');
       if (id) {
         if (!isId(id)) return json(400, { error: 'Invalid chat.' });
-        const path = chatPath(id);
-        const record = await store.read(path);
-        const chat = await recoverBuild(store, enqueue, record?.data ?? null);
-        const presented = await clientChat(chat);
-        if (references && record && chat === record.data && presented !== chat) await store.write(path, presented, record.etag);
-        return json(200, { chat: presented, ...(usingSandboxStorage && { storage: 'sandbox' }) });
+        return json(200, { chat: await loadChat(id), ...(usingSandboxStorage && { storage: 'sandbox' }) });
       }
       const result = await store.paths('printlab/chats/', params.get('cursor') || undefined);
-      return json(200, { ids: result.paths.map(path => path.slice('printlab/chats/'.length, -5)), cursor: result.cursor, ...(usingSandboxStorage && { storage: 'sandbox' }) });
+      const ids = result.paths.map(path => path.slice('printlab/chats/'.length, -5));
+      if (params.has('chats')) {
+        // One request for the whole library. A phone would otherwise wait for one round trip after another.
+        const chats = [];
+        let unavailable = 0;
+        for (let index = 0; index < ids.length; index += 12) {
+          for (const found of await Promise.allSettled(ids.slice(index, index + 12).map(loadChat))) {
+            if (found.status === 'fulfilled' && found.value) chats.push(found.value);
+            else unavailable++;
+          }
+        }
+        return json(200, { chats, unavailable, cursor: result.cursor, ...(usingSandboxStorage && { storage: 'sandbox' }) });
+      }
+      return json(200, { ids, cursor: result.cursor, ...(usingSandboxStorage && { storage: 'sandbox' }) });
     }
     if (request.method !== 'POST') return json(405, { error: 'Method unavailable.' });
     if (request.headers.origin !== 'https://' + request.headers.host || !request.headers['content-type']?.startsWith('application/json')) return json(403, { error: 'Open PrintLab directly and retry.' });
@@ -71,6 +92,7 @@ export async function handleWorkspace(request, response, {
     return json(400, { error: 'Unknown workspace action.' });
   } catch (error) {
     if (response.headersSent) return response.destroy(error);
+    response.setHeader('Cache-Control', 'private, no-store');
     console.warn(JSON.stringify({ event: 'printlab.workspace.failed', action: request.body?.action, kind: error?.name, code: error?.code, resource: request.url?.includes('version=') ? 'version' : request.url?.includes('asset=') ? 'asset' : undefined }));
     if (request.method === 'GET' && error?.code === 'missing_version') return json(404, { error: error.message });
     const known = /^(This chat |Invalid build ID|Add a description|Choose |Grid spacing|The existing design)/.test(error?.message);

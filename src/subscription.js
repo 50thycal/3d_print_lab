@@ -39,6 +39,9 @@ export function subscriptionUI({ onChange }) {
   let state = {};
   let revision = 0;
   let busy = false;
+  let checking = true;
+  let settle;
+  const settled = new Promise(resolve => { settle = resolve; });
   let poll;
   const feedback = $('subscription-status');
   const panel = $('settings');
@@ -64,7 +67,7 @@ export function subscriptionUI({ onChange }) {
   function draw() {
     $('owner-form').hidden = !state.available || state.owner;
     $('subscription-actions').hidden = !state.owner;
-    $('subscription-connect').hidden = Boolean(state.connected || state.login);
+    $('subscription-connect').hidden = Boolean(state.connected || state.login || checking);
     $('subscription-disconnect').hidden = !state.connected;
     $('device-login').hidden = !state.login;
     $('device-code').textContent = state.login?.code || '';
@@ -118,6 +121,7 @@ export function subscriptionUI({ onChange }) {
   }
 
   function report() {
+    if (checking && state.owner) return status('Checking your ChatGPT connection…');
     if (state.connected) return status('ChatGPT connected' + (state.plan ? ' · ' + state.plan : ''));
     if (state.login) return status('Waiting for approval on OpenAI.');
     if (state.loginFailed) return status('Sign-in expired or was declined. Start a new sign-in.', true);
@@ -131,12 +135,19 @@ export function subscriptionUI({ onChange }) {
     try {
       const next = await api();
       if (attempt !== revision) return;
+      checking = false;
       state = next;
       report();
     } catch (error) {
-      if (attempt === revision && !background) status(error.message, true);
+      if (attempt === revision) {
+        checking = false;
+        if (!background) status(error.message, true);
+      }
     } finally {
-      if (attempt === revision) draw();
+      if (attempt === revision) {
+        draw();
+        settle();
+      }
     }
   }
 
@@ -144,6 +155,8 @@ export function subscriptionUI({ onChange }) {
     if (busy) return;
     const attempt = ++revision;
     busy = true;
+    checking = false;
+    settle();
     draw();
     status({
       unlock: 'Checking owner access…', connect: 'Starting OpenAI sign-in…',
@@ -190,9 +203,27 @@ export function subscriptionUI({ onChange }) {
   document.addEventListener('visibilitychange', () => {
     if (panel.open && !document.hidden && state.login) void refresh(true);
   });
-  void refresh();
+  // Whose browser this is answers at once. Asking ChatGPT takes longer, and saved work does not need it.
+  async function start() {
+    const attempt = revision;
+    try {
+      const response = await fetch('/api/subscription?owner', { credentials: 'same-origin', cache: 'no-store' });
+      const quick = response.ok ? await response.json() : null;
+      if (quick && attempt === revision) {
+        state = quick;
+        if (!quick.owner) checking = false;
+        report();
+        draw();
+        if (!quick.owner) return settle();
+      }
+    } catch { /* The full check reports the problem. */ }
+    if (attempt === revision) await refresh(true);
+  }
+  void start();
 
   return {
+    checking: () => checking,
+    settled: () => settled,
     open: () => refresh(),
     connected: () => Boolean(state.connected),
     preferences: stage => ({ model: modelFields[stage]?.value || null, effort: effortFields[stage]?.value || null }),

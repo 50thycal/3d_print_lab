@@ -88,12 +88,20 @@ console.log(JSON.stringify({ files: page.slice(0, 100), cursor: page.length > 10
 }
 
 let opening;
+let opened;
+let openedAt = 0;
 export const sandboxStore = createSandboxStore(async () => {
+  // Looking the workspace up costs a round trip, so one answer serves the requests of the next minute.
+  // The client wakes a workspace that stopped meanwhile.
+  if (opened && Date.now() - openedAt < 60_000) return opened;
   opening ??= Sandbox.getOrCreate({
     name: process.env.PRINTLAB_WORKSPACE_SANDBOX || 'printlab-workspace' + (process.env.VERCEL_ENV === 'preview' ? '-preview' : ''),
     persistent: true, timeout: 5 * 60_000, resources: { vcpus: 1 },
     keepLastSnapshots: { count: 1 }, signal: timeout(),
   });
-  try { return await opening; }
-  finally { opening = undefined; }
+  try {
+    opened = await opening;
+    openedAt = Date.now();
+    return opened;
+  } finally { opening = undefined; }
 });

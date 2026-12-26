@@ -18,6 +18,25 @@ started = time.monotonic()
 REPAIR_SECONDS = 95
 
 
+def remembered(name):
+    """Shapes never change once made, and the checks below ask for the same facts many times."""
+    measure = getattr(cq.Shape, name)
+
+    def once(shape, *args, **options):
+        if args or options:
+            return measure(shape, *args, **options)
+        known = shape.__dict__.setdefault("_measured", {})
+        if name not in known:
+            known[name] = measure(shape)
+        return known[name]
+
+    setattr(cq.Shape, name, once)
+
+
+for fact in ("Volume", "isValid"):
+    remembered(fact)
+
+
 def xyz(vector):
     return tuple(vector[axis] for axis in "xyz")
 
