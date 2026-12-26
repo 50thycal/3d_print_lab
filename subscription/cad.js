@@ -71,7 +71,11 @@ export async function compileCad(design, selected, { tolerant = false } = {}) {
     }
     if (tolerant) {
       const picture = await sandbox.readFileToBuffer({ path: posix.join(task, 'result.png') }).catch(() => null);
-      if (picture) parsed.payload.render = 'data:image/png;base64,' + picture.toString('base64');
+      if (picture) {
+        parsed.payload.render = 'data:image/png;base64,' + picture.toString('base64');
+        // Keep the picture next to the model, so the user can see what was compared with the request.
+        if (parsed.payload.asset) await workspaceStore.writeAsset(`printlab/assets/${parsed.payload.asset}.png`, picture, 'image/png').then(() => { parsed.payload.pictured = true; }).catch(() => {});
+      }
     }
     return parsed;
   } finally {

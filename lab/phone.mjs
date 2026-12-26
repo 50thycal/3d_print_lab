@@ -50,6 +50,7 @@ async function compile(design, selected, { tolerant = false } = {}) {
       result.payload.asset = asset;
       assets.set(`printlab/assets/${asset}.step`, await readFile(join(folder, 'out.step')));
       assets.set(`printlab/assets/${asset}.stl`, await readFile(join(folder, 'out.stl')));
+      if (tolerant) { assets.set(`printlab/assets/${asset}.png`, await readFile(join(folder, 'out.png'))); result.payload.pictured = true; }
       assets.set(`printlab/assets/${asset}.preview.json`, JSON.stringify(result.payload));
     }
     return result;

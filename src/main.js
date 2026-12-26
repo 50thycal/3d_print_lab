@@ -181,7 +181,21 @@ function checkDetails(check) {
     check.adjusted?.length && `Moved into contact with the surface: ${check.adjusted.join(', ')}.`,
     !check.pictured && 'The solid was checked, but the finished shape was not compared with your request.',
   ].filter(Boolean);
-  details.append(summary, list, ...notes.map(note => {
+  if (/^[a-f0-9]{64}$/.test(check.picture)) {
+    const link = document.createElement('a');
+    link.className = 'check-picture';
+    link.href = modelFile(check.picture, 'png');
+    link.target = '_blank';
+    link.rel = 'noopener';
+    const image = document.createElement('img');
+    image.alt = 'The finished model from several sides, with one view cut in half';
+    // Load it on the first tap.
+    details.addEventListener('toggle', () => { image.src ||= link.href; }, { once: true });
+    image.addEventListener('error', () => link.remove());
+    link.append(image);
+    details.append(summary, link);
+  } else details.append(summary);
+  details.append(list, ...notes.map(note => {
     const line = document.createElement('p');
     line.textContent = note;
     return line;
@@ -624,8 +638,18 @@ function showModelColor(color = readModelColor(chat?.modelColor) ?? defaultModel
   viewer?.setColors(color, comparisonColor);
 }
 
+// Without a 3D view, show the pictures taken when the model was checked.
+const still = $('viewer-still');
+still.addEventListener('load', () => { still.hidden = false; status(viewerMessage); });
+function showStill() {
+  still.hidden = true;
+  if ((!viewer || model?.previewUnavailable) && model?.asset) still.src = modelFile(model.asset, 'png');
+  else still.removeAttribute('src');
+}
+
 function showModel(preserveView = false) {
   showModelColor();
+  showStill();
   const canvas = $('viewport').querySelector('canvas');
   if (canvas) canvas.hidden = !model;
   if (!model) {

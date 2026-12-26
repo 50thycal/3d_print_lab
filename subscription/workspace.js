@@ -218,10 +218,11 @@ async function finishBuild(store, id, record, attempt, { reply, candidate, issue
 /** Hand over the best model this job has made, and say plainly what is still wrong with it. */
 async function deliver(store, id, record, { stop, attempt, model, photoReceipt = record.data.photoReceipt } = {}) {
   const { best, loop, usage, summary } = record.data;
-  const outcome = describeOutcome({ reply: summary ?? best.reply.reply, problems: best.problems, loop, review: best.review, adjusted: best.adjusted, stop, usage });
+  const outcome = describeOutcome({ reply: summary ?? best.reply.reply, problems: best.problems, loop, review: best.review, adjusted: best.adjusted, stop, usage, picture: best.pictured && best.candidate.asset });
   return finishBuild(store, id, record, attempt, {
     reply: { ...best.reply, reply: outcome.text, choices: best.problems.length ? ['Keep working on what is missing', 'Leave those details out'] : best.reply.choices },
-    candidate: best.candidate, check: outcome.check, model, photoReceipt,
+    // The picture check runs on the planning model. The label names the one that built the shape.
+    candidate: best.candidate, check: outcome.check, model: record.data.model ?? model, photoReceipt,
   });
 }
 
@@ -456,7 +457,7 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
   const built = await buildCadPreview(job.reply.design, job.checks ?? [], async () => compiled.payload);
   const problems = findProblems({ failures, rejected: job.rejected, dimensions: built.dimensionReport });
   const candidate = {
-    reply: job.reply, attempted: built.attempted, adjusted: adjusted.map(({ index }) => job.reply.design.operations[index].label),
+    reply: job.reply, attempted: built.attempted, pictured: compiled.payload.pictured === true, adjusted: adjusted.map(({ index }) => job.reply.design.operations[index].label),
     candidate: { design: built.design, dimensionReport: built.dimensionReport, asset: built.asset, previewUnavailable: built.previewUnavailable, omittedLabels: built.omittedLabels },
   };
   if (problems.length) return continueWith(problems, {}, { candidate, attempted: built.attempted, hasModel: true });
