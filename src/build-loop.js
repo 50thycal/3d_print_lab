@@ -15,6 +15,8 @@ const reasons = {
   empty_solid: 'It would have removed the whole part.',
   shape: 'The shape would not form.',
   loose: 'It would not attach to the body.',
+  time: 'The build ran out of time before it.',
+  slow: 'It took too long to build.',
 };
 
 /** Everything known to be wrong with one attempt, with a weight for comparing attempts. */

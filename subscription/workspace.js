@@ -157,6 +157,8 @@ const stageNames = {
 const message = error => String(error?.message || 'The request did not complete.').slice(0, 600);
 // Four waits of about 200 seconds. The worker gives up on a turn by itself before this.
 const maxWaits = 4;
+// Passes of about three minutes for one model. The last one takes whatever is built by then.
+const maxPasses = 8;
 const buildFamily = phase => phase === 'build' || phase === 'repair';
 
 function buildMessages(input, result) {
@@ -446,8 +448,13 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
     });
   }
 
-  const compiled = await compile(job.reply.design, null, { tolerant: true });
+  const compiled = await compile(job.reply.design, null, { tolerant: true, lastPass: wait + 1 >= maxPasses });
   if (compiled.status === 503) throw asError(compiled);
+  if (compiled.status === 202) {
+    const { done, total } = compiled.payload;
+    await report(done ? `Building the details · ${done} of ${total}` : 'Building the details').catch(() => {});
+    return keepWaiting();
+  }
   const { failures = [], adjusted = [] } = compiled.payload;
   console.info(JSON.stringify({ event: 'printlab.background.cad', id, phase, round: loop.round, status: compiled.status, code: compiled.payload.code, failures: failures.map(failure => failure.code), adjusted: adjusted.length, reducedPreview: compiled.payload.reducedPreview }));
   if (compiled.status !== 200) {

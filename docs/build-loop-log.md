@@ -91,9 +91,42 @@ By eye, it was not good enough:
 
 **Retest with the real model:** "make them real S scrolls that curl into a spiral at both ends, and make the rose window bigger". The app found a problem after the first compile, repaired it by itself in round 2, and finished with 5 of 5. By eye: two mirrored double spirals, a 28 mm rose window, nothing else changed, and the old 18 mm note was replaced.
 
+## Opening a project
+
+Reported from a phone: tapping a project seemed to do nothing, and loading was slow. `node lab/open.mjs <checkout>` times it at phone size, with 350 ms per request, a processor slowed four times, and an 8 second rebuild. The live app took up to 38 seconds for that rebuild.
+
+| Step | Before | After |
+| --- | --- | --- |
+| Open the app until the projects are listed | 2.6 s | under 0.1 s |
+| Tap a project until something changes | 1.7 s | under 0.1 s |
+| Tap a project until the model shows | 1.7 s | 1.0 s |
+| Tap a version whose file is gone until something changes | 10.4 s | under 0.1 s |
+| Open that version again on the next visit | 10.7 s, rebuilt again | 1.5 s |
+
+What was wrong, in order of cost:
+
+- **A version without a saved file was rebuilt every time it was opened.** Restored and copied versions hit this. The rebuilt file is now kept and the version points at it. The server also reuses any finished build of the same design.
+- **Nothing changed on screen until the model had loaded,** and every other tap was dropped meanwhile. The project or version now opens at once and the model follows. A tap during other work waits its turn.
+- **A slow connection counted as a missing file** and started a rebuild. Only a missing file does now.
+- **The library waited for ChatGPT's status, then asked for each project separately.** It now starts right away with one request.
+- Model files were downloaded again on every visit. The browser keeps them now.
+- The compiler measured the same solids over and over. Remembering the answers saves 4 to 40 percent with identical output.
+
+## Large boards
+
+A real request for a full game board, 178 x 248 mm with 85 operations and 29 pieces of lettering, failed on the live app. The design was sound. The compiler needed 206 seconds, the limit was 145, and a timeout left nothing to show.
+
+- **Every operation was joined to the whole model on its own and measured twice,** so each detail cost more than the last. Details that do not touch each other are now joined in one step. The step counts only if the solid is valid, still one piece, and each part changed the volume by exactly its share. A detail that did not is joined on its own, with its own message.
+- The same board now takes 39 seconds. Nine other models give the same size, volume and piece count, in 4 to 15 seconds.
+- **Running out of time no longer ends a build.** Each pass has about three minutes. Then it saves the solid, and the next pass goes on from there, up to eight times, without another AI turn. The 85-operation board cut into 6 second passes gives the same size and volume as in one go.
+- **One operation that gets stuck is left out by itself.** The next pass knows what the last one was stopped on. The rest of the model is built, and the AI is asked to make that one detail another way. `node e2e/passes.mjs` checks both.
+- Checked once on the real servers with 12 second passes: a small change to the 85-operation board took three passes and one AI turn, and finished with every request met.
+- A model may now carry 400 characters of lettering instead of 120.
+- The new `manyparts` shape has 73 operations and one misplaced number. Only that number may be reported.
+
 ## Where it stands
 
-Real builds on the ChatGPT plan: 8 started, 8 finished as one solid model (or the separate pieces asked for), 6 in one round and 2 in two rounds.
+Real builds on the ChatGPT plan: 9 started, 9 finished as one solid model (or the separate pieces asked for), 7 in one round and 2 in two rounds.
 
 Not proven:
 
