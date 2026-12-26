@@ -1062,7 +1062,7 @@ async function openModel({ preserveView = false, fallback, save = false } = {}) 
 
 function showLoading(rebuilding = false) {
   showModel();
-  const label = chat.versions.length > 1 ? versionLabel(chat.selected) : 'model';
+  const label = chat.versions.length > 1 ? versionLabel(chat.selected) : 'the model';
   $('viewport').classList.add('loading-model');
   status(viewerMessage, rebuilding
     ? `Rebuilding ${label} from its design. This can take up to a minute, and only happens once.`
