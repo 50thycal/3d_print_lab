@@ -78,3 +78,26 @@ The check passed everything, and looking at the pictures still found faults:
 - **Tiny title.** The Flight Board title shrank to 4 mm to fit its border. The instructions now say that letters under 5 mm blur, and to make room or say so.
 - The checked picture could not be opened, so nobody could see what was judged. It now sits behind "N of N requests checked".
 - The "Build" label named the model that did the check. Fixed.
+
+## Cycle 6: a harder piece
+
+One request with everything that used to fail: a chapel desk organizer with a pointed gothic doorway into a hollow inside, an eight-petal rose window, six arched side windows, a pitched roof with a card slot, engraved lettering and S-shaped scrolls. It built in one round, in one piece, at 120 x 80 x 110 mm, and the app's check passed 8 of 8.
+
+By eye, it was not good enough:
+
+- **The S scrolls were zigzags.** Smooth curves sampled a spline and then fitted arcs to the samples, which left long flat legs between tight bends. Arcs now go straight from point to point. The same five points give round bends, and vases, handles and loops got rounder too. The picture check now asks whether a named shape would be recognised.
+- **The pictures showed a second, smaller door inside the real one,** and a glow around the lettering. Both came from the shading, which compared each spot with everything nearby, including the far wall seen through the opening. It now compares only with surfaces at nearly the same depth.
+- The project was named "Small Chapel Desk Organizer About" while it built, and the preview showed the name twice. Fixed.
+
+**Retest with the real model:** "make them real S scrolls that curl into a spiral at both ends, and make the rose window bigger". The app found a problem after the first compile, repaired it by itself in round 2, and finished with 5 of 5. By eye: two mirrored double spirals, a 28 mm rose window, nothing else changed, and the old 18 mm note was replaced.
+
+## Where it stands
+
+Real builds on the ChatGPT plan: 8 started, 8 finished as one solid model (or the separate pieces asked for), 6 in one round and 2 in two rounds.
+
+Not proven:
+
+- The old app was never run with the real models, so there is no before number for them. The before and after comparisons in cycles 1 to 4 used a stand-in AI.
+- Nothing has been printed. Fit, strength and overhangs are not checked.
+- The picture check is an AI's judgement. In cycles 5 and 6 it passed a knuckled handle and a zigzag scroll. It is told about both now, but it can still miss style faults.
+- The Flight Board was rebuilt from the screenshot of the failure, not from the saved project.
