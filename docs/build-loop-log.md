@@ -93,7 +93,7 @@ By eye, it was not good enough:
 
 ## Opening a project
 
-Reported from a phone: "I click on it and it does nothing and seems to be slow". `node lab/open.mjs <checkout>` times it at phone size, with 350 ms per request, a processor slowed four times, and an 8 second rebuild. The live app took up to 38 seconds for that rebuild.
+Reported from a phone: tapping a project seemed to do nothing, and loading was slow. `node lab/open.mjs <checkout>` times it at phone size, with 350 ms per request, a processor slowed four times, and an 8 second rebuild. The live app took up to 38 seconds for that rebuild.
 
 | Step | Before | After |
 | --- | --- | --- |
@@ -111,6 +111,15 @@ What was wrong, in order of cost:
 - **The library waited for ChatGPT's status, then asked for each project separately.** It now starts right away with one request.
 - Model files were downloaded again on every visit. The browser keeps them now.
 - The compiler measured the same solids over and over. Remembering the answers saves 4 to 40 percent with identical output.
+
+## Large boards
+
+A real request for a full game board, 178 x 248 mm with 85 operations and 29 pieces of lettering, failed on the live app. The design was sound. The compiler needed 206 seconds, the limit was 145, and a timeout left nothing to show.
+
+- **Every operation was joined to the whole model on its own and measured twice,** so each detail cost more than the last. Details that do not touch each other are now joined in one step. The step counts only if the solid is valid, still one piece, and each part changed the volume by exactly its share. A detail that did not is joined on its own, with its own message.
+- The same board now takes 39 seconds. Nine other models give the same size, volume and piece count, in 4 to 15 seconds.
+- A build that still runs long hands over what it has and names the parts it did not reach.
+- The new `manyparts` shape has 73 operations and one misplaced number. Only that number may be reported.
 
 ## Where it stands
 

@@ -1,3 +1,5 @@
+from OCP.Bnd import Bnd_Box
+from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepExtrema import BRepExtrema_DistShapeShape
 from OCP.BRepTools import BRepTools
 from OCP.gp import gp_Dir, gp_Lin, gp_Pnt
@@ -14,8 +16,10 @@ import cadquery as cq
 from cadquery.occ_impl.shapes import offset
 
 started = time.monotonic()
-# Leave room to export and return the best solid before the 145 second process limit.
+# Leave room to export and return the best solid before the process limit: 145 seconds, or 215 with failures reported.
 REPAIR_SECONDS = 95
+# A build that reports its failures hands over what it has instead of running into the limit.
+BUILD_SECONDS = 165
 
 
 def remembered(name):
@@ -1079,6 +1083,74 @@ def add_to_model(before, op, label, optional=False, moves=None):
         return result, shifted
 
 
+# --- Joining many separate operations at once -------------------------------------------
+
+def rough_box(shape):
+    """A quick box that is never too small. The exact one can take seconds on curved parts."""
+    known = shape.__dict__.setdefault("_measured", {})
+    if "box" not in known:
+        box = Bnd_Box()
+        BRepBndLib.Add_s(shape.wrapped, box, False)
+        known["box"] = box.Get()
+    return known["box"]
+
+
+def apart(first, second):
+    a, b = rough_box(first), rough_box(second)
+    if any(a[axis] > b[axis + 3] + 0.02 or b[axis] > a[axis + 3] + 0.02 for axis in range(3)):
+        return True
+    gap, _ = closest(first, second)
+    return gap is not None and gap > 0.02
+
+
+class Suspects(Exception):
+    """The operations that did not do their part in a joint step."""
+
+
+def join_group(stock, entries, cut):
+    """One boolean for tools that do not touch each other. None unless every tool demonstrably did its part."""
+    owners, units = zip(*[(index, solid) for index, op, shape in entries for solid in (shape.Solids() if op["kind"] == "text" else [shape])])
+    tools = [solid for _, _, shape in entries for solid in shape.Solids()]
+    try:
+        result = stock.cut(*tools) if cut else stock.fuse(*tools)
+        common = stock.intersect(*tools)
+        # The tools are apart, so each shared piece belongs to exactly one of them.
+        shares = [0.0] * len(units)
+        boxes = [rough_box(unit) for unit in units]
+        for piece in common.Solids():
+            middle = piece.Center().toTuple()
+            near = [index for index, box in enumerate(boxes) if all(box[axis] - 0.01 < middle[axis] < box[axis + 3] + 0.01 for axis in range(3))]
+            if len(near) > 1:
+                corner = piece.Vertices()[0]
+                near = [index for index in near if (closest(corner, units[index])[0] or 0) < 0.005]
+            if len(near) != 1:
+                return None
+            shares[near[0]] += piece.Volume()
+        volumes = [unit.Volume() for unit in units]
+        suspects = {owner for owner, share, volume in zip(owners, shares, volumes) if share <= 1e-4 or not cut and volume - share <= 1e-4}
+        if suspects:
+            raise Suspects(suspects)
+        if not result.isValid() or len(result.Solids()) != len(stock.Solids()):
+            return None
+        expected = stock.Volume() - sum(shares) if cut else stock.Volume() + sum(volumes) - sum(shares)
+        return result if abs(result.Volume() - expected) <= 0.02 + 0.001 * sum(volumes) else None
+    except Suspects:
+        raise
+    except Exception:
+        return None
+
+
+def join_separate(stock, entries):
+    """Join operations that are apart from each other. Their order does not matter."""
+    for cut in (False, True):
+        group = [entry for entry in entries if (entry[1]["action"] == "cut") == cut]
+        if group:
+            stock = join_group(stock, group, cut)
+            if stock is None:
+                return None
+    return stock
+
+
 # --- The whole model -------------------------------------------------------------------
 
 def loose_pieces(result, shapes):
@@ -1114,7 +1186,7 @@ def gaps_in_surface(solid):
 
 
 def first_with_gaps(stages):
-    """The first operation whose result cannot be printed cleanly."""
+    """The first stage whose result cannot be printed cleanly."""
     low, high = 0, len(stages) - 1
     while low < high:
         middle = (low + high) // 2
@@ -1122,6 +1194,15 @@ def first_with_gaps(stages):
             high = middle
         else:
             low = middle + 1
+    index, _, before, entries = stages[low]
+    # Several operations joined in one step. Repeat them one by one to name the right one.
+    for index, op, shape in entries[:-1]:
+        try:
+            before = apply_operation(before, shape, op["action"] == "cut", op["label"], False)
+        except ValueError:
+            break
+        if gaps_in_surface(before) or time.monotonic() - started > BUILD_SECONDS:
+            return index
     return stages[low][0]
 
 
@@ -1131,31 +1212,79 @@ def build(design, selection=None, tolerant=False):
     shifts = {}
     for final in (False, True):
         result, selected, omitted, failures, shapes = None, None, [], [], {}
-        stages = []
-        for index, op in enumerate(operations):
+        stages, waiting = [], []
+
+        def join_one(index, op):
+            nonlocal result, selected
             label = f'Operation {index + 1} “{op["label"]}” ({op["kind"]})'
             before = result
             cut = op["action"] == "cut"
             optional = bool(before is not None and design.get("concept") and not cut and op.get("optional"))
             moves = [] if tolerant else None
+            if tolerant and before is not None and time.monotonic() - started > BUILD_SECONDS:
+                failures.append({"index": index, "label": op["label"], "code": "time", "error": f"{label} was not reached within the build time. Use fewer or simpler operations."})
+                return
             try:
                 result, shape = add_to_model(before, op, label, optional, moves)
             except ValueError as error:
                 if optional and index != selection:
                     omitted.append(index)
-                    continue
+                    return
                 if not tolerant or before is None:
                     raise
                 failures.append({"index": index, "label": op["label"], "code": "empty_solid" if isinstance(error, EmptySolidError) else "misplaced" if isinstance(error, MisplacedError) else "shape", "error": str(error)})
-                continue
+                return
             if moves:
                 shifts[index] = shifts.get(index, cq.Vector()) + moves[0]
                 op["position"] = dict(zip("xyz", (cq.Vector(*xyz(op["position"])) + moves[0]).toTuple()))
-            stages.append((index, result))
+            stages.append((index, result, before, []))
             if not cut:
                 shapes[index] = shape
             if index == selection:
                 selected = (before.cut(result) if cut else shape.cut(before)) if before is not None else shape
+
+        def join_waiting(entries):
+            """All in one step when that works out, else in halves, so one bad operation only slows its neighbours."""
+            nonlocal result
+            if not entries:
+                return
+            try:
+                joined = join_separate(result, entries) if len(entries) > 1 else None
+            except Suspects as found:
+                suspects = found.args[0]
+                join_waiting([entry for entry in entries if entry[0] not in suspects])
+                for index, op, _ in entries:
+                    if index in suspects:
+                        join_one(index, op)
+                return
+            if joined is not None:
+                stages.append((entries[-1][0], joined, result, entries))
+                shapes.update((index, shape) for index, op, shape in entries if op["action"] != "cut")
+                result = joined
+            elif len(entries) > 3:
+                middle = len(entries) // 2
+                join_waiting(entries[:middle])
+                join_waiting(entries[middle:])
+            else:
+                for index, op, _ in entries:
+                    join_one(index, op)
+
+        for index, op in enumerate(operations):
+            shape = None
+            if result is not None and index != selection and not op.get("follow"):
+                try:
+                    shape = place(op, op["label"])
+                except ValueError:
+                    pass  # Joining it on its own reports what is wrong.
+            if shape is None or not all(apart(shape, other) for _, _, other in waiting):
+                join_waiting(waiting)
+                waiting = []
+            if shape is None:
+                join_one(index, op)
+            else:
+                waiting.append((index, op, shape))
+        join_waiting(waiting)
+        omitted.sort()
 
         count = len(result.Solids())
         if not count or result.Volume() <= 0:

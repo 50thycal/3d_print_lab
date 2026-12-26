@@ -47,8 +47,8 @@ export async function compileCad(design, selected, { tolerant = false } = {}) {
     name: 'printlab-cadquery' + sandboxSuffix, persistent: true, runtime: 'python3.13',
     resources: { vcpus: 2 }, timeout: 10 * 60_000, keepLastSnapshots: { count: 1 },
   });
-  if (sandbox.expiresAt && sandbox.expiresAt.getTime() - Date.now() < 175_000) {
-    await sandbox.extendTimeout(195_000).catch(() => {});
+  if (sandbox.expiresAt && sandbox.expiresAt.getTime() - Date.now() < 260_000) {
+    await sandbox.extendTimeout(280_000).catch(() => {});
   }
   const root = posix.join(sandbox.cwd, '.printlab-cadquery');
   const task = posix.join(root, randomUUID());
@@ -68,7 +68,7 @@ export async function compileCad(design, selected, { tolerant = false } = {}) {
     const ready = await sandbox.runCommand('flock', [posix.join(root, 'setup.lock'), 'bash', '-c', install, 'printlab', root]);
     if (ready.exitCode !== 0) throw new Error('Could not install the CAD worker.');
     const run = await sandbox.runCommand({
-      cmd: 'timeout', args: ['145', 'python', script, input, output, selected === null || selected === undefined ? '' : String(selected), ...(tolerant ? ['tolerant'] : [])],
+      cmd: 'timeout', args: [tolerant ? '215' : '145', 'python', script, input, output, selected === null || selected === undefined ? '' : String(selected), ...(tolerant ? ['tolerant'] : [])],
       env: { PYTHONPATH: posix.join(root, 'packages'), ...(font && { PRINTLAB_CAD_FONT: fontPath }) },
     });
     if (run.exitCode === 124) return { status: 422, payload: { error: 'CadQuery did not finish within its build time. Try adding the details in a smaller pass.', code: 'compile_timeout' } };
