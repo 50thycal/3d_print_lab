@@ -29,7 +29,8 @@ export async function finishedBuild(store, asset) {
 }
 
 // tolerant: build everything that can be built, report all failures and draw pictures of the result.
-export async function compileCad(design, selected, { tolerant = false } = {}) {
+// A model that needs longer than one pass answers 202. Ask again to go on, or with lastPass to take what there is.
+export async function compileCad(design, selected, { tolerant = false, lastPass = false } = {}) {
   const hasText = design.operations.some(operation => operation.kind === 'text' || operation.members?.some(member => member.kind === 'text'));
   const [compiler, renderer, font] = await Promise.all([
     readFile(join(process.cwd(), 'subscription/build-cad.py')),
@@ -67,15 +68,22 @@ export async function compileCad(design, selected, { tolerant = false } = {}) {
     ]);
     const ready = await sandbox.runCommand('flock', [posix.join(root, 'setup.lock'), 'bash', '-c', install, 'printlab', root]);
     if (ready.exitCode !== 0) throw new Error('Could not install the CAD worker.');
+    const whole = selected == null;
+    const progress = posix.join(root, 'progress', asset + (tolerant ? '-tolerant' : ''));
+    if (whole) await sandbox.runCommand('bash', ['-c', 'mkdir -p "$1" && find "$1" -type f -mtime +0 -delete', 'printlab', posix.dirname(progress)]);
     const run = await sandbox.runCommand({
-      cmd: 'timeout', args: [tolerant ? '215' : '145', 'python', script, input, output, selected === null || selected === undefined ? '' : String(selected), ...(tolerant ? ['tolerant'] : [])],
-      env: { PYTHONPATH: posix.join(root, 'packages'), ...(font && { PRINTLAB_CAD_FONT: fontPath }) },
+      cmd: 'flock', args: ['-w', '30', whole ? progress + '.lock' : input, 'timeout', whole ? '215' : '145', 'python', script, input, output, selected === null || selected === undefined ? '' : String(selected), ...(tolerant ? ['tolerant'] : [])],
+      env: { PYTHONPATH: posix.join(root, 'packages'), ...(font && { PRINTLAB_CAD_FONT: fontPath }), ...(whole && { PRINTLAB_PROGRESS: progress }), ...(lastPass && { PRINTLAB_LAST_PASS: '1' }) },
     });
-    if (run.exitCode === 124) return { status: 422, payload: { error: 'CadQuery did not finish within its build time. Try adding the details in a smaller pass.', code: 'compile_timeout' } };
+    if (run.exitCode === 124) {
+      // The next pass knows what this one was stopped on and leaves it out.
+      if (whole && !lastPass) return { status: 202, payload: { code: 'unfinished' } };
+      return { status: 422, payload: { error: whole ? 'The model takes too long to build. Use fewer, simpler shapes for its most detailed parts.' : 'This feature takes too long to highlight.', code: 'compile_timeout' } };
+    }
     if (run.exitCode !== 0) throw new Error('The CAD worker could not build this design.');
     const result = await sandbox.readFileToBuffer({ path: output });
     const parsed = JSON.parse(result.toString('utf8'));
-    if (parsed.status !== 200 || selected != null) return parsed;
+    if (parsed.status !== 200 || !whole) return parsed;
     for (const [extension, type] of [['step', 'model/step'], ['stl', 'model/stl']]) {
       const bytes = await sandbox.readFileToBuffer({ path: posix.join(task, 'result.' + extension) });
       if (!bytes) throw new Error('CAD export could not be read.');

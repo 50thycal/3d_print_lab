@@ -60,8 +60,8 @@ export async function handleSubscription(request, { secret, now = Math.floor(Dat
       return { status: 400, payload: { error: 'Choose a valid CAD feature.' } };
     }
     try {
-      if (body.tolerant !== true) return await compile(design, selected);
-      const { status, payload: { render: _render, ...payload } } = await compile(design, null, { tolerant: true });
+      if (body.tolerant !== true) return await compile(design, selected, { lastPass: body.lastPass === true });
+      const { status, payload: { render: _render, ...payload } } = await compile(design, null, { tolerant: true, lastPass: body.lastPass === true });
       return { status, payload };
     }
     catch (error) {

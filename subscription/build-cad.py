@@ -16,10 +16,10 @@ import cadquery as cq
 from cadquery.occ_impl.shapes import offset
 
 started = time.monotonic()
-# Leave room to export and return the best solid before the process limit: 145 seconds, or 215 with failures reported.
+# Leave room to export and return the solid before the process limit of 215 seconds.
 REPAIR_SECONDS = 95
-# A build that reports its failures hands over what it has instead of running into the limit.
-BUILD_SECONDS = 165
+# After this a build saves its progress and goes on in the next pass. Without a next pass it hands over what it has.
+BUILD_SECONDS = float(os.environ.get("PRINTLAB_PASS_SECONDS") or 165)
 
 
 def remembered(name):
@@ -1151,6 +1151,68 @@ def join_separate(stock, entries):
     return stock
 
 
+# --- Building in passes ----------------------------------------------------------------
+
+class Unfinished(Exception):
+    """This pass is over. The next one goes on from the saved progress."""
+
+
+class Progress:
+    """Keeps a long build on disk, so a pass that ends or is stopped never starts over.
+
+    It also names what is being worked on. A pass that was stopped in the middle of one operation
+    leaves that name behind, and the next pass does not get stuck on it again."""
+
+    FINISH = -1
+
+    def __init__(self, path, last):
+        self.path, self.last = Path(path), last  # last: there is no next pass.
+        self.state = self.read(".json") or {}
+        self.saved = time.monotonic()
+        self.count = self.state.get("count", 0)
+        busy = self.read(".now")
+        if busy:
+            if busy == [self.FINISH]:
+                self.state["plain"] = True
+            else:
+                name = "alone" if len(busy) > 1 else "stuck"
+                self.state[name] = sorted({*self.state.get(name, []), *busy})
+            self.write(".json", self.state)
+            self.file(".now").unlink()
+
+    def file(self, extension):
+        return self.path.with_name(self.path.name + extension)
+
+    def read(self, extension):
+        try:
+            return json.loads(self.file(extension).read_text())
+        except (OSError, ValueError):
+            return None
+
+    def write(self, extension, value):
+        part = self.file(extension + ".part")
+        part.write_text(json.dumps(value))
+        part.replace(self.file(extension))
+
+    def solid(self):
+        return cq.Shape.importBrep(str(self.file(f".{self.count}.brep"))) if self.state.get("done") else None
+
+    def save(self, result, **facts):
+        self.count += 1
+        if result is not None:
+            result.exportBrep(str(self.file(f".{self.count}.brep")))
+        kept = {name: self.state[name] for name in ("alone", "stuck", "plain") if name in self.state}
+        self.state = {**kept, **facts, "count": self.count}
+        self.write(".json", self.state)
+        self.file(f".{self.count - 1}.brep").unlink(missing_ok=True)
+        self.saved = time.monotonic()
+
+    def clear(self):
+        for file in self.path.parent.glob(self.path.name + ".*"):
+            if file.suffix != ".lock":
+                file.unlink(missing_ok=True)
+
+
 # --- The whole model -------------------------------------------------------------------
 
 def loose_pieces(result, shapes):
@@ -1206,50 +1268,92 @@ def first_with_gaps(stages):
     return stages[low][0]
 
 
-def build(design, selection=None, tolerant=False):
+def build(design, selection=None, tolerant=False, progress=None):
     """Build every operation. In tolerant mode, report all failures and keep the rest."""
     operations = [dict(op) for op in design["operations"]]
-    shifts = {}
-    for final in (False, True):
-        result, selected, omitted, failures, shapes = None, None, [], [], {}
-        stages, waiting = [], []
+    state = progress.state if progress else {}
+    shifts = {int(index): cq.Vector(*shift) for index, shift in state.get("shifts", {}).items()}
+    for index, position in state.get("positions", {}).items():
+        operations[int(index)]["position"] = position
+    final = state.get("final", False)
+    alone, stuck = set(state.get("alone", [])), set(state.get("stuck", []))
+    omitted, failures, done = state.get("omitted", []), state.get("failures", []), set(state.get("done", []))
+    result = progress.solid() if progress else None
+    selected, shapes, fresh = None, {}, False
+    stages = [(None, result, None, [])] if result is not None else []
 
-        def join_one(index, op):
-            nonlocal result, selected
-            label = f'Operation {index + 1} “{op["label"]}” ({op["kind"]})'
-            before = result
-            cut = op["action"] == "cut"
-            optional = bool(before is not None and design.get("concept") and not cut and op.get("optional"))
-            moves = [] if tolerant else None
-            if tolerant and before is not None and time.monotonic() - started > BUILD_SECONDS:
-                failures.append({"index": index, "label": op["label"], "code": "time", "error": f"{label} was not reached within the build time. Use fewer or simpler operations."})
-                return
-            try:
-                result, shape = add_to_model(before, op, label, optional, moves)
-            except ValueError as error:
-                if optional and index != selection:
-                    omitted.append(index)
-                    return
-                if not tolerant or before is None:
-                    raise
-                failures.append({"index": index, "label": op["label"], "code": "empty_solid" if isinstance(error, EmptySolidError) else "misplaced" if isinstance(error, MisplacedError) else "shape", "error": str(error)})
-                return
-            if moves:
-                shifts[index] = shifts.get(index, cq.Vector()) + moves[0]
-                op["position"] = dict(zip("xyz", (cq.Vector(*xyz(op["position"])) + moves[0]).toTuple()))
-            stages.append((index, result, before, []))
-            if not cut:
-                shapes[index] = shape
-            if index == selection:
-                selected = (before.cut(result) if cut else shape.cut(before)) if before is not None else shape
+    def name(index):
+        return f'Operation {index + 1} “{operations[index]["label"]}” ({operations[index]["kind"]})'
 
-        def join_waiting(entries):
-            """All in one step when that works out, else in halves, so one bad operation only slows its neighbours."""
-            nonlocal result
-            if not entries:
+    def out_of_time():
+        return time.monotonic() - started > BUILD_SECONDS
+
+    def save():
+        progress.save(result, done=sorted(done), failures=failures, omitted=omitted, final=final,
+                      shifts={index: shift.toTuple() for index, shift in shifts.items()}, positions={index: operations[index]["position"] for index in shifts})
+
+    def working_on(*indexes):
+        """Say what comes next. This is also where a pass ends when its time is up."""
+        nonlocal fresh
+        if progress is None:
+            return
+        pause = fresh and out_of_time() and not progress.last
+        if fresh and (pause or time.monotonic() - progress.saved > 10):
+            save()
+            fresh = False
+        if pause:
+            progress.file(".now").unlink(missing_ok=True)  # Nothing got stuck.
+            raise Unfinished(len(done), len(operations))
+        progress.write(".now", indexes)
+
+    def join_one(index, op):
+        nonlocal result, selected, fresh
+        label = name(index)
+        before = result
+        cut = op["action"] == "cut"
+        optional = bool(before is not None and design.get("concept") and not cut and op.get("optional"))
+        moves = [] if tolerant else None
+        if index in stuck and (before is None or not tolerant):
+            raise ValueError(f"{label} takes too long to build. Use simpler or fewer shapes for it.")
+        if tolerant and before is not None and (index in stuck or out_of_time() and not (progress and not progress.last)):
+            reason = "takes too long to build. Remove it and build it from simpler or fewer shapes." if index in stuck \
+                else "was not reached within the build time. Use fewer or simpler operations."
+            failures.append({"index": index, "label": op["label"], "code": "slow" if index in stuck else "time", "error": f"{label} {reason}"})
+            done.add(index)
+            fresh = True
+            return
+        working_on(index)
+        done.add(index)
+        fresh = True
+        try:
+            result, shape = add_to_model(before, op, label, optional, moves)
+        except ValueError as error:
+            if optional and index != selection:
+                omitted.append(index)
                 return
+            if not tolerant or before is None:
+                raise
+            failures.append({"index": index, "label": op["label"], "code": "empty_solid" if isinstance(error, EmptySolidError) else "misplaced" if isinstance(error, MisplacedError) else "shape", "error": str(error)})
+            return
+        if moves:
+            shifts[index] = shifts.get(index, cq.Vector()) + moves[0]
+            op["position"] = dict(zip("xyz", (cq.Vector(*xyz(op["position"])) + moves[0]).toTuple()))
+        stages.append((index, result, before, []))
+        if not cut:
+            shapes[index] = shape
+        if index == selection:
+            selected = (before.cut(result) if cut else shape.cut(before)) if before is not None else shape
+
+    def join_waiting(entries):
+        """All in one step when that works out, else in halves, so one bad operation only slows its neighbours."""
+        nonlocal result, fresh
+        if not entries:
+            return
+        joined = None
+        if len(entries) > 1 and not (progress and progress.last and out_of_time()):
+            working_on(*(index for index, _, _ in entries))
             try:
-                joined = join_separate(result, entries) if len(entries) > 1 else None
+                joined = join_separate(result, entries)
             except Suspects as found:
                 suspects = found.args[0]
                 join_waiting([entry for entry in entries if entry[0] not in suspects])
@@ -1257,21 +1361,29 @@ def build(design, selection=None, tolerant=False):
                     if index in suspects:
                         join_one(index, op)
                 return
-            if joined is not None:
-                stages.append((entries[-1][0], joined, result, entries))
-                shapes.update((index, shape) for index, op, shape in entries if op["action"] != "cut")
-                result = joined
-            elif len(entries) > 3:
-                middle = len(entries) // 2
-                join_waiting(entries[:middle])
-                join_waiting(entries[middle:])
-            else:
-                for index, op, _ in entries:
-                    join_one(index, op)
+        if joined is not None:
+            stages.append((entries[-1][0], joined, result, entries))
+            shapes.update((index, shape) for index, op, shape in entries if op["action"] != "cut")
+            result = joined
+            done.update(index for index, _, _ in entries)
+            fresh = True
+        elif len(entries) > 3:
+            middle = len(entries) // 2
+            join_waiting(entries[:middle])
+            join_waiting(entries[middle:])
+        else:
+            for index, op, _ in entries:
+                join_one(index, op)
 
+    while True:
+        waiting = []
         for index, op in enumerate(operations):
+            if index in done:
+                continue
             shape = None
-            if result is not None and index != selection and not op.get("follow"):
+            if result is not None and index != selection and not op.get("follow") and index not in alone and index not in stuck:
+                if progress:
+                    progress.write(".now", [index])
                 try:
                     shape = place(op, op["label"])
                 except ValueError:
@@ -1284,6 +1396,7 @@ def build(design, selection=None, tolerant=False):
             else:
                 waiting.append((index, op, shape))
         join_waiting(waiting)
+        working_on(Progress.FINISH)
         omitted.sort()
 
         count = len(result.Solids())
@@ -1297,6 +1410,14 @@ def build(design, selection=None, tolerant=False):
             break
         if not tolerant:
             raise ValueError("This part has disconnected pieces. Overlap its features, or use a plate layout for separate parts.")
+        # Operations from an earlier pass are only in the solid. Make their shapes again to find the loose ones.
+        failed = {failure["index"] for failure in failures}
+        for index, op in enumerate(operations):
+            if index not in shapes and op["action"] != "cut" and index not in failed and index not in omitted:
+                try:
+                    shapes[index] = place(op, op["label"])
+                except ValueError:
+                    pass
         main, loose = loose_pieces(result, shapes)
         fixable = {}
         for index, gap, toward, _, solid in loose:
@@ -1309,13 +1430,17 @@ def build(design, selection=None, tolerant=False):
             for index, shift in fixable.items():
                 shifts[index] = shift
                 operations[index]["position"] = dict(zip("xyz", (cq.Vector(*xyz(operations[index]["position"])) + shift).toTuple()))
+            final, result, selected = True, None, None
+            omitted, failures, shapes, stages, done = [], [], {}, [], set()
+            if progress:
+                save()
             continue
         for index, gap, toward, center, solid in loose:
-            name = f'Operation {index + 1} “{operations[index]["label"]}” ({operations[index]["kind"]})' if index is not None else "A piece"
+            piece = name(index) if index is not None else "A piece"
             distance = f"{size_of(gap)} mm away from the main body" if gap > 0.005 else "only touching the main body along an edge or face"
             direction = "" if gap <= 0.005 else f" Closest approach is x {size_of(toward.x)}, y {size_of(toward.y)}, z {size_of(toward.z)} mm."
             failures.append({"index": index, "label": operations[index]["label"] if index is not None else "Loose piece", "code": "loose",
-                             "error": f"{name} is a separate piece, {distance}.{direction} Overlap it with the body by at least 0.3 mm. The loose piece spans {spans(solid)} mm."})
+                             "error": f"{piece} is a separate piece, {distance}.{direction} Overlap it with the body by at least 0.3 mm. The loose piece spans {spans(solid)} mm."})
         result, count = main, 1
         break
 
@@ -1325,10 +1450,10 @@ def build(design, selection=None, tolerant=False):
         raise ValueError(f"The finished model must be between 0.2 and 500 mm on each axis. It measures {' × '.join(size_of(value) for value in dimensions)} mm.")
     origin = ((bounds.xmin + bounds.xmax) / 2, (bounds.ymin + bounds.ymax) / 2, bounds.zmin)
     # Measure first. A meshed solid reports a looser box.
-    if tolerant and gaps_in_surface(result):
+    if tolerant and not (progress and progress.state.get("plain")) and gaps_in_surface(result):
         index = first_with_gaps(stages)
-        failures.append({"index": index, "label": operations[index]["label"], "code": "gaps",
-                         "error": f'Operation {index + 1} “{operations[index]["label"]}” ({operations[index]["kind"]}) leaves gaps in the surface of the print file. Build that feature another way: use simpler shapes, larger radii, or overlap it with the body by at least 0.5 mm instead of letting surfaces only touch.'})
+        failures.append({"index": index, "label": operations[index]["label"] if index is not None else "The surface", "code": "gaps",
+                         "error": f'{name(index) if index is not None else "One of the features"} leaves gaps in the surface of the print file. Build that feature another way: use simpler shapes, larger radii, or overlap it with the body by at least 0.5 mm instead of letting surfaces only touch.'})
     if selected is not None:
         if design["operations"][selection]["action"] == "add":
             selected = selected.intersect(result)
@@ -1344,15 +1469,18 @@ PREVIEW_BUDGET = 1_800_000
 
 def main(input_path, output_path, selected="", mode=""):
     output = Path(output_path)
+    progress = None
     try:
         selection = int(selected) if selected else None
         tolerant = mode == "tolerant"
+        if selection is None and os.environ.get("PRINTLAB_PROGRESS"):
+            progress = Progress(os.environ["PRINTLAB_PROGRESS"], os.environ.get("PRINTLAB_LAST_PASS") == "1")
         views = []
-        solid, dimensions, origin, count, omitted, failures, adjusted = build(json.loads(Path(input_path).read_text()), selection, tolerant)
+        solid, dimensions, origin, count, omitted, failures, adjusted = build(json.loads(Path(input_path).read_text()), selection, tolerant, progress)
         stl, step = output.with_suffix(".stl"), output.with_suffix(".step")
         # Keep the fine export independent of the browser preview budget.
         solid.exportStl(str(stl), tolerance=0.10, angularTolerance=0.25, relative=False)
-        if tolerant:
+        if tolerant and not (progress and progress.state.get("plain")):
             try:
                 sys.path.insert(0, str(Path(__file__).parent))
                 from render_views import contact_sheet
@@ -1377,10 +1505,16 @@ def main(input_path, output_path, selected="", mode=""):
         data = {"stl": base64.b64encode(preview.read_bytes()).decode()} if preview else {"previewUnavailable": True}
         result = {"status": 200, "payload": {**data, "dimensions": dimensions, "origin": origin, "volume": solid.Volume(), "solidCount": count, "omittedOperations": omitted, "reducedPreview": preview is not None and preview != stl,
                                              **({"failures": failures, "adjusted": adjusted, "views": views} if tolerant else {})}}
+    except Unfinished as pause:
+        done, total = pause.args
+        progress = None
+        result = {"status": 202, "payload": {"code": "unfinished", "done": done, "total": total}}
     except ValueError as error:
         code = "empty_solid" if isinstance(error, EmptySolidError) else "invalid_geometry"
         result = {"status": 422, "payload": {"error": str(error), "code": code}}
     output.write_text(json.dumps(result))
+    if progress:
+        progress.clear()
 
 
 if __name__ == "__main__":

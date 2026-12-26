@@ -228,7 +228,13 @@ export function subscriptionUI({ onChange }) {
     connected: () => Boolean(state.connected),
     preferences: stage => ({ model: modelFields[stage]?.value || null, effort: effortFields[stage]?.value || null }),
     planningEnabled: () => workflow.value !== 'single',
-    compile: (design, featureIndex, options) => api('compile', { design, featureIndex, ...options }),
+    compile: async (design, featureIndex, options) => {
+      // A large model takes several passes. Each one goes on where the last one ended.
+      for (let pass = 1; ; pass++) {
+        const built = await api('compile', { design, featureIndex, ...options, ...(pass > 5 && { lastPass: true }) });
+        if (built.code !== 'unfinished') return built;
+      }
+    },
     generate: async (input, onProgress) => {
       const model = modelFields[input.stage ?? 'build']?.value || null;
       const effort = effortFields[input.stage]?.value || null;

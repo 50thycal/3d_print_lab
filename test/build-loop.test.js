@@ -47,7 +47,7 @@ async function run({ answers, compiles, planning = false, onStep, input = { desc
       },
       compile: async (value, selected, options) => {
         assert.equal(options.tolerant, true);
-        return compiles(value);
+        return compiles(value, options);
       },
     });
   }
@@ -198,4 +198,38 @@ test('the loop counts only real progress', () => {
   assert.equal(loop.sinceBest, 1);
   assert.equal(recordAttempt(loop, [problem], { now: 46 * 60_000 }).stop, 'time');
   assert.ok(repairIssues([problem], loop)[0].length <= 900);
+});
+
+test('a model that needs longer than one pass goes on by itself, without another AI turn', async () => {
+  const passes = [];
+  const labels = [];
+  const { chat, calls, reply } = await run({
+    answers: request => request.stage === 'review' ? { review: [met('All numbers')] } : { reply: 'Here is the board.', design: design('Base', 'Numbers') },
+    onStep: async ({ read }) => labels.push((await read()).pending.label),
+    compiles: (_value, options) => {
+      passes.push(options.lastPass);
+      return passes.length < 4 ? { status: 202, payload: { code: 'unfinished', ...(passes.length > 1 && { done: passes.length, total: 9 }) } } : solid();
+    },
+  });
+  assert.deepEqual(passes, [false, false, false, false]);
+  assert.equal(calls.filter(call => call.stage !== 'review').length, 1);
+  assert.ok(labels.includes('Building the details · 2 of 9'));
+  assert.deepEqual(reply.check.missing, []);
+  assert.equal(chat.versions.length, 1);
+});
+
+test('a detail that takes too long goes back to the AI by name, and the last pass takes what there is', async () => {
+  let compiled = 0;
+  const { calls, reply, chat } = await run({
+    answers: request => request.stage === 'review' ? { review: [met('A cup')] } : { reply: 'Here is the board.', design: design('Base', 'Cup') },
+    compiles: (_value, { lastPass }) => {
+      compiled++;
+      if (compiled > 8) return solid();
+      assert.equal(lastPass, compiled === 8);
+      return lastPass ? solid({ failures: [{ index: 1, label: 'Cup', code: 'slow', error: 'Operation 2 “Cup” takes too long to build.' }] }) : { status: 202, payload: { code: 'unfinished' } };
+    },
+  });
+  assert.match(calls.find(call => call.repair).repair.issues[0], /“Cup” takes too long/);
+  assert.deepEqual(reply.check.missing, []);
+  assert.equal(chat.versions.length, 1);
 });
