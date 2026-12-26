@@ -338,7 +338,7 @@ export function validateCadDesign(value, rejected) {
         if (operation.follow === true) result.follow = true;
         delete result.optional;
         characterCount += result.text.length;
-        if (characterCount > 120) throw new Error('Keep the lettering to at most 120 characters in total.');
+        if (characterCount > 400) throw new Error('Keep the lettering to at most 400 characters in total.');
       }
       if (kind === 'sweep') {
         if (!Array.isArray(operation.points) || operation.points.length < 2 || operation.points.length > 12) invalid();
