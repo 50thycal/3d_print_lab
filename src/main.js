@@ -137,6 +137,72 @@ function photoReceiptText(receipt, count) {
   return Object.hasOwn(labels, receipt) ? labels[receipt] : '';
 }
 
+const checkMarks = { met: ['✓', 'Matches'], partly: ['~', 'Partly'], wrong: ['✕', 'Not right'], missing: ['✕', 'Missing'] };
+
+// Only one password box at a time, so a password manager offers the owner code to the right one.
+$('api-key').closest('details')?.addEventListener('toggle', event => { $('api-key').type = event.target.open ? 'password' : 'text'; });
+
+// The reply stays short. What was compared, corrected or left out is one tap away.
+function checkDetails(check) {
+  const details = document.createElement('details');
+  details.className = 'check-details';
+  const summary = document.createElement('summary');
+  const missing = check.missing ?? [];
+  const met = (check.items ?? []).filter(item => item.status === 'met').length;
+  summary.textContent = missing.length ? 'See what’s missing and why'
+    : check.items?.length ? `${met} of ${check.items.length} requests checked` : 'What I checked';
+  details.classList.toggle('has-missing', missing.length > 0);
+  const list = document.createElement('ul');
+  const add = (kind, label, note) => {
+    const [mark, spoken] = checkMarks[kind];
+    const row = document.createElement('li');
+    row.className = 'check-' + kind;
+    const icon = document.createElement('span');
+    icon.textContent = mark;
+    icon.setAttribute('role', 'img');
+    icon.setAttribute('aria-label', spoken);
+    const text = document.createElement('div');
+    const name = document.createElement('strong');
+    name.textContent = label;
+    text.append(name);
+    if (note && kind !== 'met') {
+      const reason = document.createElement('small');
+      reason.textContent = note;
+      text.append(reason);
+    }
+    row.append(icon, text);
+    list.append(row);
+  };
+  for (const item of missing) add('missing', item.label, item.reason);
+  for (const item of check.items ?? []) if (!missing.some(entry => entry.label === item.requirement)) add(item.status, item.requirement, item.evidence);
+  const notes = [
+    check.about,
+    check.rounds > 1 && `Took ${check.rounds} rounds.`,
+    check.adjusted?.length && `Moved into contact with the surface: ${check.adjusted.join(', ')}.`,
+    !check.pictured && 'The solid was checked, but the finished shape was not compared with your request.',
+  ].filter(Boolean);
+  if (/^[a-f0-9]{64}$/.test(check.picture)) {
+    const link = document.createElement('a');
+    link.className = 'check-picture';
+    link.href = modelFile(check.picture, 'png');
+    link.target = '_blank';
+    link.rel = 'noopener';
+    const image = document.createElement('img');
+    image.alt = 'The finished model from several sides, with one view cut in half';
+    // Load it on the first tap.
+    details.addEventListener('toggle', () => { image.src ||= link.href; }, { once: true });
+    image.addEventListener('error', () => link.remove());
+    link.append(image);
+    details.append(summary, link);
+  } else details.append(summary);
+  details.append(list, ...notes.map(note => {
+    const line = document.createElement('p');
+    line.textContent = note;
+    return line;
+  }));
+  return details;
+}
+
 function renderConversation({ latest = false } = {}) {
   const list = $('chat-messages');
   const pendingTurn = submitting?.chatId === chat?.id ? submitting?.turn : null;
@@ -172,6 +238,7 @@ function renderConversation({ latest = false } = {}) {
       }
       item.append(issues);
     }
+    if (turn.role === 'assistant' && turn.check) item.append(checkDetails(turn.check));
     const receiptText = turn.role === 'assistant' && photoReceiptText(turn.photoReceipt, turn.photoCount);
     if (receiptText) {
       const receipt = document.createElement('small');
@@ -203,6 +270,7 @@ function renderConversation({ latest = false } = {}) {
   const last = conversation.at(-1);
   const suggestions = $('quick-replies');
   const choices = last?.role === 'assistant' ? replyChoices(last.choices, Number.isInteger(last.version)) : [];
+  showKeepGoing();
   $('suggestion-tools').classList.toggle('has-value', Boolean(choices.length));
   suggestions.hidden = !choices.length;
   suggestions.replaceChildren(...choices.map(choice => {
@@ -222,6 +290,13 @@ function renderConversation({ latest = false } = {}) {
   }));
   if (latest || switched) scrollToLatest();
 }
+
+$('keep-going').addEventListener('click', () => {
+  const missing = conversation.at(-1)?.check?.missing ?? [];
+  if (!missing.length || busy || chat?.pending) return;
+  description.value = ('Keep working on this. Still to fix:\n' + missing.map(item => '- ' + item.label).join('\n')).slice(0, description.maxLength);
+  $('design-form').requestSubmit();
+});
 
 $('copy-conversation').addEventListener('click', event => {
   const transcript = conversation.map(turn => (turn.role === 'user' ? 'You' : 'PrintLab') + ':\n' + turnText(turn)).join('\n\n');
@@ -265,7 +340,11 @@ function refreshControls() {
   const pending = Boolean(chat && (chat.pending || submitting?.chatId === chat.id));
   for (const field of [description, measurement]) field.disabled = pending;
   const building = Boolean(chat?.pending);
-  status($('pending-reply'), building ? 'Building model…' : pending ? 'Sending…' : '');
+  showKeepGoing();
+  const thread = $('chat-thread');
+  const atEnd = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 40;
+  status($('pending-reply'), building ? pendingSummary(chat.pending) : pending ? 'Sending…' : '');
+  if (pending && atEnd) thread.scrollTop = thread.scrollHeight;
   const action = $('prototype-mode').checked ? 'Build concept' : 'Build model';
   $('generate').setAttribute('aria-label', action);
   $('generate').title = action;
@@ -441,6 +520,7 @@ function renderSavedChats() {
   if ($('chat-project').textContent !== context) {
     $('chat-project').textContent = context;
     $('preview-project').textContent = context;
+    $('preview-name').hidden = $('preview-name').textContent === context;
   }
   const signature = JSON.stringify([selectedFolder, query, chat?.id, folders.map(folder => [folder, folderCount(folder)]),
     visible.map(item => [item.id, chatTitle(item), item.versions.length, Boolean(item.pending), chatFolder(item)])]);
@@ -559,8 +639,18 @@ function showModelColor(color = readModelColor(chat?.modelColor) ?? defaultModel
   viewer?.setColors(color, comparisonColor);
 }
 
+// Without a 3D view, show the pictures taken when the model was checked.
+const still = $('viewer-still');
+still.addEventListener('load', () => { still.hidden = false; status(viewerMessage); });
+function showStill() {
+  still.hidden = true;
+  if ((!viewer || model?.previewUnavailable) && model?.asset) still.src = modelFile(model.asset, 'png');
+  else still.removeAttribute('src');
+}
+
 function showModel(preserveView = false) {
   showModelColor();
+  showStill();
   const canvas = $('viewport').querySelector('canvas');
   if (canvas) canvas.hidden = !model;
   if (!model) {
@@ -574,6 +664,7 @@ function showModel(preserveView = false) {
   }
   const { design, dimensions, triangles } = model;
   $('preview-name').textContent = mode === 'sample' ? design.name + ' · Sample' : design.name;
+  $('preview-name').hidden = $('preview-name').textContent === $('preview-project').textContent;
   $('model-dimensions').textContent = dimensions.map(n => Number(n.toFixed(2))).join(' × ') + ' mm';
   $('model-check').textContent = ((model.solidCount ?? 1) > 1 ? model.solidCount + ' separate solids' : 'One connected solid') + (model.previewUnavailable ? ' · Preview unavailable' : ' · ' + triangles.toLocaleString() + ' triangles');
   $('model-summary').textContent = design.summary;
@@ -709,6 +800,22 @@ async function acceptCloudChat(next) {
   showBuildStatus();
 }
 
+function showKeepGoing() {
+  const last = conversation.at(-1);
+  const unfinished = last?.role === 'assistant' && last.check?.missing?.length && Number.isInteger(last.version);
+  const button = $('keep-going');
+  const thread = $('chat-thread');
+  const shown = unfinished && !chat?.pending && !submitting && !busy;
+  const atEnd = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 40;
+  if (shown && button.hidden && atEnd) requestAnimationFrame(() => { thread.scrollTop = thread.scrollHeight; });
+  button.hidden = !shown;
+}
+
+function pendingSummary({ phase, label, round }) {
+  if (round && phase === 'repair' && label) return label.replace(/…?$/, '…');
+  return { plan: 'Planning the shape…', compile: 'Checking the solid…', recompile: 'Checking the fixes…', review: 'Comparing the model with your request…' }[phase] ?? 'Building model…';
+}
+
 function showBuildStatus() {
   const pending = chat?.pending;
   const count = workspace.chats.filter(item => item.pending).length;
@@ -716,8 +823,9 @@ function showBuildStatus() {
     plan: 'Planning the shape',
     build: 'Building the CAD model',
     compile: 'Checking the solid',
-    repair: 'Repairing failed geometry',
-    recompile: 'Checking the repaired solid',
+    review: 'Comparing it with your request',
+    repair: 'Fixing details',
+    recompile: 'Checking the fixes',
   };
   const stage = pending ? phases[pending.phase] ?? 'Queued for a background build'
     : chat?.buildError ? 'Build interrupted' : count ? 'Background builds' : '';
@@ -732,12 +840,12 @@ function showBuildStatus() {
   $('build-background').hidden = !pending;
   $('build-progress').hidden = !pending;
   if (pending) {
-    const steps = pending.planned === false ? ['build', 'compile'] :
-      pending.planned || pending.phase === 'plan' ? ['plan', 'build', 'compile'] : [];
-    const step = steps.indexOf(pending.phase);
+    const steps = pending.planned === false ? ['build', 'compile', 'review'] :
+      pending.planned || pending.phase === 'plan' ? ['plan', 'build', 'compile', 'review'] : [];
+    // Later rounds have no fixed length, so the bar shows activity instead of a percentage.
+    const step = pending.round ? -1 : steps.indexOf(pending.phase);
     const bar = $('build-progress-bar');
-    const extraCheck = pending.phase === 'repair' || pending.phase === 'recompile';
-    let label = extraCheck ? 'Extra step' : 'In progress';
+    let label = pending.round ? `It keeps going until the model matches or stops improving.` : 'In progress';
     if (step >= 0) {
       const percent = Math.round(100 * step / steps.length);
       if (bar.value !== percent || !bar.hasAttribute('value')) bar.value = percent;
@@ -747,7 +855,7 @@ function showBuildStatus() {
     }
     const progressText = $('build-progress-text');
     if (progressText.textContent !== label) progressText.textContent = label;
-    const summary = bar.hasAttribute('value') ? 'Building · ' + bar.value + '%' : 'Building';
+    const summary = pending.round ? 'Fixing · round ' + (pending.round + 1) : bar.hasAttribute('value') ? 'Building · ' + bar.value + '%' : 'Building';
     for (const id of ['chat-build-details', 'preview-build-details']) {
       if ($(id).textContent !== summary) $(id).textContent = summary;
     }
@@ -763,6 +871,7 @@ function showBuildStatus() {
     Boolean(!pending && chat?.buildError));
   $('build-card').classList.toggle('building', Boolean(pending));
   $('stop-build').hidden = !pending || !owner;
+  $('stop-build').textContent = pending?.round ? 'Stop and keep the best' : 'Cancel build';
   refreshControls();
 }
 
@@ -837,7 +946,10 @@ async function syncWorkspace() {
     }
     const recent = workspace.chats.find(item => item.pending) ?? workspace.chats[0];
     if (!chat.messages.length && !chat.versions.length && !description.value && recent && recent.id !== chat.id) {
-      await runAction(formStatus, () => openChat(recent));
+      await runAction(formStatus, async () => {
+        for (const line of [formStatus, libraryStatus]) status(line, `Opening ${chatTitle(recent)}…`);
+        try { await openChat(recent); } finally { status(libraryStatus); }
+      });
     }
     status($('save-status'), unavailable ? 'Some saved chats could not be loaded. Checking again when you reconnect.' :
       storage === 'sandbox' ? 'New builds are saved to the backup workspace. Older cloud models may be unavailable.' :
@@ -907,9 +1019,9 @@ function installModel(candidate) {
   return next;
 }
 
-async function buildPreview(design, checks = []) {
+async function buildPreview(design, checks = [], options) {
   return design.engine === 'cadquery'
-    ? buildCadPreview(design, checks, subscription.compile)
+    ? buildCadPreview(design, checks, value => subscription.compile(value, null, options))
     : buildModel(design, wasmUrl, checks);
 }
 
@@ -1285,11 +1397,11 @@ function submitDesign(stage) {
           // Let the status paint before building geometry.
           await new Promise(resolve => setTimeout(resolve, 40));
           if (design.engine === 'cadquery') progress('Building the solid in CadQuery…');
-          return buildPreview(design, checks);
+          return buildPreview(design, checks, { tolerant: true });
         },
       });
       const reply = { role: 'assistant', text: result.reply.reply, choices: result.reply.choices };
-      if (result.repaired) reply.text += '\n\nPrintLab corrected the geometry after the first check.';
+      if (result.check) reply.check = result.check;
       if (photoReceipt) {
         reply.photoReceipt = photoReceipt;
         reply.photoCount = input.images.length;
@@ -1366,7 +1478,11 @@ $('project-list').addEventListener('click', event => {
     return;
   }
   void runAction(libraryStatus, async () => {
-    if (chat?.id !== item.id) await openChat(item);
+    if (chat?.id !== item.id) {
+      status(libraryStatus, `Opening ${chatTitle(item)}…`);
+      await openChat(item);
+      status(libraryStatus);
+    }
     goTo('chat');
   });
 });

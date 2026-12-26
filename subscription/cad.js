@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { Sandbox } from '@vercel/sandbox';
-import { workspaceStore } from './workspace-store.js';
+import { sandboxSuffix, workspaceStore } from './workspace-store.js';
 
 const install = `set -eu
 umask 077
@@ -14,14 +14,16 @@ if [ ! -f "$1/ready" ]; then
 fi
 `;
 
-export async function compileCad(design, selected) {
+// tolerant: build everything that can be built, report all failures and draw pictures of the result.
+export async function compileCad(design, selected, { tolerant = false } = {}) {
   const hasText = design.operations.some(operation => operation.kind === 'text' || operation.members?.some(member => member.kind === 'text'));
-  const [sandbox, compiler, font] = await Promise.all([
+  const [sandbox, compiler, renderer, font] = await Promise.all([
     Sandbox.getOrCreate({
-      name: 'printlab-cadquery', persistent: true, runtime: 'python3.13',
+      name: 'printlab-cadquery' + sandboxSuffix, persistent: true, runtime: 'python3.13',
       resources: { vcpus: 2 }, timeout: 10 * 60_000, keepLastSnapshots: { count: 1 },
     }),
     readFile(join(process.cwd(), 'subscription/build-cad.py')),
+    readFile(join(process.cwd(), 'subscription/render_views.py')),
     hasText ? readFile(join(process.cwd(), 'subscription/fonts/DejaVuSans-Bold-Latin.ttf')) : null,
   ]);
   if (sandbox.expiresAt && sandbox.expiresAt.getTime() - Date.now() < 175_000) {
@@ -38,13 +40,14 @@ export async function compileCad(design, selected) {
   try {
     await sandbox.writeFiles([
       { path: script, content: compiler },
+      { path: posix.join(task, 'render_views.py'), content: renderer },
       { path: input, content: Buffer.from(JSON.stringify(design)) },
       ...(font ? [{ path: fontPath, content: font }] : []),
     ]);
     const ready = await sandbox.runCommand('flock', [posix.join(root, 'setup.lock'), 'bash', '-c', install, 'printlab', root]);
     if (ready.exitCode !== 0) throw new Error('Could not install the CAD worker.');
     const run = await sandbox.runCommand({
-      cmd: 'timeout', args: ['145', 'python', script, input, output, selected === null || selected === undefined ? '' : String(selected)],
+      cmd: 'timeout', args: ['145', 'python', script, input, output, selected === null || selected === undefined ? '' : String(selected), ...(tolerant ? ['tolerant'] : [])],
       env: { PYTHONPATH: posix.join(root, 'packages'), ...(font && { PRINTLAB_CAD_FONT: fontPath }) },
     });
     if (run.exitCode === 124) return { status: 422, payload: { error: 'CadQuery did not finish within its build time. Try adding the details in a smaller pass.', code: 'compile_timeout' } };
@@ -65,6 +68,14 @@ export async function compileCad(design, selected) {
       parsed.payload.asset = asset;
       await workspaceStore.writeAsset(`printlab/assets/${asset}.preview.json`,
         Buffer.from(JSON.stringify(parsed.payload)), 'application/json');
+    }
+    if (tolerant) {
+      const picture = await sandbox.readFileToBuffer({ path: posix.join(task, 'result.png') }).catch(() => null);
+      if (picture) {
+        parsed.payload.render = 'data:image/png;base64,' + picture.toString('base64');
+        // Keep the picture next to the model, so the user can see what was compared with the request.
+        if (parsed.payload.asset) await workspaceStore.writeAsset(`printlab/assets/${parsed.payload.asset}.png`, picture, 'image/png').then(() => { parsed.payload.pictured = true; }).catch(() => {});
+      }
     }
     return parsed;
   } finally {

@@ -26,12 +26,12 @@ export async function handleWorkspace(request, response, {
       if (asset) {
         if (!/^[a-f0-9]{64}$/.test(asset)) return json(400, { error: 'Invalid model file.' });
         const format = params.get('format');
-        if (!['stl', 'step', 'preview.json'].includes(format)) return json(400, { error: 'Invalid file format.' });
+        if (!['stl', 'step', 'png', 'preview.json'].includes(format)) return json(400, { error: 'Invalid file format.' });
         const found = await store.asset(`printlab/assets/${asset}.${format}`);
         if (!found?.stream) return json(404, { error: 'This model file is unavailable.' });
-        response.setHeader('Content-Type', format === 'preview.json' ? 'application/json' : 'application/octet-stream');
+        response.setHeader('Content-Type', format === 'preview.json' ? 'application/json' : format === 'png' ? 'image/png' : 'application/octet-stream');
         const name = params.get('name')?.match(/^[a-z0-9-]{1,120}$/)?.[0] ?? 'printlab-part';
-        if (format !== 'preview.json') response.setHeader('Content-Disposition', `attachment; filename="${name}.${format}"`);
+        if (!['png', 'preview.json'].includes(format)) response.setHeader('Content-Disposition', `attachment; filename="${name}.${format}"`);
         return await pipeline(Readable.fromWeb(found.stream), response);
       }
       const version = params.get('version');

@@ -59,7 +59,11 @@ export async function handleSubscription(request, { secret, now = Math.floor(Dat
     if (selected !== null && (!Number.isInteger(selected) || selected < 0 || selected >= design.operations.length)) {
       return { status: 400, payload: { error: 'Choose a valid CAD feature.' } };
     }
-    try { return await compile(design, selected); }
+    try {
+      if (body.tolerant !== true) return await compile(design, selected);
+      const { status, payload: { render: _render, ...payload } } = await compile(design, null, { tolerant: true });
+      return { status, payload };
+    }
     catch (error) {
       console.warn('PrintLab CAD worker unavailable', { kind: error?.code ?? error?.name, message: error?.message });
       return { status: 503, payload: { error: 'The CadQuery worker is temporarily unavailable. Try again.' } };

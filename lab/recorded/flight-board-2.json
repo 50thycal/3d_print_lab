@@ -1,0 +1,891 @@
+{
+ "reply": "I added the coffee cup with its handle and steam at the bottom left, and swapped the four plain switch blocks for real sliders. Each slot now has its six tick lines beside it and its number, 1 to 4, below. The four red knobs are separate pieces laid out in front of the board. To fit one, line its foot up with the slot, push it in from the front, then give it a quarter turn so the foot catches in the channel underneath. I moved the cup about 3.5 mm to the right of the photo so it misses the mounting hole. The gauges, dice, title and throttle are unchanged.",
+ "design": {
+  "engine": "cad-patch",
+  "summary": "Adds the coffee cup, four slider slots with ticks and numbers, and four separate slider knobs in place of the switch blocks.",
+  "layout": "plate",
+  "needsReview": true,
+  "assumptions": [
+   "Slider, tick and cup positions are estimated from the photo at about 200 mm board width.",
+   "The four slider slots replace the four switch blocks.",
+   "Each slider stem has 0.35 mm of clearance per side.",
+   "The cup sits about 3.5 mm right of the photo to clear the mounting hole."
+  ],
+  "edits": [
+   {
+    "action": "remove",
+    "operationIndex": 26
+   },
+   {
+    "action": "remove",
+    "operationIndex": 27
+   },
+   {
+    "action": "remove",
+    "operationIndex": 28
+   },
+   {
+    "action": "remove",
+    "operationIndex": 29
+   },
+   {
+    "action": "append",
+    "operation": {
+     "kind": "repeat",
+     "label": "Slider slots",
+     "action": "cut",
+     "optional": false,
+     "position": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "rotation": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "members": [
+      {
+       "kind": "stroke",
+       "label": "Slider slot",
+       "action": "add",
+       "optional": false,
+       "position": {
+        "x": 0,
+        "y": 0,
+        "z": -0.5
+       },
+       "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+       },
+       "path": {
+        "start": {
+         "x": -36,
+         "y": -19
+        },
+        "segments": [
+         {
+          "to": {
+           "x": -36,
+           "y": -47
+          },
+          "via": null
+         }
+        ],
+        "closed": false
+       },
+       "width": 6,
+       "depth": 7,
+       "cornerRadius": 0,
+       "smooth": false
+      }
+     ],
+     "mode": "linear",
+     "count": 4,
+     "step": {
+      "x": 24,
+      "y": 0,
+      "z": 0
+     },
+     "rows": 1,
+     "rowStep": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "angle": 360
+    }
+   },
+   {
+    "action": "append",
+    "operation": {
+     "kind": "repeat",
+     "label": "Slider foot channels",
+     "action": "cut",
+     "optional": false,
+     "position": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "rotation": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "members": [
+      {
+       "kind": "stroke",
+       "label": "Slider foot channel",
+       "action": "add",
+       "optional": false,
+       "position": {
+        "x": 0,
+        "y": 0,
+        "z": -0.5
+       },
+       "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+       },
+       "path": {
+        "start": {
+         "x": -36,
+         "y": -19
+        },
+        "segments": [
+         {
+          "to": {
+           "x": -36,
+           "y": -47
+          },
+          "via": null
+         }
+        ],
+        "closed": false
+       },
+       "width": 11,
+       "depth": 3.1,
+       "cornerRadius": 0,
+       "smooth": false
+      }
+     ],
+     "mode": "linear",
+     "count": 4,
+     "step": {
+      "x": 24,
+      "y": 0,
+      "z": 0
+     },
+     "rows": 1,
+     "rowStep": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "angle": 360
+    }
+   },
+   {
+    "action": "append",
+    "operation": {
+     "kind": "repeat",
+     "label": "Slider tick marks",
+     "action": "cut",
+     "optional": false,
+     "position": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "rotation": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "members": [
+      {
+       "kind": "stroke",
+       "label": "Tick 1",
+       "action": "add",
+       "optional": false,
+       "position": {
+        "x": 0,
+        "y": 0,
+        "z": 5
+       },
+       "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+       },
+       "path": {
+        "start": {
+         "x": -27.4,
+         "y": -18
+        },
+        "segments": [
+         {
+          "to": {
+           "x": -23.4,
+           "y": -18
+          },
+          "via": null
+         }
+        ],
+        "closed": false
+       },
+       "width": 1,
+       "depth": 1.5,
+       "cornerRadius": 0,
+       "smooth": false
+      },
+      {
+       "kind": "stroke",
+       "label": "Tick 2",
+       "action": "add",
+       "optional": false,
+       "position": {
+        "x": 0,
+        "y": 0,
+        "z": 5
+       },
+       "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+       },
+       "path": {
+        "start": {
+         "x": -27.4,
+         "y": -24
+        },
+        "segments": [
+         {
+          "to": {
+           "x": -25,
+           "y": -24
+          },
+          "via": null
+         }
+        ],
+        "closed": false
+       },
+       "width": 1,
+       "depth": 1.5,
+       "cornerRadius": 0,
+       "smooth": false
+      },
+      {
+       "kind": "stroke",
+       "label": "Tick 3",
+       "action": "add",
+       "optional": false,
+       "position": {
+        "x": 0,
+        "y": 0,
+        "z": 5
+       },
+       "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+       },
+       "path": {
+        "start": {
+         "x": -27.4,
+         "y": -30
+        },
+        "segments": [
+         {
+          "to": {
+           "x": -25,
+           "y": -30
+          },
+          "via": null
+         }
+        ],
+        "closed": false
+       },
+       "width": 1,
+       "depth": 1.5,
+       "cornerRadius": 0,
+       "smooth": false
+      },
+      {
+       "kind": "stroke",
+       "label": "Tick 4",
+       "action": "add",
+       "optional": false,
+       "position": {
+        "x": 0,
+        "y": 0,
+        "z": 5
+       },
+       "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+       },
+       "path": {
+        "start": {
+         "x": -27.4,
+         "y": -36
+        },
+        "segments": [
+         {
+          "to": {
+           "x": -25,
+           "y": -36
+          },
+          "via": null
+         }
+        ],
+        "closed": false
+       },
+       "width": 1,
+       "depth": 1.5,
+       "cornerRadius": 0,
+       "smooth": false
+      },
+      {
+       "kind": "stroke",
+       "label": "Tick 5",
+       "action": "add",
+       "optional": false,
+       "position": {
+        "x": 0,
+        "y": 0,
+        "z": 5
+       },
+       "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+       },
+       "path": {
+        "start": {
+         "x": -27.4,
+         "y": -42
+        },
+        "segments": [
+         {
+          "to": {
+           "x": -25,
+           "y": -42
+          },
+          "via": null
+         }
+        ],
+        "closed": false
+       },
+       "width": 1,
+       "depth": 1.5,
+       "cornerRadius": 0,
+       "smooth": false
+      },
+      {
+       "kind": "stroke",
+       "label": "Tick 6",
+       "action": "add",
+       "optional": false,
+       "position": {
+        "x": 0,
+        "y": 0,
+        "z": 5
+       },
+       "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+       },
+       "path": {
+        "start": {
+         "x": -27.4,
+         "y": -48
+        },
+        "segments": [
+         {
+          "to": {
+           "x": -23.4,
+           "y": -48
+          },
+          "via": null
+         }
+        ],
+        "closed": false
+       },
+       "width": 1,
+       "depth": 1.5,
+       "cornerRadius": 0,
+       "smooth": false
+      }
+     ],
+     "mode": "linear",
+     "count": 4,
+     "step": {
+      "x": 24,
+      "y": 0,
+      "z": 0
+     },
+     "rows": 1,
+     "rowStep": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "angle": 360
+    }
+   },
+   {
+    "action": "append",
+    "operation": {
+     "kind": "text",
+     "label": "Number 1",
+     "action": "add",
+     "optional": false,
+     "position": {
+      "x": -36,
+      "y": -57,
+      "z": 5.6
+     },
+     "rotation": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "text": "1",
+     "fontSize": 6,
+     "depth": 1.4
+    }
+   },
+   {
+    "action": "append",
+    "operation": {
+     "kind": "text",
+     "label": "Number 2",
+     "action": "add",
+     "optional": false,
+     "position": {
+      "x": -12,
+      "y": -57,
+      "z": 5.6
+     },
+     "rotation": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "text": "2",
+     "fontSize": 6,
+     "depth": 1.4
+    }
+   },
+   {
+    "action": "append",
+    "operation": {
+     "kind": "text",
+     "label": "Number 3",
+     "action": "add",
+     "optional": false,
+     "position": {
+      "x": 12,
+      "y": -57,
+      "z": 5.6
+     },
+     "rotation": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "text": "3",
+     "fontSize": 6,
+     "depth": 1.4
+    }
+   },
+   {
+    "action": "append",
+    "operation": {
+     "kind": "text",
+     "label": "Number 4",
+     "action": "add",
+     "optional": false,
+     "position": {
+      "x": 36,
+      "y": -57,
+      "z": 5.6
+     },
+     "rotation": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "text": "4",
+     "fontSize": 6,
+     "depth": 1.4
+    }
+   },
+   {
+    "action": "append",
+    "operation": {
+     "kind": "stroke",
+     "label": "Coffee cup body",
+     "action": "cut",
+     "optional": false,
+     "position": {
+      "x": 0,
+      "y": 0,
+      "z": 5
+     },
+     "rotation": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "path": {
+      "start": {
+       "x": -86.5,
+       "y": -32
+      },
+      "segments": [
+       {
+        "to": {
+         "x": -64.5,
+         "y": -32
+        },
+        "via": null
+       },
+       {
+        "to": {
+         "x": -67.15,
+         "y": -51.4
+        },
+        "via": null
+       },
+       {
+        "to": {
+         "x": -70.12,
+         "y": -54
+        },
+        "via": {
+         "x": -68.15,
+         "y": -53.26
+        }
+       },
+       {
+        "to": {
+         "x": -80.88,
+         "y": -54
+        },
+        "via": null
+       },
+       {
+        "to": {
+         "x": -83.85,
+         "y": -51.4
+        },
+        "via": {
+         "x": -82.85,
+         "y": -53.26
+        }
+       }
+      ],
+      "closed": true
+     },
+     "width": 1.4,
+     "depth": 1.5,
+     "cornerRadius": 0,
+     "smooth": false
+    }
+   },
+   {
+    "action": "append",
+    "operation": {
+     "kind": "stroke",
+     "label": "Coffee cup handle",
+     "action": "cut",
+     "optional": false,
+     "position": {
+      "x": 0,
+      "y": 0,
+      "z": 5
+     },
+     "rotation": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "path": {
+      "start": {
+       "x": -65.05,
+       "y": -36
+      },
+      "segments": [
+       {
+        "to": {
+         "x": -66.7,
+         "y": -48
+        },
+        "via": {
+         "x": -61,
+         "y": -41.5
+        }
+       }
+      ],
+      "closed": false
+     },
+     "width": 1.4,
+     "depth": 1.5,
+     "cornerRadius": 0,
+     "smooth": false
+    }
+   },
+   {
+    "action": "append",
+    "operation": {
+     "kind": "stroke",
+     "label": "Coffee steam left",
+     "action": "cut",
+     "optional": false,
+     "position": {
+      "x": 0,
+      "y": 0,
+      "z": 5
+     },
+     "rotation": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "path": {
+      "start": {
+       "x": -80,
+       "y": -29.5
+      },
+      "segments": [
+       {
+        "to": {
+         "x": -81.3,
+         "y": -27.2
+        },
+        "via": null
+       },
+       {
+        "to": {
+         "x": -78.9,
+         "y": -24.4
+        },
+        "via": null
+       },
+       {
+        "to": {
+         "x": -80,
+         "y": -22
+        },
+        "via": null
+       }
+      ],
+      "closed": false
+     },
+     "width": 1.2,
+     "depth": 1.5,
+     "cornerRadius": 0,
+     "smooth": true
+    }
+   },
+   {
+    "action": "append",
+    "operation": {
+     "kind": "stroke",
+     "label": "Coffee steam middle",
+     "action": "cut",
+     "optional": false,
+     "position": {
+      "x": 0,
+      "y": 0,
+      "z": 5
+     },
+     "rotation": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "path": {
+      "start": {
+       "x": -75.5,
+       "y": -29.5
+      },
+      "segments": [
+       {
+        "to": {
+         "x": -76.8,
+         "y": -27.2
+        },
+        "via": null
+       },
+       {
+        "to": {
+         "x": -74.4,
+         "y": -24.4
+        },
+        "via": null
+       },
+       {
+        "to": {
+         "x": -75.5,
+         "y": -22
+        },
+        "via": null
+       }
+      ],
+      "closed": false
+     },
+     "width": 1.2,
+     "depth": 1.5,
+     "cornerRadius": 0,
+     "smooth": true
+    }
+   },
+   {
+    "action": "append",
+    "operation": {
+     "kind": "stroke",
+     "label": "Coffee steam right",
+     "action": "cut",
+     "optional": false,
+     "position": {
+      "x": 0,
+      "y": 0,
+      "z": 5
+     },
+     "rotation": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "path": {
+      "start": {
+       "x": -71,
+       "y": -29.5
+      },
+      "segments": [
+       {
+        "to": {
+         "x": -72.3,
+         "y": -27.2
+        },
+        "via": null
+       },
+       {
+        "to": {
+         "x": -69.9,
+         "y": -24.4
+        },
+        "via": null
+       },
+       {
+        "to": {
+         "x": -71,
+         "y": -22
+        },
+        "via": null
+       }
+      ],
+      "closed": false
+     },
+     "width": 1.2,
+     "depth": 1.5,
+     "cornerRadius": 0,
+     "smooth": true
+    }
+   },
+   {
+    "action": "append",
+    "operation": {
+     "kind": "repeat",
+     "label": "Sliders 1 to 4",
+     "action": "add",
+     "optional": false,
+     "position": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "rotation": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "members": [
+      {
+       "kind": "roundedBox",
+       "label": "Slider cap",
+       "action": "add",
+       "optional": false,
+       "position": {
+        "x": -36,
+        "y": -86,
+        "z": 2.5
+       },
+       "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+       },
+       "size": {
+        "x": 14,
+        "y": 8,
+        "z": 5
+       },
+       "radius": 1.5,
+       "edges": "vertical"
+      },
+      {
+       "kind": "cylinder",
+       "label": "Slider stem",
+       "action": "add",
+       "optional": false,
+       "position": {
+        "x": -36,
+        "y": -86,
+        "z": 4.6
+       },
+       "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+       },
+       "radius": 2.65,
+       "height": 4.8
+      },
+      {
+       "kind": "box",
+       "label": "Slider foot",
+       "action": "add",
+       "optional": false,
+       "position": {
+        "x": -36,
+        "y": -86,
+        "z": 10
+       },
+       "rotation": {
+        "x": 0,
+        "y": 0,
+        "z": 0
+       },
+       "size": {
+        "x": 9,
+        "y": 5.3,
+        "z": 2
+       }
+      }
+     ],
+     "mode": "linear",
+     "count": 4,
+     "step": {
+      "x": 24,
+      "y": 0,
+      "z": 0
+     },
+     "rows": 1,
+     "rowStep": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "angle": 360
+    }
+   }
+  ]
+ },
+ "choices": [
+  "Make the slider knobs taller and easier to grip",
+  "Raise the coffee cup lines instead of engraving them",
+  "Show me just one slider and slot as a small test piece"
+ ],
+ "checks": []
+}

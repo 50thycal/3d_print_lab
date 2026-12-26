@@ -27,7 +27,7 @@ test('an old stalled build resumes once and then unlocks the draft if it stalls 
   const now = 360_005;
   assert.deepEqual(await recoverBuild(store, enqueue, chat, now - 10), chat);
   const recovered = await recoverBuild(store, enqueue, chat, now);
-  assert.deepEqual(queued, [['test-job', 'build', 1]]);
+  assert.deepEqual(queued, [['test-job', 'build', 1, 0, 0]]);
   assert.equal(recovered.pending.attempt, 1);
   await processBuild({ id: 'test-job', phase: 'build' }, { store, enqueue, call: () => assert.fail('stale delivery started') });
   const unlocked = await recoverBuild(store, enqueue, (await store.read(chatKey)).data, now + 360_000);
@@ -58,7 +58,7 @@ test('a failed recovery publish remains retriable on the next poll', async () =>
   await assert.rejects(() => recoverBuild(store, () => { throw new Error('Queue unavailable'); }, chat, now), /Queue unavailable/);
   const queued = [];
   await recoverBuild(store, (...args) => queued.push(args), (await store.read(chatKey)).data, now + 1);
-  assert.deepEqual(queued, [['test-job', 'build', 1]]);
+  assert.deepEqual(queued, [['test-job', 'build', 1, 0, 0]]);
 });
 
 test('a delayed progress update cannot block or overwrite a completed build', async () => {
@@ -102,7 +102,7 @@ test('a timed-out revision retries with its original geometry and less context',
   assert.deepEqual(retry.previous, previous);
   assert.deepEqual(retry.conversation, conversation.slice(-4));
   assert.equal(retry.effort, null);
-  assert.deepEqual(queued, [['test-job', 'repair', 0]]);
+  assert.deepEqual(queued, [['test-job', 'repair', 0, 1, 0]]);
   assert.equal((await store.read(chatKey)).data.draft, 'Make a bean.');
 });
 

@@ -1,14 +1,10 @@
 import { readChatReply, readDimensionChecks, readModelId } from './spec.js';
+import { describeOutcome, findProblems, newLoop, progressLabel, recordAttempt, repairIssues, loopLimits } from './build-loop.js';
 
-function describeFailure({ label, target, actual, issue }) {
-  return [label + ' — expected ' + target + (actual ? ', measured ' + actual : '') + '.', issue].join(' ');
-}
+// The browser has to stay open for these builds, so they get fewer rounds than background builds.
+const browserLimits = { ...loopLimits, rounds: 6, patience: 3 };
 
 export async function runDesignTurn(input, { generate, build, progress }) {
-  let payload;
-  let reply;
-  let modelId;
-  let generationIssue;
   const readReply = value => {
     try {
       const result = readChatReply(value);
@@ -18,46 +14,66 @@ export async function runDesignTurn(input, { generate, build, progress }) {
       throw Object.assign(error, { code: 'invalid_design_output' });
     }
   };
-  try {
-    payload = await generate(input);
-    modelId = readModelId(payload.model);
-    reply = readReply(payload);
-    if (!reply.design) return { reply, modelId };
-  } catch (error) {
-    if (input.stage === 'discuss' || !['model_timeout', 'invalid_design_output'].includes(error.code)) throw error;
-    generationIssue = String(error.message).slice(0, 300);
-  }
-  const checks = readDimensionChecks(payload?.checks ?? input.plannedChecks);
-  const inspect = async design => {
-    if (!design) return { issues: ['The repair returned no geometry.'] };
-    progress('Building and checking the 3D preview…', modelId);
+  let checks = readDimensionChecks(input.plannedChecks);
+  let loop = newLoop();
+  let best;
+  let first;
+  let modelId;
+  let repair = null;
+  let problems;
+  while (true) {
+    let attempted;
+    let reply;
+    let candidate;
     try {
-      const candidate = await build(design, checks);
-      const issues = (candidate.dimensionReport ?? []).filter(row => row.issue).map(describeFailure);
-      return { candidate, issues };
+      const payload = await generate(repair ? { ...input, repair } : input);
+      modelId = readModelId(payload.model) ?? modelId;
+      reply = readReply(payload);
+      if (!reply.design && !repair) return { reply, modelId };
+      if (!checks.length) checks = readDimensionChecks(payload.checks);
+      if (!reply.design) problems = findProblems({ error: 'The last response contained no geometry. Return the corrected design.' });
+      else {
+        first ??= reply;
+        attempted = reply.design;
+        progress('Building and checking the 3D preview…', modelId);
+        try {
+          candidate = await build(reply.design, checks);
+          attempted = candidate.attempted ?? candidate.design ?? reply.design;
+          problems = findProblems({ failures: candidate.failures, rejected: payload.rejected, dimensions: candidate.dimensionReport });
+        } catch (error) {
+          problems = findProblems({ error: String(error.message || 'The geometry could not be built.').slice(0, 600) });
+        }
+      }
     } catch (error) {
-      return { issues: [String(error.message || 'The geometry could not be built.').slice(0, 300)] };
+      if (input.stage === 'discuss' || !['model_timeout', 'invalid_design_output'].includes(error.code)) {
+        if (!best) throw error;
+        if (error.code !== 'usage_limit') problems = best.problems;
+        return finish(error.code === 'usage_limit' ? 'limit' : 'stalled');
+      }
+      problems = findProblems({ error: String(error.message).slice(0, 600) });
     }
-  };
-
-  const first = generationIssue ? { issues: [generationIssue] } : await inspect(reply.design);
-  if (!first.issues.length) return { reply, modelId, candidate: first.candidate };
-  const repair = { candidate: reply?.design ?? null, issues: first.issues, checks };
-  progress(generationIssue ? 'Retrying with a focused CAD build…' : 'Asking the AI to fix the failed geometry checks…', modelId);
-  let outcome;
-  try {
-    payload = await generate({ ...input, repair });
-    modelId = readModelId(payload.model) ?? modelId;
-    const revised = readReply(payload);
-    outcome = await inspect(revised.design);
-    if (!outcome.issues.length) return { reply: revised, modelId, candidate: outcome.candidate, repaired: true };
-  } catch (error) {
-    outcome = { issues: [...first.issues, 'Repair: ' + String(error.message || 'The request did not complete.').slice(0, 240)] };
+    const verdict = recordAttempt(loop, problems, { hasModel: Boolean(candidate), limits: browserLimits });
+    loop = verdict.loop;
+    if (verdict.best) best = { candidate, reply, problems, attempted };
+    if (!problems.length || verdict.stop) return finish(verdict.stop);
+    loop = { ...loop, round: loop.round + 1 };
+    repair = { candidate: attempted ?? repair?.candidate ?? null, issues: repairIssues(problems, loop), checks };
+    progress(progressLabel(problems, loop.round).replace(/…?$/, '…'), modelId);
   }
 
-  reply = {
-    reply: 'I couldn’t get the new model to pass its geometry checks. The preview still shows the previous model.',
-    choices: ['Review the requested dimensions', 'Try another revision'],
-  };
-  return { reply, modelId, issues: [...new Set([...outcome.issues, ...first.issues])] };
+  function finish(stop) {
+    if (!best) {
+      return {
+        reply: {
+          reply: 'I couldn’t get the new model to pass its geometry checks. The preview still shows the previous model.',
+          choices: ['Review the requested dimensions', 'Try another revision'],
+        }, modelId, issues: [...new Set(problems.map(problem => problem.text))],
+      };
+    }
+    const outcome = describeOutcome({ reply: first.reply, problems: best.problems, loop, adjusted: best.candidate.adjustedLabels, stop });
+    return {
+      reply: { ...best.reply, reply: outcome.text },
+      modelId, candidate: best.candidate, check: outcome.check, repaired: loop.round > 0,
+    };
+  }
 }

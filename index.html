@@ -79,6 +79,7 @@
         <div class="chat-thread" id="chat-thread" role="log" aria-relevant="additions" aria-label="Design conversation" tabindex="0">
           <p class="chat-empty" id="chat-empty">What are you making? Tell me what it needs to fit and we’ll work through the details together.</p>
           <ol id="chat-messages"></ol>
+          <button type="button" id="keep-going" class="button outline compact keep-going" hidden>Keep going</button>
           <p id="pending-reply" class="pending-reply" role="status" hidden></p>
         </div>
         <div class="chat-composer">
@@ -121,6 +122,7 @@
         <p class="status version-status" id="version-status" role="status" hidden></p>
         <div class="viewport" id="viewport">
           <div class="viewport-badge"><span aria-hidden="true"></span> MILLIMETERS</div>
+          <img id="viewer-still" class="viewer-still" alt="The model from several sides, with one view cut in half" hidden>
           <div class="viewport-message" id="viewer-message">Loading sample model…</div>
           <div class="overlay-legend" id="overlay-legend" hidden>
             <span><i aria-hidden="true"></i><b id="overlay-active"></b></span>
@@ -302,7 +304,7 @@
       <form id="settings-form">
         <p>The key stays in this tab. This option uses GPT-5.4 mini and is billed to your API account.</p>
         <label for="api-key">OpenAI API key</label>
-        <input type="password" id="api-key" placeholder="sk-…" autocomplete="off" spellcheck="false" autocapitalize="off">
+        <input type="text" id="api-key" placeholder="sk-…" autocomplete="off" spellcheck="false" autocapitalize="off">
         <p id="settings-error" class="status" role="status" hidden></p>
         <div class="dialog-actions">
           <button type="submit" class="button outline">Connect API key</button>

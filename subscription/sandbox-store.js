@@ -90,7 +90,7 @@ console.log(JSON.stringify({ files: page.slice(0, 100), cursor: page.length > 10
 let opening;
 export const sandboxStore = createSandboxStore(async () => {
   opening ??= Sandbox.getOrCreate({
-    name: process.env.PRINTLAB_WORKSPACE_SANDBOX || 'printlab-workspace',
+    name: process.env.PRINTLAB_WORKSPACE_SANDBOX || 'printlab-workspace' + (process.env.VERCEL_ENV === 'preview' ? '-preview' : ''),
     persistent: true, timeout: 5 * 60_000, resources: { vcpus: 1 },
     keepLastSnapshots: { count: 1 }, signal: timeout(),
   });

@@ -7,6 +7,7 @@
     "dev": "vite --host 127.0.0.1",
     "test": "node --test",
     "build": "npm test && vite build",
+    "test:shapes": "node e2e/shapes.mjs",
     "test:e2e": "vite build && node e2e/cad.mjs"
   },
   "engines": {

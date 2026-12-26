@@ -20,12 +20,17 @@ export function readCadMesh(encoded) {
 export async function buildCadPreview(design, checks, compile) {
   const built = await compile(design);
   const omitted = design.concept && Array.isArray(built.omittedOperations) ? new Set(built.omittedOperations) : new Set();
+  const failed = new Set((built.failures ?? []).map(failure => failure.index).filter(Number.isInteger));
+  // Save the exact positions the compiler used when it corrected a near miss.
+  const shifted = new Map((built.adjusted ?? []).map(({ index, position }) => [index, position]));
+  if (shifted.size) design = { ...design, operations: design.operations.map((op, index) => shifted.has(index) ? { ...op, position: shifted.get(index) } : op) };
   const omittedLabels = design.operations.filter((_, index) => omitted.has(index)).map(op => op.label);
-  const effectiveDesign = omittedLabels.length
-    ? { ...design, operations: design.operations.filter((_, index) => !omitted.has(index)) }
+  const effectiveDesign = omittedLabels.length || failed.size
+    ? { ...design, operations: design.operations.filter((_, index) => !omitted.has(index) && !failed.has(index)) }
     : design;
   const mesh = built.previewUnavailable ? { positions: new Float32Array(0), triangles: 0 } : readCadMesh(built.stl);
-  const result = { design: effectiveDesign, omittedLabels, dimensions: built.dimensions, origin: built.origin, volume: built.volume,
+  const result = { design: effectiveDesign, attempted: design, failures: built.failures ?? [],
+    adjustedLabels: [...shifted.keys()].map(index => design.operations[index].label), omittedLabels, dimensions: built.dimensions, origin: built.origin, volume: built.volume,
     ...mesh, previewUnavailable: built.previewUnavailable, step: built.step, asset: built.asset, reducedPreview: built.reducedPreview, solidCount: built.solidCount ?? 1 };
   // Use the CAD kernel bounds. The existing socket probe requires a Manifold boolean.
   if (checks.length) result.dimensionReport = checkDimensions(checks.filter(check => check.kind === 'overall'), result);

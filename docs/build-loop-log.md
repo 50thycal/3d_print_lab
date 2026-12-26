@@ -1,0 +1,103 @@
+# Build loop: goals and cycle log
+
+## What success looks like for the person asking
+
+1. **I ask once.** PrintLab keeps correcting its own work. I never have to read a CAD error and tell it what to do.
+2. **I get what I asked for.** Every item I named is in the model, in the right place. Something checks the finished shape against my request, not only that the solid is valid.
+3. **Curves, arches and drawings work.** Cups, arches, rounded corners, bent tubes, icons and line art build the first time they are described correctly.
+4. **One bad detail never costs me the model.** If something cannot be built, I still get the rest, and I am told in plain words what is missing.
+5. **It knows when to stop.** It stops when it is right, or when it has stopped getting better, and says which.
+6. **I can see it working from my phone.** One line of status, with the detail behind a tap.
+
+How each is measured: a fixed set of requests and designs in `lab/`, compiled by the real CAD kernel, rendered to pictures that are looked at, and the phone screen driven in a real browser.
+
+## Baseline (main at 7706f2b)
+
+- One build and one repair, then stop. A model timeout uses up the build.
+- The compiler stops at the first bad operation, so a repair only ever hears about one problem.
+- No operation can describe an arc, an outline, a turned profile or line art. Everything curved is a round tube bent through a spline.
+- The reported failure, "Left coffee cup outline (sweep) did not change the solid. Move the cut into existing material.", reproduces in two ways: when the outline really floats above the face, and when a closed outline with square corners sits exactly where it should. In the second case the message is wrong: the kernel failed, and moving the cut can never fix it.
+- Nothing compares the finished shape with the request.
+
+The AI in cycles 1 to 3 was a stand-in, not the ChatGPT models PrintLab uses. Those cycles measure the loop, the CAD builder and the picture check. They do not measure how well the real models design.
+
+## Cycle 1: curves and complex shapes
+
+Eight requests (mug, vase, gear, hook, sign, stand, viaduct, Flight Board with cup and sliders), each run through the old and the new app. Both delivered eight of eight, so the count alone says little. The pictures said more.
+
+- **Old hook was broken and nobody was told.** The arm was nearly cut off its plate. The kernel had returned a valid solid with a slice missing. Now material has to add up after every operation, and tubes have mitred corners. The same design builds whole.
+- **Old vase was faceted** because it had no curved profile to turn.
+- **New Flight Board** needed one repair: the picture check saw the title buried in a rail. **New stand** needed one: a one-arc outline was refused. Both fixed.
+
+## Cycle 2: what the AI is told and can express
+
+- The instructions still described the old shape format next to the new one, and contradicted it. Removed.
+- **Hollow parts:** `wall` turns a drawn outside into a cup or vase. The first version left a post in the middle, seen in the picture. Now the outline is hollowed flat and turned once.
+- **Drawings and names on curved surfaces:** `follow` lays strokes and text on a mug, vase or dome. The first version looked right and passed every kernel check, but a white speck in one picture turned out to be missing triangles: 279 to 1,792 open edges in the print file. Rebuilt as an even-depth skin of the surface. Zero open edges, and 31 s became 8 s for the worst case.
+- **New check:** every finished model is tested for gaps in the print file, and the operation that caused them is named. All 15 designs in `e2e/shapes.json` and all 8 from cycle 1 have none.
+
+## Cycle 3: the picture check
+
+- The six equal views were too small for lettering, and nothing showed inside a part. Now there is one large view of the side with the most detail, raised and sunken detail are shaded apart, and one view is cut in half.
+- Blind test: 12 models, 7 with planted mistakes (swapped numbers and a missing handle, a filled mug, an upside-down drawing, a blocked arch, a blind screw hole, a misspelled name, a wall that was too thin). The checker found all 7 and passed all 5 good ones.
+- The old pictures scored the same, so this did not raise the catch rate. With the operation list hidden, the old pictures left wall thickness and raised or sunken text to a guess, and the new ones showed both.
+- One picture showed letters pushing through a thin wall. Raised detail now grips 0.4 mm, whatever its height.
+
+## Cycle 4: the phone screen
+
+`lab/phone.mjs` plays a full Flight Board build at 390 x 844 in a real browser, with the real CAD kernel, and saves a picture of every state: signing in, planning, building, checking, a second round, finished, partly finished, stopped, and plan limit reached.
+
+Found and fixed:
+
+- With a part missing, the reply opened with "I added a compass rose" and then said it was not there. Now it opens with what is not right and why it stopped. The rest is behind one tap.
+- The progress line repeated a whole sentence from the request and was cut off under the message box. Now it is one short line.
+- The build dialog said "Round 2" twice and lost its progress bar in later rounds.
+- After stopping, the Keep going button could sit half hidden.
+- Opening a project that has to be rebuilt showed nothing for several seconds. It now says it is opening.
+- Two password boxes on one page confused password managers. The API key box is now a password box only while it is open.
+
+## Cycle 5: real builds on the ChatGPT plan
+
+The first cycle with the models PrintLab really uses, on the preview deployment. I also looked at the picture of each finished model myself, except the viaduct, which was built before pictures were kept.
+
+| Request | Rounds | App's check |
+| --- | --- | --- |
+| Mug with a raised name and an engraved mountain | 1 | 7 of 7 |
+| Railway viaduct with three arches | 1 | finished |
+| Flight Board, the exact request that failed, with a photo and a grid | 1 | 15 of 15 |
+| Mug: name on the curve, plus a heart | 2 | 5 of 5 |
+| Flight Board: airplane outline, arched title border | 1 | 3 of 3 |
+| Mug: one smooth handle | 1 | 3 of 3 |
+
+The second round on the mug was a misplaced cut, the same kind of error as the one reported. It fixed itself.
+
+The check passed everything, and looking at the pictures still found faults:
+
+- **Knuckled mug handle.** A tube could only be straight legs with rounded corners. `pipe` now has `smooth`, which follows one flowing curve, and the picture check treats a bent-looking curve as a fault. The real model redid the handle properly on the next request.
+- **Notes about parts that were gone.** The plaque was removed, its size stayed in the notes. A change could only add notes, and when the list was full the new ones were dropped. A change now retires notes that are no longer true, and its own notes always stay.
+- **Tiny title.** The Flight Board title shrank to 4 mm to fit its border. The instructions now say that letters under 5 mm blur, and to make room or say so.
+- The checked picture could not be opened, so nobody could see what was judged. It now sits behind "N of N requests checked".
+- The "Build" label named the model that did the check. Fixed.
+
+## Cycle 6: a harder piece
+
+One request with everything that used to fail: a chapel desk organizer with a pointed gothic doorway into a hollow inside, an eight-petal rose window, six arched side windows, a pitched roof with a card slot, engraved lettering and S-shaped scrolls. It built in one round, in one piece, at 120 x 80 x 110 mm, and the app's check passed 8 of 8.
+
+By eye, it was not good enough:
+
+- **The S scrolls were zigzags.** Smooth curves sampled a spline and then fitted arcs to the samples, which left long flat legs between tight bends. Arcs now go straight from point to point. The same five points give round bends, and vases, handles and loops got rounder too. The picture check now asks whether a named shape would be recognised.
+- **The pictures showed a second, smaller door inside the real one,** and a glow around the lettering. Both came from the shading, which compared each spot with everything nearby, including the far wall seen through the opening. It now compares only with surfaces at nearly the same depth.
+- The project was named "Small Chapel Desk Organizer About" while it built, and the preview showed the name twice. Fixed.
+
+**Retest with the real model:** "make them real S scrolls that curl into a spiral at both ends, and make the rose window bigger". The app found a problem after the first compile, repaired it by itself in round 2, and finished with 5 of 5. By eye: two mirrored double spirals, a 28 mm rose window, nothing else changed, and the old 18 mm note was replaced.
+
+## Where it stands
+
+Real builds on the ChatGPT plan: 8 started, 8 finished as one solid model (or the separate pieces asked for), 6 in one round and 2 in two rounds.
+
+Not proven:
+
+- The old app was never run with the real models, so there is no before number for them. The before and after comparisons in cycles 1 to 4 used a stand-in AI.
+- Nothing has been printed. Fit, strength and overhangs are not checked.
+- The picture check is an AI's judgement. In cycles 5 and 6 it passed a knuckled handle and a zigzag scroll. It is told about both now, but it can still miss style faults.
+- The Flight Board was rebuilt from the screenshot of the failure, not from the saved project.

@@ -3,8 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { Sandbox } from '@vercel/sandbox';
 import { readModelId, referencePhotos } from '../src/spec.js';
+import { sandboxSuffix } from './workspace-store.js';
 
-const sandboxName = 'printlab-chatgpt';
+const sandboxName = 'printlab-chatgpt' + sandboxSuffix;
 let sourceFiles;
 function sources() {
   sourceFiles ??= Promise.all([
@@ -28,6 +29,24 @@ fi
 exec node "$2" serve "$1"
 `;
 
+// A worker left over from an earlier release would answer with old rules. Stop it once it is idle.
+const retireOldWorkers = `
+busy=
+old=
+for entry in /proc/[0-9]*; do
+  line=$(tr '\\0' ' ' < "$entry/cmdline" 2>/dev/null) || continue
+  case "$line" in
+    "node "*"worker.mjs send "*) busy=1 ;;
+    "node $1/worker.mjs serve "*) ;;
+    "node "*"worker.mjs serve "*) old="$old \${entry#/proc/}" ;;
+  esac
+done
+[ -n "$old" ] || exit 0
+[ -z "$busy" ] || exit 0
+kill $old
+for wait in 1 2 3 4 5 6; do kill -0 $old 2>/dev/null || exit 0; sleep 0.5; done
+`;
+
 async function atStage(stage, callback) {
   try { return await callback(); }
   catch (error) {
@@ -38,6 +57,92 @@ async function atStage(stage, callback) {
       status: error?.status ?? error?.response?.status,
     });
   }
+}
+
+async function openWorker(deadline, extendFor) {
+  const files = await atStage('read-source', sources);
+  const sandbox = await atStage('open-sandbox', () => Sandbox.getOrCreate({
+    name: sandboxName, persistent: true, resources: { vcpus: 1 },
+    timeout: 10 * 60_000, signal: deadline, keepLastSnapshots: { count: 1 },
+  }));
+  if (extendFor && sandbox.expiresAt && sandbox.expiresAt.getTime() - Date.now() < extendFor) {
+    await sandbox.extendTimeout(extendFor, { signal: deadline }).catch(() => {});
+  }
+  const root = posix.join(sandbox.cwd, '.printlab-codex');
+  const version = createHash('sha256').update(JSON.stringify(files)).digest('hex').slice(0, 18);
+  const sourceDir = posix.join(root, version);
+  const script = posix.join(sourceDir, 'worker.mjs');
+  const initialized = await sandbox.runCommand('mkdir', ['-p', sourceDir], { signal: deadline });
+  if (initialized.exitCode !== 0) throw new Error('Could not prepare the ChatGPT worker.');
+  const start = async (requestPath, request) => {
+    await sandbox.writeFiles([
+      ...Object.entries(files).map(([name, content]) => ({
+        path: posix.join(sourceDir, name), content: Buffer.from(content), mode: 0o600,
+      })),
+      { path: requestPath, content: Buffer.from(JSON.stringify(request)), mode: 0o600 },
+    ], { signal: deadline });
+    await sandbox.runCommand('bash', ['-c', retireOldWorkers, 'printlab', sourceDir], { signal: deadline });
+    // Starting again is safe. A single OS lock protects the worker and its account.
+    await sandbox.runCommand({
+      cmd: 'flock', args: ['-n', '-F', posix.join(root, 'worker.lock'), 'bash', '-c', installAndRun, 'printlab', root, script],
+      detached: true, signal: deadline,
+    });
+  };
+  return { sandbox, root, script, start };
+}
+
+async function followLogs(command, signal, report) {
+  for await (const log of command.logs({ signal })) {
+    if (log.stream !== 'stdout') continue;
+    for (const line of log.data.split('\n').map(part => part.trim()).filter(Boolean)) {
+      let event;
+      try { event = JSON.parse(line); }
+      catch { event = { phase: line }; }
+      if (['model', 'reasoning', 'replying', 'photoReceived', 'queued'].includes(event?.phase)) report(event.phase, readModelId(event.model));
+    }
+  }
+}
+
+/**
+ * One long AI turn, shared by as many server functions as it takes.
+ * The ticket names the turn. The first call starts it and later calls pick it up again.
+ * Returns status 202 while the model is still working.
+ */
+export async function backgroundRequest(input, onProgress, { ticket, seconds = 200 }) {
+  const deadline = AbortSignal.timeout((seconds + 50) * 1000);
+  const { sandbox, root, script, start } = await openWorker(deadline, (seconds + 180) * 1000);
+  const folder = posix.join(root, 'turns', ticket.replace(/[^\w-]/g, '_'));
+  const [requestPath, responsePath, notesPath] = ['request', 'response', 'notes'].map(name => posix.join(folder, name));
+  await sandbox.runCommand('bash', ['-c', 'mkdir -p "$1" && find "$1" -mindepth 1 -maxdepth 1 -mmin +180 -exec rm -rf {} +', 'printlab', posix.dirname(folder)], { signal: deadline });
+  let photoReported = false;
+  const report = (phase, model) => {
+    if (phase === 'photoReceived' && photoReported) return;
+    photoReported ||= phase === 'photoReceived';
+    onProgress?.(phase, model);
+  };
+  for (let launch = 0; launch < 2; launch++) {
+    const claimed = await sandbox.runCommand('mkdir', [folder], { signal: deadline });
+    if (claimed.exitCode === 0) {
+      onProgress?.('waiting');
+      const { images, image: _image, ...rest } = input;
+      await start(requestPath, { action: 'generate', background: true, input: { ...rest, ...(referencePhotos(input).length && { images: referencePhotos(input) }) } });
+      await sandbox.runCommand({ cmd: 'node', args: [script, 'send', root, requestPath, responsePath, notesPath], detached: true, signal: deadline });
+    }
+    const watcher = await sandbox.runCommand({ cmd: 'node', args: [script, 'watch', root, responsePath, notesPath, String(seconds)], detached: true, signal: deadline });
+    const logs = new AbortController();
+    void followLogs(watcher, logs.signal, report).catch(() => { /* The answer does not depend on progress. */ });
+    const { exitCode } = await watcher.wait({ signal: deadline }).finally(() => logs.abort());
+    if (exitCode === 3) return { status: 202 };
+    if (exitCode === 0) {
+      const saved = await sandbox.readFileToBuffer({ path: responsePath }, { signal: deadline });
+      const result = JSON.parse(saved.toString('utf8'));
+      if (result.photoReceived === true) report('photoReceived');
+      return result;
+    }
+    // The sandbox restarted and the turn is gone. Clear it and start once more.
+    await sandbox.runCommand('rm', ['-rf', folder], { signal: deadline });
+  }
+  return { status: 502, payload: { code: 'model_failed', error: 'The ChatGPT worker stopped before it answered.' } };
 }
 
 export async function sandboxRequest(action, input, onProgress) {
@@ -63,40 +168,19 @@ export async function sandboxRequest(action, input, onProgress) {
     return result;
   };
   if (action === 'generate') onProgress?.('connecting');
-  const files = await atStage('read-source', sources);
-  const sandbox = await atStage('open-sandbox', () => Sandbox.getOrCreate({
-    name: sandboxName, persistent: true, resources: { vcpus: 1 },
-    timeout: 10 * 60_000, signal: deadline, keepLastSnapshots: { count: 1 },
-  }));
-  const shouldExtend = action === 'generate' && sandbox.expiresAt && sandbox.expiresAt.getTime() - Date.now() < 250_000;
-  if (shouldExtend && photos.length <= 1) await sandbox.extendTimeout(270_000, { signal: deadline }).catch(() => {});
-  const root = posix.join(sandbox.cwd, '.printlab-codex');
-  const version = createHash('sha256').update(JSON.stringify(files)).digest('hex').slice(0, 18);
-  const sourceDir = posix.join(root, version);
-  const script = posix.join(sourceDir, 'worker.mjs');
+  const { sandbox, root, script, start } = await openWorker(deadline, action === 'generate' && photos.length <= 1 ? 250_000 : 0);
+  const shouldExtend = action === 'generate' && photos.length > 1 && sandbox.expiresAt && sandbox.expiresAt.getTime() - Date.now() < 250_000;
   const id = randomUUID();
   const requestPath = posix.join(root, id + '.request');
   const responsePath = posix.join(root, id + '.response');
-  const initialized = await sandbox.runCommand('mkdir', ['-p', sourceDir], { signal: deadline });
-  if (initialized.exitCode !== 0) throw new Error('Could not prepare the ChatGPT worker.');
   try {
-    await sandbox.writeFiles([
-      ...Object.entries(files).map(([name, content]) => ({
-        path: posix.join(sourceDir, name), content: Buffer.from(content), mode: 0o600,
-      })),
-      { path: requestPath, content: Buffer.from(JSON.stringify({ action, input: wireInput })), mode: 0o600 },
-    ], { signal: deadline });
-    // Starting again is safe. A single OS lock protects the worker and its account.
-    await sandbox.runCommand({
-      cmd: 'flock', args: ['-n', '-F', posix.join(root, 'worker.lock'), 'bash', '-c', installAndRun, 'printlab', root, script],
-      detached: true, signal: deadline,
-    });
+    await start(requestPath, { action, input: wireInput });
     if (action === 'generate') onProgress?.('waiting');
     const command = await sandbox.runCommand({
       cmd: 'node', args: [script, 'send', root, requestPath, responsePath], detached: true, signal: deadline,
     });
     const logsAbort = new AbortController();
-    let extendOnReceipt = shouldExtend && photos.length > 1;
+    let extendOnReceipt = shouldExtend;
     if (onProgress || extendOnReceipt) void (async () => {
       for await (const log of command.logs({ signal: logsAbort.signal })) {
         if (log.stream !== 'stdout') continue;

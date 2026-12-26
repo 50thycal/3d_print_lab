@@ -30,6 +30,17 @@ test('CAD patches preserve unrelated operations and use original one-based posit
   assert.equal(base.operations[1].label, 'Rib row 1');
 });
 
+test('a change retires the notes it made untrue and never drops its own', () => {
+  const notes = Array.from({ length: 10 }, (_, index) => `Note ${index + 1}.`);
+  const base = validateDesign({ ...patterned, assumptions: notes });
+  const change = patch([{ action: 'remove', operationIndex: 2 }]);
+  Object.assign(change.design, { assumptions: ['The rib is gone.'], outdatedAssumptions: [2, 5, 99] });
+  const { design } = finishChatTurn(change, { advanced: true, stage: 'build', previous: base });
+  assert.deepEqual(design.assumptions, ['Note 1.', 'Note 3.', 'Note 4.', 'Note 6.', 'Note 7.', 'Note 8.', 'Note 9.', 'Note 10.', 'The rib is gone.']);
+  delete change.design.outdatedAssumptions;
+  assert.equal(finishChatTurn(change, { advanced: true, stage: 'build', previous: base }).design.assumptions.at(-1), 'The rib is gone.');
+});
+
 test('a valid solid keeps dimensions and its export reference when the preview is too dense', async () => {
   const payload = { previewUnavailable: true, dimensions: [60, 45, 7], volume: 100, asset: 'a'.repeat(64) };
   const result = await buildCadPreview(patterned, [], async () => payload);

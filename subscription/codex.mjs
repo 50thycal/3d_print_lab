@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { cadBuildChatSchema, patchChatSchema, cadPatchBase, chatSchema, designPrompt, finishChatTurn, planSchema, planningInstructions, readPlanComponents, readDimensionChecks, readModelId, referencePhotos, turnInstructions } from './spec.mjs';
+import { designPrompt, finishChatTurn, turnSchema, readReview, readRequirements, planningInstructions, readPlanComponents, readDimensionChecks, readModelId, referencePhotos, turnInstructions } from './spec.mjs';
 
 const settings = {
   'features.shell_tool': false, 'features.shell_snapshot': false,
@@ -187,15 +187,18 @@ export class Codex {
     return { connected: false };
   }
 
-  async design(input, onProgress) {
+  // limits: longest time in milliseconds for one turn. The direct browser route needs shorter ones.
+  async design(input, onProgress, { limits = { build: 160_000, other: 115_000 } } = {}) {
     if (!(await this.status()).connected) return [401, { error: 'Connect ChatGPT in AI settings first.' }];
     const catalog = input.model || input.stage ? await this.models() : [];
     const preference = {
       discuss: ['gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.1-sol'],
       plan: ['gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.2-sol', 'gpt-6.1-sol'],
       build: ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6.2-astra', 'gpt-6-astra'],
-    }[input.stage] ?? [];
-    const photos = referencePhotos(input);
+      review: ['gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.2-sol', 'gpt-6.1-sol'],
+    }[input.escalate && input.stage === 'build' ? 'plan' : input.stage] ?? [];
+    const review = input.stage === 'review';
+    const photos = [...(review ? [input.render] : []), ...referencePhotos(input)];
     const compatible = catalog.filter(model => !photos.length || model.acceptsPhoto);
     const selected = input.model ? catalog.find(model => model.id === input.model)
       : preference.map(id => compatible.find(model => model.id === id)).find(Boolean);
@@ -204,13 +207,14 @@ export class Codex {
     if (photos.length && selected && !selected.acceptsPhoto) {
       return [422, { error: 'This model does not accept photos. Choose Automatic or a photo-capable model in AI settings.' }];
     }
-    const desiredEffort = input.effort ?? (input.repair && !input.repair.candidate ? 'low' : input.stage === 'plan' ? 'high' : input.stage === 'build' ? 'medium' : 'low');
+    // A detail that keeps failing gets the stronger planner model and more thought.
+    const desiredEffort = input.effort ?? (input.escalate ? 'high' : null) ?? (input.repair && !input.repair.candidate ? 'low' : input.stage === 'plan' ? 'high' : input.stage === 'build' || review ? 'medium' : 'low');
     if (input.effort && chosen?.efforts.length && !chosen.efforts.includes(input.effort)) {
       return [422, { error: 'The selected model does not support that reasoning effort. Use its Automatic effort or choose another.' }];
     }
     const effort = chosen?.efforts.includes(desiredEffort) ? desiredEffort
       : chosen?.defaultEffort ?? (!input.stage ? 'low' : undefined);
-    const outputSchema = input.stage === 'plan' ? planSchema : cadPatchBase(input) ? patchChatSchema : input.advanced && input.stage === 'build' ? cadBuildChatSchema : chatSchema;
+    const outputSchema = turnSchema(input);
     const cwd = await mkdtemp(join(this.workspace, 'design-'));
     let threadId;
     try {
@@ -228,20 +232,21 @@ export class Codex {
       threadId = started.thread.id;
       const threadModel = readModelId(started.model);
       onProgress?.('model', threadModel);
-      const { text, reroutedModel } = await this.runTurn(threadId, message, effort, onProgress, outputSchema, input.stage === 'build' ? 160_000 : 115_000);
+      const { text, reroutedModel, usage } = await this.runTurn(threadId, message, effort, onProgress, outputSchema, input.stage === 'build' ? limits.build : limits.other);
       let raw;
       try { raw = JSON.parse(text); }
-      catch { return [502, { error: 'ChatGPT returned incomplete CAD data. Try a smaller group of parts.', code: 'invalid_design_output' }]; }
+      catch { return [502, { error: 'ChatGPT returned incomplete CAD data. Try a smaller group of parts.', code: 'invalid_design_output', usage }]; }
       const model = reroutedModel ?? threadModel;
       if (input.stage === 'plan') {
-        if (typeof raw.plan !== 'string' || !raw.plan.trim() || raw.plan.length > 2000) {
-          return [422, { error: 'The planner did not return a usable CAD plan.' }];
+        if (typeof raw.plan !== 'string' || !raw.plan.trim() || raw.plan.length > 6000) {
+          return [422, { error: 'The planner did not return a usable CAD plan.', usage }];
         }
-        return [200, { plan: raw.plan, components: readPlanComponents(raw.components), checks: readDimensionChecks(raw.checks), model }];
+        return [200, { plan: raw.plan.trim().slice(0, 2000), components: readPlanComponents(raw.components), checks: readDimensionChecks(raw.checks), requirements: readRequirements(raw.requirements), model, usage }];
       }
-      try { return [200, { ...finishChatTurn(raw, input), model }]; }
+      if (review) return [200, { review: readReview(raw), model, usage }];
+      try { return [200, { ...finishChatTurn(raw, input, { salvage: true }), model, usage }]; }
       catch (error) {
-        return [422, { error: String(error.message).slice(0, 300), model, code: 'invalid_design_output' }];
+        return [422, { error: String(error.message).slice(0, 300), model, code: 'invalid_design_output', usage }];
       }
     } finally {
       if (threadId && this.child) await this.rpc('thread/unsubscribe', { threadId }, 1500).catch(() => {});
@@ -276,6 +281,13 @@ export class Codex {
       if (value.turn.id === expected) settle(null, value.turn);
     };
     const stopped = () => settle(new Error('Codex disconnected.'));
+    let usage;
+    const counted = value => {
+      if (value?.threadId !== threadId) return;
+      const total = value.tokenUsage?.total ?? value.tokenUsage?.last;
+      const count = key => Number.isFinite(total?.[key]) ? total[key] : 0;
+      if (total) usage = { input: count('inputTokens'), cached: count('cachedInputTokens'), output: count('outputTokens'), reasoning: count('reasoningOutputTokens') };
+    };
     let activity = 0;
     const activityStarted = value => {
       if (value?.threadId !== threadId) return;
@@ -289,6 +301,7 @@ export class Codex {
       }
     };
     this.events.on('model/rerouted', rerouted);
+    this.events.on('thread/tokenUsage/updated', counted);
     this.events.on('item/started', activityStarted);
     this.events.on('item/completed', item);
     this.events.on('turn/completed', finish);
@@ -306,13 +319,14 @@ export class Codex {
         .filter(value => value.type === 'agentMessage' && value.phase !== 'commentary' && value.text);
       const output = candidates.findLast(value => value.phase === 'final_answer') ?? candidates.at(-1);
       if (!output) throw new Error('ChatGPT returned no model.');
-      return { text: output.text, reroutedModel: reroutes.get(expected) };
+      return { text: output.text, reroutedModel: reroutes.get(expected), usage };
     } catch (error) {
       this.stop();
       throw error;
     } finally {
       clearTimeout(timer);
       this.events.off('model/rerouted', rerouted);
+      this.events.off('thread/tokenUsage/updated', counted);
       this.events.off('item/started', activityStarted);
       this.events.off('item/completed', item);
       this.events.off('turn/completed', finish);

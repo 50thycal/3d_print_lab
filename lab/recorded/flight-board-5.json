@@ -1,0 +1,58 @@
+{
+ "items": [
+  {
+   "requirement": "A coffee cup outline with a handle is drawn at the bottom left of the board",
+   "status": "met",
+   "evidence": "The top view shows a tapered cup outline with rounded lower corners and a handle on its right side, at the bottom left of the board.",
+   "fix": ""
+  },
+  {
+   "requirement": "Three wavy steam lines rise above the coffee cup",
+   "status": "met",
+   "evidence": "Three separate wavy lines sit directly above the cup and below the throttle block.",
+   "fix": ""
+  },
+  {
+   "requirement": "Four vertical slider slots sit in a row below the dice",
+   "status": "met",
+   "evidence": "The top view shows four equal upright slots in a row under the dice, cut right through the board.",
+   "fix": ""
+  },
+  {
+   "requirement": "Four slider knobs are included, one for each slot, wider than the slot",
+   "status": "met",
+   "evidence": "Four rounded knobs lie in front of the board, one below each slot. Each is 14 mm wide against a 6 mm slot.",
+   "fix": ""
+  },
+  {
+   "requirement": "The sliders are separate pieces with clearance so they can move",
+   "status": "met",
+   "evidence": "The knobs are separate solids with gaps between them and the board. Each has a narrower stem and a foot, and the bottom view shows a wider channel behind each slot for the foot.",
+   "fix": ""
+  },
+  {
+   "requirement": "A column of six tick lines sits to the right of each slot",
+   "status": "met",
+   "evidence": "Six short lines are stacked to the right of each of the four slots.",
+   "fix": ""
+  },
+  {
+   "requirement": "The top and bottom tick lines are longer than the four between them",
+   "status": "met",
+   "evidence": "In each column the first and last lines are visibly longer than the four between them.",
+   "fix": ""
+  },
+  {
+   "requirement": "The numbers 1, 2, 3 and 4 sit below the slots from left to right",
+   "status": "met",
+   "evidence": "The numbers 1, 2, 3 and 4 read left to right under their slots, upright and correctly spelled.",
+   "fix": ""
+  },
+  {
+   "requirement": "The four gauges with needles, the FLIGHT 50 title, the three dice, the throttle block, the rails and the mounting holes are kept",
+   "status": "met",
+   "evidence": "The four gauges with needles, three dice, throttle block, both rails and four mounting holes are all there. The FLIGHT 50 title now sits clear below the top rail and above the gauges, complete and readable.",
+   "fix": ""
+  }
+ ]
+}
