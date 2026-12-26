@@ -73,7 +73,7 @@ export async function compileCad(design, selected, { tolerant = false, lastPass 
     if (whole) await sandbox.runCommand('bash', ['-c', 'mkdir -p "$1" && find "$1" -type f -mtime +0 -delete', 'printlab', posix.dirname(progress)]);
     const run = await sandbox.runCommand({
       cmd: 'flock', args: ['-w', '30', whole ? progress + '.lock' : input, 'timeout', whole ? '215' : '145', 'python', script, input, output, selected === null || selected === undefined ? '' : String(selected), ...(tolerant ? ['tolerant'] : [])],
-      env: { ...(process.env.VERCEL_ENV === 'preview' && { PRINTLAB_PASS_SECONDS: '12' }), PYTHONPATH: posix.join(root, 'packages'), ...(font && { PRINTLAB_CAD_FONT: fontPath }), ...(whole && { PRINTLAB_PROGRESS: progress }), ...(lastPass && { PRINTLAB_LAST_PASS: '1' }) },
+      env: { PYTHONPATH: posix.join(root, 'packages'), ...(font && { PRINTLAB_CAD_FONT: fontPath }), ...(whole && { PRINTLAB_PROGRESS: progress }), ...(lastPass && { PRINTLAB_LAST_PASS: '1' }) },
     });
     if (run.exitCode === 124) {
       // The next pass knows what this one was stopped on and leaves it out.

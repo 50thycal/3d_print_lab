@@ -120,11 +120,13 @@ A real request for a full game board, 178 x 248 mm with 85 operations and 29 pie
 - The same board now takes 39 seconds. Nine other models give the same size, volume and piece count, in 4 to 15 seconds.
 - **Running out of time no longer ends a build.** Each pass has about three minutes. Then it saves the solid, and the next pass goes on from there, up to eight times, without another AI turn. The 85-operation board cut into 6 second passes gives the same size and volume as in one go.
 - **One operation that gets stuck is left out by itself.** The next pass knows what the last one was stopped on. The rest of the model is built, and the AI is asked to make that one detail another way. `node e2e/passes.mjs` checks both.
+- Checked once on the real servers with 12 second passes: a small change to the 85-operation board took three passes and one AI turn, and finished with every request met.
+- A model may now carry 400 characters of lettering instead of 120.
 - The new `manyparts` shape has 73 operations and one misplaced number. Only that number may be reported.
 
 ## Where it stands
 
-Real builds on the ChatGPT plan: 8 started, 8 finished as one solid model (or the separate pieces asked for), 6 in one round and 2 in two rounds.
+Real builds on the ChatGPT plan: 9 started, 9 finished as one solid model (or the separate pieces asked for), 7 in one round and 2 in two rounds.
 
 Not proven:
 

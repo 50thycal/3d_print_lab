@@ -280,7 +280,7 @@ export function validateCadDesign(value, rejected) {
         result.members = operation.members.map((member, memberIndex) => validateOperation(member, memberIndex, false));
         characterCount += (characterCount - charactersBefore) * (result.count - 1);
         repeatedWork += result.count * result.members.reduce((sum, member) => sum + (member.kind === 'linearPattern' ? member.count : 1), 0);
-        if (repeatedWork > 600 || characterCount > 120) throw new Error('Reduce the total number of repeated features or letters.');
+        if (repeatedWork > 600 || characterCount > 400) throw new Error('Reduce the total number of repeated features or letters.');
         return result;
       }
       if (repeated) {
@@ -302,7 +302,7 @@ export function validateCadDesign(value, rejected) {
         const copies = result.count * result.rows;
         characterCount += (characterCount - charactersBefore) * (copies - 1);
         repeatedWork += copies * result.members.length;
-        if (repeatedWork > 600 || characterCount > 120) throw new Error('Reduce the total number of repeated features or letters.');
+        if (repeatedWork > 600 || characterCount > 400) throw new Error('Reduce the total number of repeated features or letters.');
         return result;
       }
       for (const [key, schema] of Object.entries(shapes[kind])) {
