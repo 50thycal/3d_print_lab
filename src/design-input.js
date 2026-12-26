@@ -1,7 +1,8 @@
+import { readMarks } from './marks.js';
 import { readRequirements, maxPhotoPayload, maxReferencePhotos, referencePhotos, readChatHistory, readDimensionChecks, readModelId, referenceGridMm, validateDesign } from './spec.js';
 
 export function readDesignInput(body) {
-  const { description = '', measurement = '', image = null, previous = null, conversation = [], model = null, photoGrid = false, photoGridMm = null, repair = null, stage = null, prototype = false, advanced = false, plan = null, effort = null, render = null, built = null, requirements = [], escalate = false } = body ?? {};
+  const { description = '', measurement = '', image = null, previous = null, conversation = [], model = null, photoGrid = false, photoGridMm = null, repair = null, stage = null, prototype = false, advanced = false, plan = null, effort = null, render = null, built = null, requirements = [], escalate = false, marks = [] } = body ?? {};
   const { images } = body ?? {};
   const photos = referencePhotos({ images, image });
   if (images === null || !Array.isArray(photos) || photos.length > maxReferencePhotos) {
@@ -18,6 +19,7 @@ export function readDesignInput(body) {
       (!description.trim() && !measurement.trim() && !photos.length)) {
     throw new Error('Add a description or a reference photo. The description can be up to 4,000 characters.');
   }
+  const spots = readMarks(marks, photos.length);
   if (model !== null && !readModelId(model)) {
     throw new Error('Choose a valid model in AI settings.');
   }
@@ -42,7 +44,7 @@ export function readDesignInput(body) {
       issues: repair.issues,
       checks: readDimensionChecks(repair.checks),
     };
-    return { description, measurement, images: photos, previous: previous ? validateDesign(previous) : null, conversation: history, model, photoGridMm: grid, repair: repairInput, stage, prototype: prototype === true, advanced: advanced === true, plan, effort, requirements: readRequirements(requirements), ...(escalate === true && { escalate: true }), ...reviewInput };
+    return { description, measurement, images: photos, previous: previous ? validateDesign(previous) : null, conversation: history, model, photoGridMm: grid, repair: repairInput, stage, prototype: prototype === true, advanced: advanced === true, plan, effort, requirements: readRequirements(requirements), ...(spots.length && { marks: spots }), ...(escalate === true && { escalate: true }), ...reviewInput };
   } catch {
     throw new Error('The existing design could not be read. Start a new design or load another revision.');
   }

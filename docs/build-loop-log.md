@@ -124,6 +124,22 @@ A real request for a full game board, 178 x 248 mm with 85 operations and 29 pie
 - A model may now carry 400 characters of lettering instead of 120.
 - The new `manyparts` shape has 73 operations and one misplaced number. Only that number may be reported.
 
+## Saying what should change
+
+A finished board looked right at first glance but missed details from the reference photo, and nothing said so. Three causes:
+
+- The planner could list at most 16 things to check, and the board has more than 40 details.
+- The picture check only went through that list. It never compared the whole photo with the model.
+- A symbol the builder simplified was only mentioned in the assumptions.
+
+What changed:
+
+- **Mark a change** in Preview. Tap a spot or drag a box, say what should change, add a close-up if it helps. Up to eight marks go out together. Each one carries its position in the design's own coordinates, the features around it and its photo, and each one is checked on the finished model by name.
+- Every entry under Edit features has the same thing as **Change this**, for screens without the 3D view.
+- The list can hold 40 things now, and the planner goes over each photo area by area.
+- The picture check looks over the photos once more for anything the list left out. If the request asked for it, it is built in the same run. If not, the reply offers it with one button.
+- `PRINTLAB_SCENE=marks node lab/phone.mjs` walks through it at phone size.
+
 ## Where it stands
 
 Real builds on the ChatGPT plan: 9 started, 9 finished as one solid model (or the separate pieces asked for), 7 in one round and 2 in two rounds.

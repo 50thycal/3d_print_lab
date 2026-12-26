@@ -1,3 +1,4 @@
+import { markLines } from './marks.js';
 import { referencePhotos } from './spec.js';
 
 export function userMessage(input, buildId) {
@@ -8,9 +9,10 @@ export function userMessage(input, buildId) {
     role: 'user',
     text: [
       input.description,
+      input.marks?.length && markLines(input.marks).join('\n'),
       input.measurement && 'Measurements: ' + input.measurement,
       photoCount > 0 && [attachment, grid].filter(Boolean).join(' '),
-    ].filter(Boolean).join('\n'),
+    ].filter(Boolean).join('\n').slice(0, 4600),
     ...(buildId && { buildId }),
   };
 }

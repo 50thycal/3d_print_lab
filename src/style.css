@@ -98,6 +98,29 @@ textarea { resize: vertical; display: block; margin-bottom: 16px; line-height: 1
 .viewport-badge { top: 13px; left: 13px; display: flex; align-items: center; gap: 6px; letter-spacing: .04em; }
 .viewport-badge span { width: 6px; height: 6px; border-radius: 50%; background: var(--lime); }
 .view-instructions { right: 13px; bottom: 13px; }
+.viewport.marking { outline: 3px solid #ffb35c; outline-offset: -3px; cursor: crosshair; }
+.mark-pins { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; }
+.mark-pin {
+  position: absolute; left: 0; top: 0; width: 44px; height: 44px; padding: 0; border: 0; background: none; pointer-events: auto;
+  color: #231a0c; font: 750 13px var(--mono); isolation: isolate;
+}
+.mark-pin::before { content: ''; position: absolute; inset: 9px; z-index: -1; border-radius: 50%; background: #ffb35c; border: 2px solid #fff; }
+.mark-box { position: absolute; z-index: 1; border: 2px solid #ffb35c; background: #ffb35c2e; pointer-events: none; }
+.mark-bar { padding: 12px 19px; border-bottom: 1px solid var(--line); }
+.mark-bar > p { font-size: 13px; margin-bottom: 9px; }
+.mark-actions { display: flex; gap: 8px; }
+.mark-actions .button { min-height: 44px; flex: 1; }
+.mark-list { list-style: none; padding: 0; margin: 10px 0 0; }
+#mark-dialog h2 { font-size: 18px; }
+.mark-row { display: flex; gap: 10px; align-items: flex-start; width: 100%; min-height: 44px; padding: 7px 0; border: 0; background: none; color: var(--text); text-align: left; font-size: 14px; overflow-wrap: anywhere; }
+.mark-row b { flex: 0 0 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: #ffb35c; color: #231a0c; font: 750 12px var(--mono); }
+.mark-row small { display: block; margin-top: 2px; color: var(--muted); font-size: 12px; }
+#mark-form textarea { width: 100%; margin: 10px 0 0; font: inherit; }
+#mark-form .quick-replies .button { min-height: 44px; }
+.mark-photo-preview { display: block; max-width: 100%; max-height: 150px; border-radius: 9px; margin: 8px 0; }
+#mark-photo-button, #mark-delete, .marks-chip { min-height: 44px; }
+.feature-change { margin-left: 16px; }
+.check-unasked { margin-top: 4px; }
 .viewport-message { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 35px; pointer-events: none; font-size: 14px; }
 .model-footer { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; padding: 15px 19px; }
 .model-footer > div:first-child { flex: 1 1 200px; }
