@@ -35,7 +35,7 @@ export function readDesignInput(body) {
       !/^data:image\/png;base64,[a-z0-9+/]+={0,2}$/i.test(render))) throw new Error('The model picture could not be read.');
   try {
     const reviewInput = stage === 'review' && {
-      render, built: { dimensions: built.dimensions.map(Number), design: validateDesign(built.design) },
+      render, built: { dimensions: built.dimensions.map(Number), views: (built.views ?? []).slice(0, 12).map(view => String(view).slice(0, 80)), design: validateDesign(built.design) },
     };
     const repairInput = repair && {
       candidate: repair.candidate ? validateDesign(repair.candidate) : null,

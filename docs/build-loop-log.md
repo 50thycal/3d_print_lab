@@ -18,3 +18,27 @@ How each is measured: a fixed set of requests and designs in `lab/`, compiled by
 - No operation can describe an arc, an outline, a turned profile or line art. Everything curved is a round tube bent through a spline.
 - The reported failure, "Left coffee cup outline (sweep) did not change the solid. Move the cut into existing material.", reproduces in two ways: when the outline really floats above the face, and when a closed outline with square corners sits exactly where it should. In the second case the message is wrong: the kernel failed, and moving the cut can never fix it.
 - Nothing compares the finished shape with the request.
+
+The AI in cycles 1 to 3 was a stand-in, not the ChatGPT models PrintLab uses. Those cycles measure the loop, the CAD builder and the picture check. They do not measure how well the real models design.
+
+## Cycle 1: curves and complex shapes
+
+Eight requests (mug, vase, gear, hook, sign, stand, viaduct, Flight Board with cup and sliders), each run through the old and the new app. Both delivered eight of eight, so the count alone says little. The pictures said more.
+
+- **Old hook was broken and nobody was told.** The arm was nearly cut off its plate. The kernel had returned a valid solid with a slice missing. Now material has to add up after every operation, and tubes have mitred corners. The same design builds whole.
+- **Old vase was faceted** because it had no curved profile to turn.
+- **New Flight Board** needed one repair: the picture check saw the title buried in a rail. **New stand** needed one: a one-arc outline was refused. Both fixed.
+
+## Cycle 2: what the AI is told and can express
+
+- The instructions still described the old shape format next to the new one, and contradicted it. Removed.
+- **Hollow parts:** `wall` turns a drawn outside into a cup or vase. The first version left a post in the middle, seen in the picture. Now the outline is hollowed flat and turned once.
+- **Drawings and names on curved surfaces:** `follow` lays strokes and text on a mug, vase or dome. The first version looked right and passed every kernel check, but a white speck in one picture turned out to be missing triangles: 279 to 1,792 open edges in the print file. Rebuilt as an even-depth skin of the surface. Zero open edges, and 31 s became 8 s for the worst case.
+- **New check:** every finished model is tested for gaps in the print file, and the operation that caused them is named. All 15 designs in `e2e/shapes.json` and all 8 from cycle 1 have none.
+
+## Cycle 3: the picture check
+
+- The six equal views were too small for lettering, and nothing showed inside a part. Now there is one large view of the side with the most detail, raised and sunken detail are shaded apart, and one view is cut in half.
+- Blind test: 12 models, 7 with planted mistakes (swapped numbers and a missing handle, a filled mug, an upside-down drawing, a blocked arch, a blind screw hole, a misspelled name, a wall that was too thin). The checker found all 7 and passed all 5 good ones.
+- The old pictures scored the same, so this did not raise the catch rate. With the operation list hidden, the old pictures left wall thickness and raised or sunken text to a guess, and the new ones showed both.
+- One picture showed letters pushing through a thin wall. Raised detail now grips 0.4 mm, whatever its height.

@@ -1,4 +1,4 @@
-"""Draw a mesh from six directions without a GPU, for a visual check of the finished model."""
+"""Draw a mesh from several directions without a GPU, for a visual check of the finished model."""
 import struct
 import sys
 import zlib
@@ -6,12 +6,9 @@ from pathlib import Path
 
 import numpy as np
 
-TILE = 460
-# Row by row: left to right on the contact sheet.
-VIEWS = [
-    ("front right", (0.75, -1.0, 0.8)), ("top", (0, 0, 1)), ("front", (0, -1, 0)),
-    ("back left", (-0.75, 1.0, 0.8)), ("bottom", (0, 0, -1)), ("right", (1, 0, 0)),
-]
+TILE = 400
+CORNERS = [("front right", (0.75, -1.0, 0.8)), ("back left", (-0.75, 1.0, 0.8))]
+SIDES = [("top", (0, 0, 1)), ("front", (0, -1, 0)), ("right side", (1, 0, 0)), ("back", (0, 1, 0)), ("left side", (-1, 0, 0)), ("bottom", (0, 0, -1))]
 
 
 def read_stl(path):
@@ -30,7 +27,17 @@ def camera(direction):
     return np.array([right, np.cross(toward, right), toward])
 
 
-def draw(triangles, normals, direction, size=TILE):
+def surroundings(z, hit, reach):
+    """The average depth around each pixel, ignoring the background."""
+    def total(values):
+        sums = np.pad(values, ((reach + 1, reach), (reach + 1, reach))).cumsum(0).cumsum(1)
+        wide = 2 * reach + 1
+        return sums[wide:, wide:] - sums[:-wide, wide:] - sums[wide:, :-wide] + sums[:-wide, :-wide]
+    return total(np.where(hit, z, 0.0)) / np.maximum(total(hit.astype(float)), 1)
+
+
+def draw(triangles, normals, direction, size=TILE, cut=None):
+    """One view. With cut, everything nearer than that depth is removed and the sliced material is orange."""
     axes = camera(direction)
     points = triangles @ axes.T
     low, high = points.reshape(-1, 3).min(0), points.reshape(-1, 3).max(0)
@@ -39,8 +46,8 @@ def draw(triangles, normals, direction, size=TILE):
     screen = (points[:, :, :2] - center[:2]) * scale + size / 2
     depth = points[:, :, 2]
     facing = normals @ axes[2]
-    keep = facing > 1e-4
-    screen, depth, shown = screen[keep], depth[keep], normals[keep]
+    keep = np.abs(facing) > 1e-4 if cut is not None else facing > 1e-4
+    screen, depth, shown, facing = screen[keep], depth[keep], normals[keep], facing[keep]
     buffer = np.full(size * size, -np.inf, dtype=np.float32)
     owner = np.full(size * size, -1, dtype=np.int64)
     # Turn each triangle so its longest side is the base, then sample along the base and the height.
@@ -64,7 +71,7 @@ def draw(triangles, normals, direction, size=TILE):
             samples = (corners[part].transpose(0, 2, 1) @ weights).transpose(0, 2, 1).reshape(-1, 3)
             pixel = samples[:, :2].astype(np.int32)
             index = np.clip(size - 1 - pixel[:, 1], 0, size - 1) * size + np.clip(pixel[:, 0], 0, size - 1)
-            z = samples[:, 2]
+            z = samples[:, 2] if cut is None else np.where(samples[:, 2] > cut, -np.inf, samples[:, 2])
             best = np.full(size * size, -np.inf, dtype=np.float32)
             np.maximum.at(best, index, z)
             winner = np.nonzero((z >= best[index]) & (z > buffer[index]))[0]
@@ -85,18 +92,34 @@ def draw(triangles, normals, direction, size=TILE):
     light = axes.T @ np.array([-0.35, 0.55, 0.76])
     shade = np.zeros(size * size)
     shade[hit] = 0.42 + 0.58 * np.clip(shown[owner[hit]] @ light, 0, 1)
-    # Lower surfaces are darker, which separates engraved detail from raised detail.
+    # Raised detail is lighter and sunken detail darker than what surrounds it. Lower surfaces are darker too, which separates engraved detail from raised detail.
     if hit.any():
         nearest = buffer[hit].max()
         shade[hit] *= 1 - 0.3 * np.clip((nearest - buffer[hit]) / min(max(nearest - buffer[hit].min(), 1e-6), 12), 0, 1)
+        flat = np.where(hit, buffer, 0).reshape(size, size)
+        relief = flat - surroundings(flat, hit.reshape(size, size), size // 14)
+        # Only shallow detail. A tall step already shows, and would cast a halo.
+        relief = relief.ravel() / 1.1
+        front = np.zeros(size * size)
+        front[hit] = np.abs(facing[owner[hit]])
+        shade *= 1 + 0.45 * relief * np.exp(-relief ** 2 / 2) * np.clip(front * 2 - 0.8, 0, 1)
     image = np.full((size * size, 3), 250.0)
     image[hit] = shade[hit, None] * np.array([206, 226, 128.0])
+    sliced = np.zeros(size * size, dtype=bool)
+    if cut is not None and hit.any():
+        # Looking at the inside of a wall means the slice went through solid material there.
+        sliced[hit] = facing[owner[hit]] < 0
+        image[sliced] = (236, 120, 40)
+        buffer[sliced] = cut
+        slopes[sliced] = 0
     image = image.reshape(size, size, 3)
     # Ink the steps in depth and the creases, so shallow engraving stays visible.
     z = np.where(hit, buffer, low[2] - (high[2] - low[2]) - 5).reshape(size, size)
-    normal = np.where(hit[:, None], shown[np.clip(owner, 0, None)] if len(shown) else 0, 0).reshape(size, size, 3)
+    normal = np.where((hit & ~sliced)[:, None], shown[np.clip(owner, 0, None)] if len(shown) else 0, 0).reshape(size, size, 3)
     grade = slopes.reshape(size, size, 2) / scale
+    turned = np.where(hit, np.abs(facing[np.clip(owner, 0, None)]) if len(shown) else 0, 1).reshape(size, size)
     slope = np.zeros((size, size), dtype=bool)
+    detail = 0
     for axis, sign in ((0, -1), (1, 1)):
         near = [slice(None)] * 2
         far = [slice(None)] * 2
@@ -105,9 +128,12 @@ def draw(triangles, normals, direction, size=TILE):
         rise = z[far] - z[near]
         step = np.minimum(np.abs(rise - sign * grade[near + (1 - axis,)]), np.abs(rise - sign * grade[far + (1 - axis,)]))
         crease = ((normal[far] - normal[near]) ** 2).sum(2)
-        slope[far] |= (step > 0.25) | (crease > 0.3)
+        # Facets seen almost edge-on are noise, not detail.
+        ink = (step > 0.25) | (crease > 0.3) & (np.minimum(turned[near], turned[far]) > 0.2)
+        slope[far] |= ink
+        detail += int((ink & (np.minimum(turned[near], turned[far]) > 0.75) & hit.reshape(size, size)[near] & hit.reshape(size, size)[far]).sum())
     image[slope] = image[slope] * 0.25 + 10
-    return image.clip(0, 255).astype(np.uint8)
+    return image.clip(0, 255).astype(np.uint8), detail
 
 
 def png(image):
@@ -122,11 +148,24 @@ def contact_sheet(stl):
     normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
     length = np.linalg.norm(normals, axis=1)
     triangles, normals = triangles[length > 1e-12], normals[length > 1e-12] / length[length > 1e-12, None]
-    tiles = [draw(triangles, normals, direction) for _, direction in VIEWS]
+    small = {name: draw(triangles, normals, direction) for name, direction in CORNERS + SIDES}
+    # Enlarge the side with the most drawn detail, so small lettering and lines can be judged.
+    busiest = max(SIDES, key=lambda side: small[side[0]][1])
+    large, _ = draw(triangles, normals, busiest[1], TILE * 2)
+    points = triangles.reshape(-1, 3)
+    middle, extent = (points.min(0) + points.max(0)) / 2, np.ptp(points, axis=0)
+    across = SIDES[1] if extent[0] >= extent[1] else SIDES[2]
+    # A hair off center, so the slice does not run along a seam.
+    section, _ = draw(triangles, normals, across[1], TILE, cut=float(middle @ camera(across[1])[2]) - 0.013)
+    names = ["front right", "top", "front", "back left", "right side"]
+    if busiest[0] in names[1:3] + names[4:]:
+        names[names.index(busiest[0])] = "back" if busiest[0] != "back" else "left side"
+    tiles = [large, *(small[name][0] for name in names), section]
     for tile in tiles:
         tile[:2], tile[-2:], tile[:, :2], tile[:, -2:] = 190, 190, 190, 190
-    return png(np.vstack([np.hstack(tiles[:3]), np.hstack(tiles[3:])]))
+    sheet = np.hstack([tiles[0], np.vstack([np.hstack(tiles[1:4]), np.hstack(tiles[4:7])])])
+    return png(sheet), [f"large: {busiest[0]}", *names, f"cut through the middle, seen from the {across[0]}"]
 
 
 if __name__ == "__main__":
-    Path(sys.argv[2]).write_bytes(contact_sheet(sys.argv[1]))
+    Path(sys.argv[2]).write_bytes(contact_sheet(sys.argv[1])[0])

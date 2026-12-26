@@ -20,8 +20,8 @@ const shared = {
 };
 const shapes = {
   extrude: { profile: ref('outline'), holes: { type: 'array', items: ref('outline') }, depth: number, cornerRadius: number, smooth: flag },
-  revolve: { profile: ref('outline'), angle: number, cornerRadius: number, smooth: flag },
-  stroke: { path: ref('flatPath'), width: number, depth: number, cornerRadius: number, smooth: flag },
+  revolve: { profile: ref('outline'), wall: number, angle: number, cornerRadius: number, smooth: flag },
+  stroke: { path: ref('flatPath'), width: number, depth: number, cornerRadius: number, smooth: flag, follow: flag },
   pipe: { path: ref('spacePath'), radius: number, cornerRadius: number },
   loft: { sections: { type: 'array', items: ref('loftSection') }, ruled: flag },
   torus: { ringRadius: number, tubeRadius: number },
@@ -34,7 +34,7 @@ const shapes = {
   sphere: { radius: number },
   thread: { rootRadius: number, crestHeight: number, pitch: number, length: number, leftHanded: { type: 'boolean' } },
   sweep: { radius: number, points: { type: 'array', items: vector } },
-  text: { text, fontSize: number, depth: number },
+  text: { text, fontSize: number, depth: number, follow: flag },
 };
 function definition(kind, attributes) {
   const properties = {
@@ -148,19 +148,19 @@ CHOOSE THE OPERATION THAT MATCHES THE SHAPE. Do not imitate a curve with many bo
 - box, cylinder, cone, sphere, gableRoof, thread and text for exactly those shapes.
 
 PATHS. A path has a start and ordered segments. Each segment goes to a point. Set via to null for a straight line. To make an arc, set via to any point the arc passes through between its ends, such as the top of an arch. A full circle is two arcs. List an outline in order around the shape so it never crosses itself. The last point joins the first by itself. cornerRadius rounds every corner between two straight sides, use 0 for sharp. smooth true replaces the segments with one smooth curve through all the points (via is then ignored), for organic outlines. Otherwise use smooth false.
-- extrude: profile and holes lie in local XY and extrude from z=0 to depth along +Z. To stand a profile upright facing the front, use rotation x 90. Local Y then becomes up, and the depth runs from y=0 toward -Y. Holes stay inside the outline. Example, a round arch 80 wide, 70 tall with 12 mm legs: profile start (-40,0), segments to (-40,30); to (40,30) via (0,70); to (40,0); to (28,0); to (28,30); to (-28,30) via (0,58); to (-28,0).
-- revolve: the profile is a half section. x is the distance from the axis and y is the height, which becomes Z. Keep every x at 0 or more. angle is 360 for a full turn. For a hollow part draw the wall itself: a cup is up the outside, across the rim, down the inside, across the inner floor to the axis, for example start (0,0), to (30,0), to (38,80), to (35,80), to (27.3,3), to (0,3).
-- stroke: a line of constant width with round ends, drawn on local XY and extruded from z=0 to depth. closed joins the end to the start. For engraving, action cut, width 0.8 or more, depth 0.8 to 1.2. Place z so that it starts below the face and ends above it: on a face at height H for a cut E deep use depth E+0.5 and position z = H-E. For raised lines, action add, z = H-0.4. Draw an icon as several strokes, each with its own label, such as cup body, cup handle and steam.
+- extrude: profile and holes lie in local XY and extrude from z=0 to depth along +Z. To stand a profile upright facing the front, use rotation (90, 0, 0): local X stays X, local Y becomes up, and the depth runs from y=0 toward -Y. For a side profile whose width runs along X, such as a stand, a wave or a gusset, use rotation (90, 0, 90): local X becomes Y, local Y becomes up, and the depth runs along +X. Holes stay inside the outline. Example, a round arch 80 wide, 70 tall with 12 mm legs: profile start (-40,0), segments to (-40,30); to (40,30) via (0,70); to (40,0); to (28,0); to (28,30); to (-28,30) via (0,58); to (-28,0).
+- revolve: the profile is a half section. x is the distance from the axis and y is the height, which becomes Z. Keep every x at 0 or more. angle is 360 for a full turn. For a hollow vessel open at the top (cup, vase, bowl, pot), draw only the solid outside shape, from the axis at the bottom, up the outside, to the axis at the top, and set wall to the wall thickness, for example start (0,0), to (30,0), to (38,80), to (0,80), wall 3. The app hollows it evenly. With wall set, smooth true gives a flowing side and keeps the foot and rim flat, so a curvy vase needs only a few points. Set wall 0 for a solid part, or when you draw the wall yourself.
+- stroke: a line of constant width with round ends, drawn on local XY and extruded from z=0 to depth. Use follow false on a flat face. On a curved surface such as a mug, vase or dome, use follow true: put the drawing plane outside the part with its local +Z pointing away from the part, and the lines drop straight onto the surface. They are then cut in, or raised, by exactly depth. To draw on the front of an upright round body, use rotation (90, 0, 0) and a position in front of it, for example y = -(radius + 5). The drawing must fall wholly on the part and stay within about 60 degrees of the side that faces it. closed joins the end to the start. For engraving, action cut, width 0.8 or more, depth 0.8 to 1.2. Place z so that it starts below the face and ends above it: on a face at height H for a cut E deep use depth E+0.5 and position z = H-E. For raised lines, action add, z = H-0.4. Draw an icon as several strokes, each with its own label, such as cup body, cup handle and steam.
 - pipe: points in XYZ, radius is the tube radius. cornerRadius bends the corners and must be larger than the tube radius, or 0 for ball joints. Run each end at least 1 mm into the part it joins.
 - loft: 2 to 8 sections in increasing z. width runs along X and depth along Y. A circle is an ellipse of equal width and depth. ruled true gives straight sides.
-- torus lies flat, centered at the origin. roundedBox is centered like a box, and edges chooses which edges the radius applies to.
-- repeat: members are built once as a unit, starting with an added member. For linear mode, count copies move by step, and rows copies of that row move by rowStep. Use rows 1 and rowStep 0 for one row. For circular mode, put the members at their radius, for example a hole at x=20, and copies turn about local Z through angle. Set fields the mode does not use to count, step 0, rows 1, rowStep 0 or angle 360. The whole repeat is one add or one cut, so to cut a row of slots give the repeat the action cut and the members the action add.
+- torus lies flat, centered at the origin. roundedBox is centered like a box. edges vertical rounds the four upright edges and keeps top and bottom flat. top rounds the edges around the top face only. all rounds everything.
+- repeat: members are built once as a unit, starting with an added member. The first copy sits exactly where the members say, relative to the repeat's own position. For linear mode, count copies move by step, and rows copies of that row move by rowStep. Use rows 1 and rowStep 0 for one row. For circular mode, put the members at their radius, for example a hole at x=20, and copies turn about local Z through angle. Set fields the mode does not use to count, step 0, rows 1, rowStep 0 or angle 360. The whole repeat is one add or one cut, so to cut a row of slots give the repeat the action cut and the members the action add.
 - box is centered in XYZ. Cylinders and cones are centered on XY and start at Z=0. A sphere is centered. gableRoof has a triangular section spanning width along X, rising from Z=0 to rise, with the ridge along Y for depth.
 - assemblyPattern repeats separated units along X with a pitch and a lengthScale. Pitch must exceed the unit's scaled length. For a connected train, add a spine first. setAssembly updates count, pitch or lengthScale. linearPattern repeats one box by a step vector.
 - thread starts at Z=0 and is only the ridge, so add a cylinder of rootRadius first. sweep is an older spline tube. Prefer pipe.
-- text: one operation per line, centered in local XY, extruded from z=0 to depth. Keep the spelling and capitals as asked. fontSize 4 to 12 mm for typical labels, at least 0.3 mm of overlap into the face. For a curved body, add a flat plaque for the letters. Never mark requested text optional.
+- text: one operation per line, centered in local XY, extruded from z=0 to depth. Keep the spelling and capitals as asked. fontSize 4 to 12 mm for labels and more for signs. Capitals are about 0.75 x fontSize tall, and a line is about 0.65 x fontSize wide per character, so check that it fits. At least 0.3 mm of overlap into the face. On a curved surface use follow true and place the word in front of it, exactly as for a stroke. Use follow false on a flat face. Never mark requested text optional.
 
-JOINING. Work out the height of the face before placing anything on it, from the operations that made it. Every added feature must overlap the body by at least 0.4 mm. Every cut must reach real material. A cut that should go through must pass both faces by 0.5 mm. Never let two surfaces only just touch. Build the main body first, then large features, then cuts, then surface details, then text. Keep the underside flat at one height so the part can sit on the bed. Avoid walls under 1.2 mm and raised or engraved lines under 0.8 mm wide.
+JOINING. Work out the height of the face before placing anything on it, from the operations that made it. Every added feature must overlap the body by at least 0.4 mm. Every cut must reach real material. A cut that should go through must pass both faces by 0.5 mm. Never let two surfaces only just touch. Build the main body first, then large features, then cuts, then surface details, then text. Keep the underside flat at one height so the part can sit on the bed. Avoid walls under 1.2 mm and raised or engraved lines under 0.8 mm wide. Model the part the way it should be printed, on its largest flat face, and say so in reply if that is not how it is used. When a revision touches an area where existing features already collide, such as a title buried in a rail, move them apart as part of the change.
 
 Use layout plate only when separate pieces are wanted, up to eight, side by side with gaps on the same plane. A slider that must move is a separate piece: make a plate, and leave 0.3 to 0.4 mm of clearance on each side between it and its slot. Otherwise layout single, where everything must connect. Give each operation a short, distinct label that names the real feature. Mark only small decorative additions nobody asked for as optional. Everything requested is optional false.`;
 
@@ -190,7 +190,7 @@ function readPathFields(value, axes, closed) {
     ...(closed && { closed: value.closed === true }), start: at(value.start, 'start'),
     segments: value.segments.map(segment => ({ to: at(segment?.to, 'to'), via: segment?.via == null ? null : at(segment.via, 'via') })),
   };
-  if (!closed && path.segments.length < 2) throw new Error('An outline needs at least two segments.');
+  if (!closed && path.segments.length < 2 && !path.segments[0].via) throw new Error('An outline needs at least two straight segments, or one arc.');
   return path;
 }
 
@@ -203,8 +203,15 @@ function readCurvedShape(kind, operation, result) {
     if (!Array.isArray(operation.holes ?? []) || operation.holes?.length > 60) throw new Error('Use up to 60 holes.');
     result.holes = (operation.holes ?? []).map(hole => readPathFields(hole, flat, false));
   }
-  if (kind === 'revolve') result.angle = bounded(operation.angle, 1, 360, 'angle');
-  if (kind === 'stroke') result.path = readPathFields(operation.path, flat, true);
+  if (kind === 'revolve') {
+    result.angle = bounded(operation.angle, 1, 360, 'angle');
+    result.wall = operation.wall ? bounded(operation.wall, 0.4, 50, 'wall') : 0;
+    if (result.wall && result.angle !== 360) throw new Error('A wall thickness needs a full 360 degree turn.');
+  }
+  if (kind === 'stroke') {
+    result.path = readPathFields(operation.path, flat, true);
+    if (operation.follow === true) result.follow = true;
+  }
   if (kind === 'pipe') result.path = readPathFields(operation.path, ['x', 'y', 'z'], true);
   if (kind === 'torus' && result.tubeRadius >= result.ringRadius) throw new Error('The ring radius must be larger than the tube radius.');
   if (kind === 'roundedBox') {
@@ -294,7 +301,7 @@ export function validateCadDesign(value, rejected) {
         return result;
       }
       for (const [key, schema] of Object.entries(shapes[kind])) {
-        if (key === 'angle' || key === 'cornerRadius') continue;
+        if (key === 'angle' || key === 'cornerRadius' || key === 'wall') continue;
         if (schema.type === 'number') result[key] = bounded(operation[key], key === 'tipRadius' ? 0 : 0.2, 500, key);
       }
       readCurvedShape(kind, operation, result);
@@ -323,6 +330,7 @@ export function validateCadDesign(value, rejected) {
         }
         result.fontSize = bounded(operation.fontSize, 3, 40, 'fontSize');
         result.depth = bounded(operation.depth, 0.4, 10, 'depth');
+        if (operation.follow === true) result.follow = true;
         delete result.optional;
         characterCount += result.text.length;
         if (characterCount > 120) throw new Error('Keep the lettering to at most 120 characters in total.');

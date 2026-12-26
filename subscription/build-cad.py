@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 import cadquery as cq
+from cadquery.occ_impl.shapes import offset
 
 started = time.monotonic()
 # Leave room to export and return the best solid before the 145 second process limit.
@@ -65,7 +66,7 @@ def read_path(path, flat):
     return pieces
 
 
-def rounded(pieces, radius, closed):
+def rounded(pieces, radius, closed, keep=lambda corner: False):
     """Round the corners between straight segments, shrinking the radius where a side is short."""
     if radius <= 0:
         return pieces
@@ -73,7 +74,7 @@ def rounded(pieces, radius, closed):
     trims = {}
     for index in range(count if closed else count - 1):
         after = (index + 1) % count
-        if index == after or pieces[index][0] != "line" or pieces[after][0] != "line":
+        if index == after or pieces[index][0] != "line" or pieces[after][0] != "line" or keep(pieces[index][2]):
             continue
         incoming = (pieces[index][2] - pieces[index][1])
         outgoing = (pieces[after][2] - pieces[after][1])
@@ -163,6 +164,62 @@ def smooth_points(pieces, closed, per_span=8):
     return curve
 
 
+def arc_between(start, end, heading):
+    """The arc that leaves start in this direction and arrives at end."""
+    chord = end - start
+    side = heading - chord * (heading.dot(chord) / chord.Length ** 2)
+    if side.Length < 1e-5:
+        return ("line", start, end)
+    rise = chord.Length / 2 * math.tan(math.atan2(side.Length, heading.dot(chord) / chord.Length) / 2)
+    via = (start + end) * 0.5 + side.normalized() * rise
+    circle = circle_through(start, via, end)
+    return ("arc", start, end, via, circle) if circle and circle[1] < 5000 else ("line", start, end)
+
+
+def smooth_arcs(pieces, closed):
+    """A smooth flat curve made of tangent arcs. The kernel handles arcs far better than splines."""
+    fine = smooth_points(pieces, closed, 8)
+    if len(fine) < 3:
+        return [piece for piece in pieces if piece[0] == "line"] or pieces
+    count = len(fine)
+    heading = []
+    for index in range(count):
+        before = fine[(index - 1) % count] if closed or index else fine[index] * 2 - fine[index + 1]
+        after = fine[(index + 1) % count] if closed or index < count - 1 else fine[index] * 2 - fine[index - 1]
+        heading.append((after - before).normalized())
+    marks = list(range(0, count, 4)) + ([] if closed else [count - 1])
+    marks = sorted(set(marks))
+    result = []
+    for index, here in enumerate(marks):
+        if index + 1 == len(marks) and not closed:
+            break
+        there = marks[(index + 1) % len(marks)]
+        start, end, first, last = fine[here], fine[there], heading[here], heading[there]
+        span, both = end - start, first + last
+        spread = 2 * (1 - first.dot(last))
+        if spread < 1e-9:
+            reach = span.dot(span) / max(4 * span.dot(last), 1e-9)
+        else:
+            reach = (-span.dot(both) + math.sqrt(max(0, span.dot(both) ** 2 + spread * span.dot(span)))) / spread
+        middle = (start + end + (first - last) * reach) * 0.5
+        opening = arc_between(start, middle, first)
+        closing = arc_between(end, middle, last * -1)
+        closing = (closing[0], closing[2], closing[1], *((closing[3], circle_through(closing[2], closing[3], closing[1])) if closing[0] == "arc" else ()))
+        result.extend([opening, closing])
+    return result
+
+
+def path_edge(piece):
+    return cq.Edge.makeLine(piece[1], piece[2]) if piece[0] == "line" else cq.Edge.makeThreePointArc(piece[1], arc_middle(piece), piece[2])
+
+
+def arc_middle(piece):
+    _, start, _, _, (center, _, normal) = piece
+    half = sweep_angle(piece) / 2
+    spoke = start - center
+    return center + spoke * math.cos(half) + normal.cross(spoke) * math.sin(half)
+
+
 def crossing(points, closed):
     """The first place where a flat outline crosses itself, or None."""
     chain = points if not closed or (points[0] - points[-1]).Length < 1e-6 else points + [points[0]]
@@ -190,19 +247,12 @@ def crossing(points, closed):
 
 def outline_wire(path, corner=0, smooth=False, role="outline"):
     pieces = read_path({**path, "closed": True}, True)
-    if smooth:
-        points = smooth_points(pieces, True)
-    else:
-        pieces = rounded(pieces, corner, True)
-        points = polyline(pieces, 0.1)
+    pieces = smooth_arcs(pieces, True) if smooth else rounded(pieces, corner, True)
+    points = polyline(pieces, 0.1)
     clash = crossing(points, True)
     if clash is not None:
         raise ShapeError(f"The {role} crosses itself near x {size_of(clash.x)}, y {size_of(clash.y)}. List its points in order around the shape.")
-    if smooth:
-        edges = [cq.Edge.makeSpline(points, periodic=True)]
-    else:
-        edges = [cq.Edge.makeLine(piece[1], piece[2]) if piece[0] == "line" else cq.Edge.makeThreePointArc(piece[1], piece_points(piece, 0.5)[len(piece_points(piece, 0.5)) // 2], piece[2]) for piece in pieces]
-    return cq.Wire.assembleEdges(edges), points
+    return cq.Wire.assembleEdges([path_edge(piece) for piece in pieces]), points
 
 
 def solid_face(op, depth):
@@ -229,8 +279,7 @@ def flat_piece(piece, width, depth):
         wire = cq.Wire.makePolygon([piece[1] + side, piece[1] - side, piece[2] - side, piece[2] + side], close=True)
         return cq.Solid.extrudeLinear(wire, [], up)
     _, start, end, _, (center, radius, _) = piece
-    middle = piece_points(piece, 0.02)
-    middle = center + ((middle[len(middle) // 2] if len(middle) % 2 else (middle[len(middle) // 2 - 1] + middle[len(middle) // 2]) * 0.5) - center).normalized() * radius
+    middle = arc_middle(piece)
     if radius <= half * 1.02:
         return None
     ends = [(point - center).normalized() for point in (start, middle, end)]
@@ -243,13 +292,7 @@ def flat_piece(piece, width, depth):
 def stroke_pieces(op):
     width, depth, closed = op["width"], op["depth"], op["path"]["closed"]
     pieces = read_path(op["path"], True)
-    if op["smooth"]:
-        points = smooth_points(pieces, closed)
-        if closed:
-            points = points + [points[0]]
-        pieces = [("line", a, b) for a, b in zip(points, points[1:]) if (b - a).Length > 1e-4]
-    else:
-        pieces = rounded(pieces, op["cornerRadius"], closed)
+    pieces = smooth_arcs(pieces, closed) if op["smooth"] else rounded(pieces, op["cornerRadius"], closed)
     solids = []
     for piece in pieces:
         solid = flat_piece(piece, width, depth)
@@ -279,13 +322,37 @@ def merged(solids):
 
 
 def tube_pieces(points, radius, closed):
+    """Short straight tubes along a path. Gentle bends are mitred and only sharp corners get a ball."""
+    chain = [point for index, point in enumerate(points) if index == 0 or (point - points[index - 1]).Length > 1e-4]
+    legs = list(zip(chain, chain[1:]))
+    turns = [(b - a).getAngle(d - c) for (a, b), (c, d) in zip(legs, legs[1:])]
+    if closed and legs:
+        turns.append((legs[-1][1] - legs[-1][0]).getAngle(legs[0][1] - legs[0][0]))
+    reach = [radius * math.tan(turn / 2) if turn < 0.7 else 0 for turn in turns]
     solids = []
-    for a, b in zip(points, points[1:]):
-        if (b - a).Length > 1e-4:
-            solids.append(cq.Solid.makeCylinder(radius, (b - a).Length, a, b - a))
-    for point in points[1:] if closed else points[1:-1]:
-        solids.append(cq.Workplane().sphere(radius).val().translate(point))
+    for index, (a, b) in enumerate(legs):
+        along = (b - a).normalized()
+        before = reach[index - 1] if index or closed else 0
+        after = reach[index] if index < len(reach) else 0
+        solids.append(cq.Solid.makeCylinder(radius, (b - a).Length + before + after, a - along * before, along))
+    for index, turn in enumerate(turns):
+        if turn >= 0.7:
+            solids.append(cq.Workplane().sphere(radius).val().translate(legs[index][1]))
     return solids
+
+
+def mitred_tube(points, radius, closed):
+    """One tube along a chain of straight legs, or its separate pieces joined when that fails."""
+    chain = [point for index, point in enumerate(points) if index == 0 or (point - points[index - 1]).Length > 1e-4]
+    try:
+        wire = cq.Wire.makePolygon(chain)
+        length = sum((b - a).Length for a, b in zip(chain, chain[1:]))
+        solid = swept_tube(wire, radius, chain[0], chain[1] - chain[0], length, transitionMode="right")
+        if solid is not None:
+            return solid
+    except Exception:
+        pass
+    return merged(tube_pieces(chain, radius, closed))
 
 
 def swept_tube(wire, radius, start, tangent, length, **options):
@@ -303,7 +370,7 @@ def pipe(op):
     for piece in pieces:
         if piece[0] == "arc" and piece[4][1] <= radius:
             raise ShapeError(f"A bend of radius {size_of(piece[4][1])} mm is too tight for a tube of radius {size_of(radius)} mm. Widen the bend or use a thinner tube.")
-    edges = [cq.Edge.makeLine(p[1], p[2]) if p[0] == "line" else cq.Edge.makeThreePointArc(p[1], piece_points(p, 0.5)[len(piece_points(p, 0.5)) // 2], p[2]) for p in pieces]
+    edges = [path_edge(piece) for piece in pieces]
     length = sum(edge.Length() for edge in edges)
     try:
         solid = swept_tube(cq.Wire.assembleEdges(edges), radius, pieces[0][1], edges[0].tangentAt(0), length, transitionMode="round")
@@ -311,7 +378,7 @@ def pipe(op):
             return solid
     except Exception:
         pass
-    return merged(tube_pieces(polyline(pieces, max(0.05, radius * 0.03)), radius, closed))
+    return mitred_tube(polyline(pieces, max(0.05, radius * 0.03)), radius, closed)
 
 
 def spline_tube(op):
@@ -341,7 +408,7 @@ def spline_tube(op):
     # The kernel could not bend a tube this tightly. A chain of short tubes always forms.
     lines = [("line", a, b) for a, b in zip(points, points[1:])]
     curve = smooth_points(lines, closed, 5)
-    return merged(tube_pieces(curve + ([curve[0]] if closed else []), radius, closed))
+    return mitred_tube(curve + ([curve[0]] if closed else []), radius, closed)
 
 
 def rounded_box(op):
@@ -391,15 +458,145 @@ def loft(op):
     return solid
 
 
+def hollow_section(pieces, wall):
+    """The inside of a turned part: the full silhouette moved inward, kept on one side of the axis."""
+    right = [piece for piece in pieces if max(point.x for point in piece_points(piece)) > 0.02]
+    flip = lambda point: cq.Vector(-point.x, point.y, 0)
+    left = []
+    for piece in reversed(right):
+        start, end = flip(piece[2]), flip(piece[1])
+        left.append(("line", start, end) if piece[0] == "line" else ("arc", start, end, flip(arc_middle(piece)), circle_through(start, flip(arc_middle(piece)), end)))
+    # Straight parts that meet on the axis become one edge.
+    silhouette = cq.Wire.assembleEdges([path_edge(piece) for piece in right + left])
+    box = silhouette.BoundingBox()
+    low, high, far = box.ymin - 1, box.ymax + 1, box.xmax + 1
+    half = cq.Face.makeFromWires(cq.Wire.makePolygon([cq.Vector(0, low), cq.Vector(far, low), cq.Vector(far, high), cq.Vector(0, high)], close=True))
+    return [part for offset in silhouette.offset2D(-wall) for part in cq.Face.makeFromWires(offset).intersect(half).Faces()]
+
+
+def turned(face, angle):
+    return cq.Solid.revolve(face, angle, cq.Vector(0, 0, 0), cq.Vector(0, 1, 0)).rotate((0, 0, 0), (1, 0, 0), 90)
+
+
 def revolve(op):
     pieces = read_path({**op["profile"], "closed": True}, True)
     lowest = min(point.x for point in polyline(pieces))
     if lowest < -0.02:
         raise ShapeError(f"The profile crosses the axis at x {size_of(lowest)}. In a revolve, x is the distance from the axis, so keep every x at 0 or more.")
-    wire, points = outline_wire(op["profile"], op["cornerRadius"], op["smooth"], "profile")
+    wall = op.get("wall") or 0
+    on_axis = lambda point: point.x <= 0.02
+    points = [pieces[0][1]] + [piece[2] for piece in pieces[:-1]]
+    if op["smooth"] and any(on_axis(point) for point in points):
+        # Smooth only the outside, so the base and the rim stay flat.
+        first = next((index for index, point in enumerate(points) if on_axis(point) and not on_axis(points[(index + 1) % len(points)])), 0)
+        points = points[first:] + points[:first]
+        side = [point for point in points if not on_axis(point)]
+        low, high = points[0], next((point for point in points[1:] if on_axis(point)), points[0])
+        shell = [("line", low, side[0]), *smooth_arcs([("line", a, b) for a, b in zip(side, side[1:])], False), ("line", side[-1], high)]
+        if (high - low).Length > 1e-4:
+            shell.append(("line", high, low))
+    elif op["smooth"]:
+        shell = smooth_arcs(pieces, True)
+    else:
+        # A corner on the axis is the middle of a face, not an edge to round.
+        shell = rounded(pieces, op["cornerRadius"], True, on_axis)
+    points = polyline(shell, 0.1)
     if min(point.x for point in points) < -0.02:
         raise ShapeError("The smoothed profile bulges across the axis. Turn smooth off or move the profile outward.")
-    return cq.Solid.revolve(wire, [], op["angle"], cq.Vector(0, 0, 0), cq.Vector(0, 1, 0)).rotate((0, 0, 0), (1, 0, 0), 90)
+    clash = crossing(points, True)
+    if clash is not None:
+        raise ShapeError(f"The profile crosses itself near x {size_of(clash.x)}, y {size_of(clash.y)}. List its points in order around the shape.")
+    wire = cq.Wire.assembleEdges([path_edge(piece) for piece in shell])
+    if not wall:
+        return turned(cq.Face.makeFromWires(wire), op["angle"])
+    if min(point.x for point in points) > 0.02:
+        raise ShapeError("With a wall thickness, draw the solid outside shape from the axis at the bottom to the axis at the top. Use wall 0 to draw the wall itself.")
+    inner = hollow_section(shell, wall)
+    if not inner:
+        raise ShapeError(f"A {size_of(wall)} mm wall leaves no room inside. Use a thinner wall or a wider shape.")
+    top = wire.BoundingBox().ymax
+    opening = max(face.BoundingBox().ymax for face in inner)
+    rim = max(vertex.X for face in inner for vertex in face.Vertices() if vertex.Y > opening - 0.02)
+    # Carry the inside up through the rim at the same slope as the outside.
+    side = polyline(shell, 0.05)
+    lip = max(rim, max(point.x for point in side if point.y > top - 0.02) - wall)
+    low = opening - min(0.2, wall / 4)
+    mouth = cq.Wire.makePolygon([cq.Vector(0, low), cq.Vector(rim, low), cq.Vector(rim, opening), cq.Vector(lip, top), cq.Vector(lip, top + 1), cq.Vector(0, top + 1)], close=True)
+    # Cut the outline flat, then turn it once. That is steadier than cutting solids from solids.
+    section = cq.Face.makeFromWires(wire).cut(*inner, cq.Face.makeFromWires(mouth))
+    walls = [turned(face, op["angle"]) for face in section.Faces()]
+    if len(walls) != 1:
+        raise ShapeError(f"A {size_of(wall)} mm wall falls into separate pieces here. Use a thicker wall or widen the narrow part of the shape.")
+    return walls[0]
+
+
+def flat_drawing(op, depth):
+    """The pieces of a line drawing or a word as if it stood on its own flat plane."""
+    flat = {**op, "depth": depth, "follow": False}
+    return stroke_pieces(flat) if op["kind"] == "stroke" else make_shape(flat).Solids()
+
+
+def landing(before, op):
+    """The faces a drawing lands on when it is pushed straight onto the part, and the longest push."""
+    frame = lambda point: moved(cq.Vertex.makeVertex(*point.toTuple()), op).Center()
+    into = frame(cq.Vector(0, 0, -1)) - frame(cq.Vector(0, 0, 0))
+    probe = IntCurvesFace_ShapeIntersector()
+    probe.Load(before.wrapped, 1e-6)
+    faces, longest = [], 0
+    for piece in flat_drawing(op, 1):
+        for edge in piece.Edges():
+            if edge.BoundingBox(tolerance=0).zmax > 1e-4:
+                continue
+            steps = max(1, math.ceil(edge.Length()))
+            last = None
+            for point in edge.positions([index / steps for index in range(steps + 1)]):
+                start = frame(point)
+                probe.PerformNearest(gp_Lin(gp_Pnt(*start.toTuple()), gp_Dir(*into.toTuple())), 0, 1000)
+                if not probe.IsDone() or probe.NbPnt() < 1:
+                    raise ShapeError(f"The drawing misses the part at local x {size_of(point.x)}, y {size_of(point.y)}. Place the drawing plane outside the part, facing it, and keep the drawing inside its outline.")
+                push = probe.WParameter(1)
+                if last is not None and abs(push - last) > 3:
+                    raise ShapeError(f"The drawing falls across a step, or wraps too far around the side, at local x {size_of(point.x)}, y {size_of(point.y)}. Make it smaller or keep it on one smooth surface.")
+                last, longest = push, max(longest, push)
+                face = cq.Shape.cast(probe.Face(1))
+                if not any(face.isSame(other) for other in faces):
+                    faces.append(face)
+    return faces, longest
+
+
+def surface_layer(face, below, above, stencil):
+    """The skin on both sides of a face, from below to above it."""
+    thick = lambda sheet: [part.thicken(below + above) for part in offset(sheet, -below, cap=False).Faces()]
+    try:
+        layers = thick(face)
+        if layers and all(layer.isValid() and layer.Volume() > 0 for layer in layers):
+            return layers
+    except Exception:
+        pass
+    # Some faces, such as a dome with its pole, only work on the part under the drawing.
+    return [layer for patch in face.intersect(stencil).Faces() for layer in thick(patch)]
+
+
+def laid_on(before, op):
+    """A drawing or a word wrapped onto a curved surface with an even depth."""
+    faces, longest = landing(before, op)
+    depth = op["depth"]
+    reach = longest + depth + 1
+    upright = moved(merged([piece.translate(cq.Vector(0, 0, -reach)) for piece in flat_drawing(op, reach)]), op)
+    box = upright.BoundingBox()
+    margin = 2 * depth + 1
+    stencil = cq.Solid.makeBox(box.xlen + 2 * margin, box.ylen + 2 * margin, box.zlen + 2 * margin, cq.Vector(box.xmin - margin, box.ymin - margin, box.zmin - margin))
+    if op["kind"] == "stroke":
+        wider = {**op, "width": op["width"] + 4 * depth}
+        stencil = moved(merged([piece.translate(cq.Vector(0, 0, -reach)) for piece in flat_drawing(wider, reach)]), op)
+    tools = []
+    for face in faces:
+        # Raised detail only needs a grip in the wall. Going deeper could break through a thin one.
+        for layer in surface_layer(face, depth if op["action"] == "cut" else min(depth, 0.4), depth, stencil):
+            tools.extend(upright.intersect(layer).Solids())
+    if not tools:
+        raise ShapeError("The drawing could not be laid onto this surface.")
+    return tools
 
 
 def repeated_unit(op):
@@ -640,6 +837,8 @@ def attempt(before, shape, cut, connected_detail, tolerance=None):
         result = before.cut(shape, tol=tolerance) if cut else before.fuse(shape, tol=tolerance)
         volume, start, tool = result.Volume(), before.Volume(), shape.Volume()
         change = start - volume if cut else volume - start
+        if volume > 1e-8 and not result.isValid():
+            result = result.fix()
         if cut and volume <= 1e-8:
             return "empty", None
         if abs(change) < 1e-5:
@@ -652,17 +851,53 @@ def attempt(before, shape, cut, connected_detail, tolerance=None):
         return "bad", None
 
 
-def apply_operation(before, shape, cut, label, connected_detail, pieces=None):
+def accounted_for(before, shape, result, cut, shared):
+    """Material must add up. The kernel can return a valid solid with a slice missing."""
+    if shared is None:
+        return True
+    tool = shape.Volume()
+    expected = before.Volume() - shared if cut else before.Volume() + tool - shared
+    return abs(result.Volume() - expected) <= tool * 0.015 + 0.05
+
+
+def without_crumbs(result, tools):
+    """Drop loose bits a cut leaves behind: specks, and scraps that sit inside a cutter."""
+    solids = result.Solids()
+    if len(solids) < 2:
+        return result
+    kept = [solid for solid in solids if solid.Volume() > 0.05 and not (
+        solid.Volume() < 5 and any(tool.isInside(solid.Center(), 1e-3) for tool in tools))]
+    return result if len(kept) == len(solids) else kept[0] if len(kept) == 1 else cq.Compound.makeCompound(kept)
+
+
+def all_at_once(before, shape, cut, pieces):
+    try:
+        result = before.cut(*pieces) if cut else before.fuse(*pieces)
+        result = result if result.isValid() else result.fix()
+        if cut:
+            result = without_crumbs(result, pieces)
+        change = abs(result.Volume() - before.Volume())
+        if result.isValid() and 1e-5 < change <= shape.Volume() * 1.1 + 0.05 and len(result.Solids()) == len(before.Solids()):
+            return result
+    except Exception:
+        return None
+
+
+def apply_operation(before, shape, cut, label, connected_detail, pieces=None, alternative=None):
     if before is None:
         if shape.isValid() and shape.Volume() > 0:
             return shape
         raise ValueError(f"{label} could not form a valid solid.")
     outcomes = []
+    shared = None
     nudge = cq.Vector(0.0021, 0.0013, 0.0017)
     for tolerance, tool in ((None, shape), (0.005, shape), (None, shape.translate(nudge)), (0.02, shape), (None, shape.translate(nudge * -1.7))):
         outcome, result = attempt(before, tool, cut, connected_detail, tolerance)
         if outcome == "good":
-            return result
+            shared = shared_volume(before, shape) if shared is None else shared
+            if accounted_for(before, shape, result, cut, shared):
+                return result
+            outcome = "bad"
         outcomes.append(outcome)
         if outcome == "empty":
             raise removed_everything(before, shape, label)
@@ -670,17 +905,26 @@ def apply_operation(before, shape, cut, label, connected_detail, pieces=None):
             # Trust a second, independent measurement before calling this a misplacement.
             gap, _ = closest(before, shape)
             shared = shared_volume(before, shape)
-            if gap is not None and gap > 1e-4 or shared is not None and (shared < 1e-5 if cut else shared > shape.Volume() - 1e-4):
+            if gap is not None and gap > 1e-4 or cut and not reaches_into(shape, before) and shared is not None or not cut and shared is not None and (shared < 1e-5 if cut else shared > shape.Volume() - 1e-4):
                 raise misplaced(before, shape, cut, label)
         if time.monotonic() - started > REPAIR_SECONDS:
             break
     pieces = pieces() if pieces else None
+    if pieces and len(pieces) > 1 and alternative:
+        # The same tube with plain faces often joins where the smooth surface does not.
+        whole = alternative()
+        outcome, result = attempt(before, whole, cut, connected_detail) if whole else ("bad", None)
+        if outcome == "good" and accounted_for(before, whole, result, cut, shared_volume(before, whole)):
+            return result
     if pieces and len(pieces) > 1:
+        together = all_at_once(before, shape, cut, pieces)
+        if together:
+            return together
         result = before
         for piece in pieces:
             for tolerance in (None, 0.005):
                 outcome, joined = attempt(result, piece, cut, False, tolerance)
-                if outcome == "good":
+                if outcome == "good" and accounted_for(result, piece, joined, cut, shared_volume(result, piece)):
                     result = joined
                     break
             else:
@@ -696,9 +940,38 @@ class MisplacedError(ValueError):
     pass
 
 
+def reaches_into(shape, stock):
+    """Does the tool enter the material? Measured by points, so a failed boolean cannot mislead it."""
+    for face in shape.Faces()[:80]:
+        try:
+            center = face.Center()
+            _, near = closest(cq.Vertex.makeVertex(*center.toTuple()), face)
+            on_face = center + near
+            point = on_face - face.normalAt(on_face) * 0.05
+            if any(solid.isInside(point) for solid in shape.Solids()) and any(solid.isInside(point) for solid in stock.Solids()):
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def misplaced(before, shape, cut, label):
     hint = "Move the cut into existing material." if cut else "Move the feature so some of it extends beyond the existing surface."
     return MisplacedError(f"{label} did not change the solid. {hint} {where(before, shape)}")
+
+
+def tube_path(op, before=None):
+    if op["kind"] == "stroke":
+        points, _, closed = surface_stroke(before, op)
+        return points, closed
+    if op["kind"] == "pipe":
+        closed = op["path"]["closed"]
+        return polyline(rounded(read_path(op["path"], False), op["cornerRadius"], closed), max(0.05, op["radius"] * 0.03)), closed
+    points = [cq.Vector(*xyz(value)) for value in op["points"]]
+    lines = [("line", a, b) for a, b in zip(points, points[1:]) if (b - a).Length > 1e-3]
+    closed = len(lines) > 2 and (points[0] - points[-1]).Length < 1e-3
+    curve = smooth_points(lines, closed, 5)
+    return curve + ([curve[0]] if closed else []), closed
 
 
 def exploded(op):
@@ -707,15 +980,9 @@ def exploded(op):
         return [moved(piece, op) for piece in stroke_pieces(op)]
     if op["kind"] in ("linearPattern", "assemblyPattern", "repeat"):
         return [moved(solid, op) for solid in make_shape(op).Solids()]
-    if op["kind"] == "pipe":
-        pieces = rounded(read_path(op["path"], False), op["cornerRadius"], op["path"]["closed"])
-        return [moved(piece, op) for piece in tube_pieces(polyline(pieces, 0.1), op["radius"], op["path"]["closed"])]
-    if op["kind"] == "sweep":
-        points = [cq.Vector(*xyz(value)) for value in op["points"]]
-        lines = [("line", a, b) for a, b in zip(points, points[1:]) if (b - a).Length > 1e-3]
-        closed = len(lines) > 2 and (points[0] - points[-1]).Length < 1e-3
-        curve = smooth_points(lines, closed, 5)
-        return [moved(piece, op) for piece in tube_pieces(curve + ([curve[0]] if closed else []), op["radius"], closed)]
+    if op["kind"] in ("pipe", "sweep"):
+        points, closed = tube_path(op)
+        return [moved(piece, op) for piece in tube_pieces(points, op["radius"], closed)]
     return None
 
 
@@ -734,27 +1001,50 @@ def check_letters(before, shape, cut, label):
 def add_to_model(before, op, label, optional=False, moves=None):
     """Join one operation. With moves, a near miss is corrected and the shift is recorded."""
     cut = op["action"] == "cut"
-    shape = place(op, label)
+    laid = op["kind"] in ("stroke", "text") and op.get("follow") and before is not None
+    if laid:
+        try:
+            tools = laid_on(before, op)
+            shape = cq.Compound.makeCompound(tools)
+            result = all_at_once(before, shape, cut, tools)
+            if result:
+                return result, shape
+        except ShapeError as error:
+            raise ValueError(f"{label}: {error}") from None
+        except Exception:
+            raise ValueError(f"{label} could not be laid onto the surface. Simplify the drawing or make its corners rounder.") from None
+    else:
+        shape = place(op, label)
 
-    def join(tool, pieces=None):
-        if op["kind"] == "text":
+    def join(tool, pieces=None, alternative=None):
+        if op["kind"] == "text" and not laid:
             check_letters(before, tool, cut, label)
-        return apply_operation(before, tool, cut, label, optional, pieces)
+        return apply_operation(before, tool, cut, label, optional, pieces, alternative)
 
     def pieces(shift=cq.Vector()):
         try:
+            if laid:
+                return tools
             return [piece.translate(shift) for piece in exploded(op) or []]
         except Exception:
             return None
 
+    def alternative(shift=cq.Vector()):
+        try:
+            points, closed = tube_path(op)
+            return moved(mitred_tube(points, op["radius"], closed), op).translate(shift)
+        except Exception:
+            return None
+
+    tubular = op["kind"] in ("pipe", "sweep")
     try:
-        return join(shape, pieces), shape
+        return join(shape, pieces, alternative if tubular else None), shape
     except MisplacedError:
-        shift = small_move(before, shape, cut) if moves is not None else None
+        shift = small_move(before, shape, cut) if moves is not None and not laid else None
         if shift is None:
             raise
         shifted = shape.translate(shift)
-        result = join(shifted, lambda: pieces(shift))
+        result = join(shifted, lambda: pieces(shift), (lambda: alternative(shift)) if tubular else None)
         moves.append(shift)
         return result, shifted
 
@@ -777,12 +1067,41 @@ def loose_pieces(result, shapes):
     return main, found
 
 
+def gaps_in_surface(solid):
+    """How many triangle edges have no neighbour in the print file. A sound part has none."""
+    try:
+        import numpy as np
+    except ImportError:
+        return 0
+    points, triangles = solid.tessellate(0.10, 0.25)
+    corners = np.round(np.array([point.toTuple() for point in points]), 4)
+    _, same = np.unique(corners, axis=0, return_inverse=True)
+    faces = same.reshape(-1)[np.array(triangles)]
+    faces = faces[(faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 0] != faces[:, 2])]
+    edges = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1)
+    _, uses = np.unique(edges, axis=0, return_counts=True)
+    return int((uses == 1).sum())
+
+
+def first_with_gaps(stages):
+    """The first operation whose result cannot be printed cleanly."""
+    low, high = 0, len(stages) - 1
+    while low < high:
+        middle = (low + high) // 2
+        if gaps_in_surface(stages[middle][1]):
+            high = middle
+        else:
+            low = middle + 1
+    return stages[low][0]
+
+
 def build(design, selection=None, tolerant=False):
     """Build every operation. In tolerant mode, report all failures and keep the rest."""
     operations = [dict(op) for op in design["operations"]]
     shifts = {}
     for final in (False, True):
         result, selected, omitted, failures, shapes = None, None, [], [], {}
+        stages = []
         for index, op in enumerate(operations):
             label = f'Operation {index + 1} “{op["label"]}” ({op["kind"]})'
             before = result
@@ -802,6 +1121,7 @@ def build(design, selection=None, tolerant=False):
             if moves:
                 shifts[index] = shifts.get(index, cq.Vector()) + moves[0]
                 op["position"] = dict(zip("xyz", (cq.Vector(*xyz(op["position"])) + moves[0]).toTuple()))
+            stages.append((index, result))
             if not cut:
                 shapes[index] = shape
             if index == selection:
@@ -845,6 +1165,11 @@ def build(design, selection=None, tolerant=False):
     if any(value < 0.2 or value > 500 for value in dimensions):
         raise ValueError(f"The finished model must be between 0.2 and 500 mm on each axis. It measures {' × '.join(size_of(value) for value in dimensions)} mm.")
     origin = ((bounds.xmin + bounds.xmax) / 2, (bounds.ymin + bounds.ymax) / 2, bounds.zmin)
+    # Measure first. A meshed solid reports a looser box.
+    if tolerant and gaps_in_surface(result):
+        index = first_with_gaps(stages)
+        failures.append({"index": index, "label": operations[index]["label"], "code": "gaps",
+                         "error": f'Operation {index + 1} “{operations[index]["label"]}” ({operations[index]["kind"]}) leaves gaps in the surface of the print file. Build that feature another way: use simpler shapes, larger radii, or overlap it with the body by at least 0.5 mm instead of letting surfaces only touch.'})
     if selected is not None:
         if design["operations"][selection]["action"] == "add":
             selected = selected.intersect(result)
@@ -863,6 +1188,7 @@ def main(input_path, output_path, selected="", mode=""):
     try:
         selection = int(selected) if selected else None
         tolerant = mode == "tolerant"
+        views = []
         solid, dimensions, origin, count, omitted, failures, adjusted = build(json.loads(Path(input_path).read_text()), selection, tolerant)
         stl, step = output.with_suffix(".stl"), output.with_suffix(".step")
         # Keep the fine export independent of the browser preview budget.
@@ -871,7 +1197,8 @@ def main(input_path, output_path, selected="", mode=""):
             try:
                 sys.path.insert(0, str(Path(__file__).parent))
                 from render_views import contact_sheet
-                output.with_suffix(".png").write_bytes(contact_sheet(stl))
+                picture, views = contact_sheet(stl)
+                output.with_suffix(".png").write_bytes(picture)
             except Exception as error:
                 print("Preview pictures failed:", error, file=sys.stderr)
         preview = stl
@@ -890,7 +1217,7 @@ def main(input_path, output_path, selected="", mode=""):
             solid.exportStep(str(step))
         data = {"stl": base64.b64encode(preview.read_bytes()).decode()} if preview else {"previewUnavailable": True}
         result = {"status": 200, "payload": {**data, "dimensions": dimensions, "origin": origin, "volume": solid.Volume(), "solidCount": count, "omittedOperations": omitted, "reducedPreview": preview is not None and preview != stl,
-                                             **({"failures": failures, "adjusted": adjusted} if tolerant else {})}}
+                                             **({"failures": failures, "adjusted": adjusted, "views": views} if tolerant else {})}}
     except ValueError as error:
         code = "empty_solid" if isinstance(error, EmptySolidError) else "invalid_geometry"
         result = {"status": 422, "payload": {"error": str(error), "code": code}}
