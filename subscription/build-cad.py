@@ -184,19 +184,23 @@ def arc_between(start, end, heading):
     return ("arc", start, end, via, circle) if circle and circle[1] < 5000 else ("line", start, end)
 
 
-def smooth_arcs(pieces, closed):
+def smooth_arcs(pieces, closed, spans=8):
     """A smooth curve made of tangent arcs, flat or in space. The kernel handles arcs far better than splines."""
-    fine = smooth_points(pieces, closed, 8)
+    fine = smooth_points(pieces, closed, spans)
     if len(fine) < 3:
         return [piece for piece in pieces if piece[0] == "line"] or pieces
     count = len(fine)
-    heading = []
-    for index in range(count):
-        before = fine[(index - 1) % count] if closed or index else fine[index] * 2 - fine[index + 1]
-        after = fine[(index + 1) % count] if closed or index < count - 1 else fine[index] * 2 - fine[index - 1]
-        heading.append((after - before).normalized())
-    marks = list(range(0, count, 4)) + ([] if closed else [count - 1])
-    marks = sorted(set(marks))
+    # Arcs go straight from point to point, so an S or a scroll stays as round as its points allow.
+    marks = list(range(0, count, spans))
+    heading = {}
+    for index in marks:
+        if closed or 0 < index < count - 1:
+            heading[index] = ((fine[(index + 1) % count] - fine[index]).normalized() + (fine[index] - fine[index - 1]).normalized()).normalized()
+    if not closed:
+        # An open end carries on the bend of its neighbour, which makes that stretch one arc.
+        for end, beside in ((marks[0], marks[1]), (marks[-1], marks[-2])):
+            along = (fine[beside] - fine[end]).normalized()
+            heading[end] = (along * (2 * heading[beside].dot(along)) - heading[beside]).normalized()
     result = []
     for index, here in enumerate(marks):
         if index + 1 == len(marks) and not closed:

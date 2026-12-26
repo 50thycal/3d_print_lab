@@ -520,6 +520,7 @@ function renderSavedChats() {
   if ($('chat-project').textContent !== context) {
     $('chat-project').textContent = context;
     $('preview-project').textContent = context;
+    $('preview-name').hidden = $('preview-name').textContent === context;
   }
   const signature = JSON.stringify([selectedFolder, query, chat?.id, folders.map(folder => [folder, folderCount(folder)]),
     visible.map(item => [item.id, chatTitle(item), item.versions.length, Boolean(item.pending), chatFolder(item)])]);

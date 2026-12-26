@@ -28,7 +28,7 @@ export function chatTitle(chat) {
     .split(/(?:[.!?;](?=\s|$)|,?\s+(?:using|for this|from (?:the|this) (?:photo|image))\b)/i)[0]
     .trim();
   const concise = subject.replace(/ (?:prototype|concept|test)$/i, '') || subject;
-  const words = concise.split(/\s+/).slice(0, 5);
+  const words = concise.split(/\s+/).slice(0, 5).join(' ').replace(/(?: (?:a|an|the|about|with|and|of|for|that|to|in|on|at))+$/i, '').split(' ');
   const title = words.map((word, index) => index && word !== word.toLowerCase() ? word : word.replace(/^\p{Ll}/u, ch => ch.toUpperCase())).join(' ');
   return title.slice(0, 48).trimEnd() || 'Untitled project';
 }

@@ -18,6 +18,7 @@ test('migrates a legacy draft and keeps chats, messages, and model branches acro
   const workspace = loadWorkspace(storage);
   const [first] = workspace.chats;
   assert.equal(chatTitle(first), 'Mounting Bracket');
+  assert.equal(chatTitle({ versions: [], messages: [{ role: 'user', text: 'Make a small chapel desk organizer about 120 mm wide' }] }), 'Small Chapel Desk Organizer');
   assert.deepEqual(first.messages, messages);
   assert.equal(first.selected, 0);
   addVersion(first, { ...bracket, name: 'Second design' });

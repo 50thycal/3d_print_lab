@@ -55,3 +55,26 @@ Found and fixed:
 - After stopping, the Keep going button could sit half hidden.
 - Opening a project that has to be rebuilt showed nothing for several seconds. It now says it is opening.
 - Two password boxes on one page confused password managers. The API key box is now a password box only while it is open.
+
+## Cycle 5: real builds on the ChatGPT plan
+
+The first cycle with the models PrintLab really uses, on the preview deployment. I also looked at the picture of each finished model myself, except the viaduct, which was built before pictures were kept.
+
+| Request | Rounds | App's check |
+| --- | --- | --- |
+| Mug with a raised name and an engraved mountain | 1 | 7 of 7 |
+| Railway viaduct with three arches | 1 | finished |
+| Flight Board, the exact request that failed, with a photo and a grid | 1 | 15 of 15 |
+| Mug: name on the curve, plus a heart | 2 | 5 of 5 |
+| Flight Board: airplane outline, arched title border | 1 | 3 of 3 |
+| Mug: one smooth handle | 1 | 3 of 3 |
+
+The second round on the mug was a misplaced cut, the same kind of error as the one reported. It fixed itself.
+
+The check passed everything, and looking at the pictures still found faults:
+
+- **Knuckled mug handle.** A tube could only be straight legs with rounded corners. `pipe` now has `smooth`, which follows one flowing curve, and the picture check treats a bent-looking curve as a fault. The real model redid the handle properly on the next request.
+- **Notes about parts that were gone.** The plaque was removed, its size stayed in the notes. A change could only add notes, and when the list was full the new ones were dropped. A change now retires notes that are no longer true, and its own notes always stay.
+- **Tiny title.** The Flight Board title shrank to 4 mm to fit its border. The instructions now say that letters under 5 mm blur, and to make room or say so.
+- The checked picture could not be opened, so nobody could see what was judged. It now sits behind "N of N requests checked".
+- The "Build" label named the model that did the check. Fixed.

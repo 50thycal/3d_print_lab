@@ -28,12 +28,25 @@ def camera(direction):
 
 
 def surroundings(z, hit, reach):
-    """The average depth around each pixel, ignoring the background."""
+    """The average depth around each pixel, counting only what lies at nearly the same depth.
+
+    A doorway or a tall wall nearby would otherwise throw a halo, which looks like detail that is not there."""
     def total(values):
         sums = np.pad(values, ((reach + 1, reach), (reach + 1, reach))).cumsum(0).cumsum(1)
         wide = 2 * reach + 1
         return sums[wide:, wide:] - sums[:-wide, wide:] - sums[wide:, :-wide] + sums[:-wide, :-wide]
-    return total(np.where(hit, z, 0.0)) / np.maximum(total(hit.astype(float)), 1)
+    low, high = z[hit].min(), z[hit].max()
+    step = max(1.0, (high - low) / 40)
+    span = max(3.0, 2 * step)
+    level = np.where(hit, ((z - low) / step).astype(int), -1)
+    amount, weight = np.zeros_like(z), np.full_like(z, 1e-9)
+    for each in np.unique(level[hit]):
+        here = level == each
+        share = np.where(hit, np.clip(1 - np.abs(z - low - (each + 0.5) * step) / span, 0, 1), 0)
+        if share.any():
+            amount += share * total(np.where(here, z, 0.0))
+            weight += share * total(here.astype(float))
+    return np.where(hit, amount / weight, z)
 
 
 def draw(triangles, normals, direction, size=TILE, cut=None):
@@ -97,12 +110,12 @@ def draw(triangles, normals, direction, size=TILE, cut=None):
         nearest = buffer[hit].max()
         shade[hit] *= 1 - 0.3 * np.clip((nearest - buffer[hit]) / min(max(nearest - buffer[hit].min(), 1e-6), 12), 0, 1)
         flat = np.where(hit, buffer, 0).reshape(size, size)
-        relief = flat - surroundings(flat, hit.reshape(size, size), size // 14)
-        # Only shallow detail. A tall step already shows, and would cast a halo.
-        relief = relief.ravel() / 1.1
         front = np.zeros(size * size)
-        front[hit] = np.abs(facing[owner[hit]])
-        shade *= 1 + 0.45 * relief * np.exp(-relief ** 2 / 2) * np.clip(front * 2 - 0.8, 0, 1)
+        front[hit] = np.clip(np.abs(facing[owner[hit]]) * 2 - 0.8, 0, 1)
+        level = (front > 0).reshape(size, size)
+        if level.any():
+            relief = np.where(level, flat - surroundings(flat, level, size // 14), 0).ravel() / 1.1
+            shade *= 1 + 0.45 * relief * np.exp(-relief ** 2 / 2) * front
     image = np.full((size * size, 3), 250.0)
     image[hit] = shade[hit, None] * np.array([206, 226, 128.0])
     sliced = np.zeros(size * size, dtype=bool)
