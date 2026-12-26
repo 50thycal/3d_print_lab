@@ -58,7 +58,7 @@ export async function runDesignTurn(input, { generate, build, progress }) {
     if (!problems.length || verdict.stop) return finish(verdict.stop);
     loop = { ...loop, round: loop.round + 1 };
     repair = { candidate: attempted ?? repair?.candidate ?? null, issues: repairIssues(problems, loop), checks };
-    progress(progressLabel(problems, loop.round) + '…', modelId);
+    progress(progressLabel(problems, loop.round).replace(/…?$/, '…'), modelId);
   }
 
   function finish(stop) {
@@ -70,9 +70,9 @@ export async function runDesignTurn(input, { generate, build, progress }) {
         }, modelId, issues: [...new Set(problems.map(problem => problem.text))],
       };
     }
-    const outcome = describeOutcome({ problems: best.problems, loop, adjusted: best.candidate.adjustedLabels, stop });
+    const outcome = describeOutcome({ reply: first.reply, problems: best.problems, loop, adjusted: best.candidate.adjustedLabels, stop });
     return {
-      reply: { ...best.reply, reply: [first.reply, outcome.text].filter(Boolean).join('\n\n') },
+      reply: { ...best.reply, reply: outcome.text },
       modelId, candidate: best.candidate, check: outcome.check, repaired: loop.round > 0,
     };
   }

@@ -42,3 +42,16 @@ Eight requests (mug, vase, gear, hook, sign, stand, viaduct, Flight Board with c
 - Blind test: 12 models, 7 with planted mistakes (swapped numbers and a missing handle, a filled mug, an upside-down drawing, a blocked arch, a blind screw hole, a misspelled name, a wall that was too thin). The checker found all 7 and passed all 5 good ones.
 - The old pictures scored the same, so this did not raise the catch rate. With the operation list hidden, the old pictures left wall thickness and raised or sunken text to a guess, and the new ones showed both.
 - One picture showed letters pushing through a thin wall. Raised detail now grips 0.4 mm, whatever its height.
+
+## Cycle 4: the phone screen
+
+`lab/phone.mjs` plays a full Flight Board build at 390 x 844 in a real browser, with the real CAD kernel, and saves a picture of every state: signing in, planning, building, checking, a second round, finished, partly finished, stopped, and plan limit reached.
+
+Found and fixed:
+
+- With a part missing, the reply opened with "I added a compass rose" and then said it was not there. Now it opens with what is not right and why it stopped. The rest is behind one tap.
+- The progress line repeated a whole sentence from the request and was cut off under the message box. Now it is one short line.
+- The build dialog said "Round 2" twice and lost its progress bar in later rounds.
+- After stopping, the Keep going button could sit half hidden.
+- Opening a project that has to be rebuilt showed nothing for several seconds. It now says it is opening.
+- Two password boxes on one page confused password managers. The API key box is now a password box only while it is open.

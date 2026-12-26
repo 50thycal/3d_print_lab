@@ -80,7 +80,7 @@ test('a mismatch that never improves stops by itself and is named in the reply',
     },
   });
   assert.equal(calls, 4);
-  assert.match(result.reply.reply, /Not right yet: Branch socket/);
+  assert.match(result.reply.reply, /isn’t right yet/);
   assert.match(result.check.missing[0].reason, /44.5 mm/);
   assert.equal(result.candidate.dimensionReport.length, 4);
 });

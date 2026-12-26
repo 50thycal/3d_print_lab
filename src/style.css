@@ -291,11 +291,13 @@ dialog p { color: var(--muted); font-size: 14px; line-height: 1.45; margin: 12px
 }
 .build-progress progress { flex: 1; min-width: 0; height: 10px; accent-color: var(--focus); }
 .build-progress span { min-width: 18ch; text-align: right; }
+.build-progress progress:indeterminate { flex: 0 1 72px; }
+.build-progress progress:indeterminate + span { flex: 1; text-align: left; }
 .build-card .link-button { min-height: 44px; flex-shrink: 0; }
 .build-card .status { margin: 0; }
 .build-card.building .status:not(#build-photo-receipt) { height: 3lh; overflow: auto; }
 .build-focus { color: #394b31; font-size: 14px; line-height: 1.45; }
-.build-card.building .build-focus { height: 2lh; overflow: auto; overflow-wrap: anywhere; }
+.build-card.building .build-focus { max-height: 2lh; overflow: auto; overflow-wrap: anywhere; }
 #save-status { margin: 10px 0 0; }
 #folder-name { min-width: 0; }
 @media (max-width: 760px) {
@@ -526,7 +528,7 @@ body {
 .reply-icon { width: 18px; height: 14px; border: 1.5px solid currentColor; border-radius: 4px; position: relative; }
 .reply-icon::before { content: ""; position: absolute; width: 8px; height: 1px; background: currentColor; top: 4px; left: 3px; box-shadow: 0 3px currentColor; }
 .reply-icon::after { content: ""; position: absolute; bottom: -4px; left: 3px; width: 4px; height: 4px; border-left: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: skewY(-35deg); background: #fafbf7; }
-.pending-reply { color: var(--muted); margin: 8px 4px; font-size: 13px; }
+.pending-reply { color: var(--muted); margin: 8px 4px; font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #attachment-dialog .photo-header, #measurement-dialog > label { margin-top: 12px; }
 #suggestion-dialog .quick-replies button { min-height: 44px; }
 @media (max-width: 760px) { .chat-page .page-actions { gap: 4px; } .chat-page .page-actions .link-button { font-size: 12px; } }

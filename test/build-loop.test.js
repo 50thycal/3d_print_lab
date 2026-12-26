@@ -84,8 +84,9 @@ test('a detail that never works is left out, the rest is delivered and the build
     compiles: () => solid({ failures: [failure(1, 'Cup')] }),
   });
   assert.equal(calls.length, 1 + loopLimits.patience);
-  assert.match(reply.text, /Not right yet: Cup\./);
+  assert.match(reply.text, /^“Cup” isn’t right yet\./);
   assert.deepEqual(reply.check.missing, [{ label: 'Cup', reason: 'It kept missing the surface.' }]);
+  assert.equal(reply.check.about, 'Here is the board.');
   assert.equal(chat.versions.length, 1);
   const saved = (await store.read(`printlab/versions/${chat.versions[0].ref}.json`)).data;
   assert.deepEqual(saved.operations.map(operation => operation.label), ['Base']);
@@ -117,7 +118,7 @@ test('a reviewer that is never satisfied cannot keep a build running', async () 
     compiles: () => solid(),
   });
   assert.ok(calls.filter(call => call.stage === 'review').length <= loopLimits.reviews);
-  assert.match(reply.text, /Not right yet: A cup\..*Everything else is in the model\./);
+  assert.match(reply.text, /^“A cup” isn’t right yet\..*Everything else is in the model\./);
   assert.ok(Number.isInteger(reply.version));
 });
 

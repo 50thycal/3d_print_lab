@@ -139,6 +139,9 @@ function photoReceiptText(receipt, count) {
 
 const checkMarks = { met: ['✓', 'Matches'], partly: ['~', 'Partly'], wrong: ['✕', 'Not right'], missing: ['✕', 'Missing'] };
 
+// Only one password box at a time, so a password manager offers the owner code to the right one.
+$('api-key').closest('details')?.addEventListener('toggle', event => { $('api-key').type = event.target.open ? 'password' : 'text'; });
+
 // The reply stays short. What was compared, corrected or left out is one tap away.
 function checkDetails(check) {
   const details = document.createElement('details');
@@ -146,7 +149,7 @@ function checkDetails(check) {
   const summary = document.createElement('summary');
   const missing = check.missing ?? [];
   const met = (check.items ?? []).filter(item => item.status === 'met').length;
-  summary.textContent = missing.length ? `${missing.length} ${missing.length === 1 ? 'thing' : 'things'} not right yet`
+  summary.textContent = missing.length ? 'See what’s missing and why'
     : check.items?.length ? `${met} of ${check.items.length} requests checked` : 'What I checked';
   details.classList.toggle('has-missing', missing.length > 0);
   const list = document.createElement('ul');
@@ -173,16 +176,16 @@ function checkDetails(check) {
   for (const item of missing) add('missing', item.label, item.reason);
   for (const item of check.items ?? []) if (!missing.some(entry => entry.label === item.requirement)) add(item.status, item.requirement, item.evidence);
   const notes = [
+    check.about,
     check.rounds > 1 && `Took ${check.rounds} rounds.`,
     check.adjusted?.length && `Moved into contact with the surface: ${check.adjusted.join(', ')}.`,
     !check.pictured && 'The solid was checked, but the finished shape was not compared with your request.',
-  ].filter(Boolean).join(' ');
-  details.append(summary, list);
-  if (notes) {
+  ].filter(Boolean);
+  details.append(summary, list, ...notes.map(note => {
     const line = document.createElement('p');
-    line.textContent = notes;
-    details.append(line);
-  }
+    line.textContent = note;
+    return line;
+  }));
   return details;
 }
 
@@ -324,7 +327,10 @@ function refreshControls() {
   for (const field of [description, measurement]) field.disabled = pending;
   const building = Boolean(chat?.pending);
   showKeepGoing();
+  const thread = $('chat-thread');
+  const atEnd = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 40;
   status($('pending-reply'), building ? pendingSummary(chat.pending) : pending ? 'Sending…' : '');
+  if (pending && atEnd) thread.scrollTop = thread.scrollHeight;
   const action = $('prototype-mode').checked ? 'Build concept' : 'Build model';
   $('generate').setAttribute('aria-label', action);
   $('generate').title = action;
@@ -633,6 +639,7 @@ function showModel(preserveView = false) {
   }
   const { design, dimensions, triangles } = model;
   $('preview-name').textContent = mode === 'sample' ? design.name + ' · Sample' : design.name;
+  $('preview-name').hidden = $('preview-name').textContent === $('preview-project').textContent;
   $('model-dimensions').textContent = dimensions.map(n => Number(n.toFixed(2))).join(' × ') + ' mm';
   $('model-check').textContent = ((model.solidCount ?? 1) > 1 ? model.solidCount + ' separate solids' : 'One connected solid') + (model.previewUnavailable ? ' · Preview unavailable' : ' · ' + triangles.toLocaleString() + ' triangles');
   $('model-summary').textContent = design.summary;
@@ -771,11 +778,16 @@ async function acceptCloudChat(next) {
 function showKeepGoing() {
   const last = conversation.at(-1);
   const unfinished = last?.role === 'assistant' && last.check?.missing?.length && Number.isInteger(last.version);
-  $('keep-going').hidden = !unfinished || Boolean(chat?.pending || submitting) || busy;
+  const button = $('keep-going');
+  const thread = $('chat-thread');
+  const shown = unfinished && !chat?.pending && !submitting && !busy;
+  const atEnd = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 40;
+  if (shown && button.hidden && atEnd) requestAnimationFrame(() => { thread.scrollTop = thread.scrollHeight; });
+  button.hidden = !shown;
 }
 
 function pendingSummary({ phase, label, round }) {
-  if (round && phase === 'repair' && label) return label + '…';
+  if (round && phase === 'repair' && label) return label.replace(/…?$/, '…');
   return { plan: 'Planning the shape…', compile: 'Checking the solid…', recompile: 'Checking the fixes…', review: 'Comparing the model with your request…' }[phase] ?? 'Building model…';
 }
 
@@ -808,7 +820,7 @@ function showBuildStatus() {
     // Later rounds have no fixed length, so the bar shows activity instead of a percentage.
     const step = pending.round ? -1 : steps.indexOf(pending.phase);
     const bar = $('build-progress-bar');
-    let label = pending.round ? `Round ${pending.round + 1}. It keeps going until the model matches or stops improving.` : 'In progress';
+    let label = pending.round ? `It keeps going until the model matches or stops improving.` : 'In progress';
     if (step >= 0) {
       const percent = Math.round(100 * step / steps.length);
       if (bar.value !== percent || !bar.hasAttribute('value')) bar.value = percent;
@@ -909,7 +921,10 @@ async function syncWorkspace() {
     }
     const recent = workspace.chats.find(item => item.pending) ?? workspace.chats[0];
     if (!chat.messages.length && !chat.versions.length && !description.value && recent && recent.id !== chat.id) {
-      await runAction(formStatus, () => openChat(recent));
+      await runAction(formStatus, async () => {
+        for (const line of [formStatus, libraryStatus]) status(line, `Opening ${chatTitle(recent)}…`);
+        try { await openChat(recent); } finally { status(libraryStatus); }
+      });
     }
     status($('save-status'), unavailable ? 'Some saved chats could not be loaded. Checking again when you reconnect.' :
       storage === 'sandbox' ? 'New builds are saved to the backup workspace. Older cloud models may be unavailable.' :
@@ -1438,7 +1453,11 @@ $('project-list').addEventListener('click', event => {
     return;
   }
   void runAction(libraryStatus, async () => {
-    if (chat?.id !== item.id) await openChat(item);
+    if (chat?.id !== item.id) {
+      status(libraryStatus, `Opening ${chatTitle(item)}…`);
+      await openChat(item);
+      status(libraryStatus);
+    }
     goTo('chat');
   });
 });

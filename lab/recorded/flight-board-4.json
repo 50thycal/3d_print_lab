@@ -1,0 +1,43 @@
+{
+ "reply": "Your board now has the coffee cup with its handle and steam at the bottom left, and four real sliders under the dice in place of the plain switch blocks. Each slot has six tick lines beside it and its number, 1 to 4, below. The four knobs are separate pieces laid out in front of the board. To fit one, line its foot up with the slot, push it in from the front, then give it a quarter turn so the foot catches underneath. The cup sits about 3.5 mm right of the photo to miss the mounting hole, and the FLIGHT 50 title sits just below the top rail so it reads clearly.",
+ "design": {
+  "engine": "cad-patch",
+  "summary": "Flight board with a coffee cup, four slider slots with ticks and numbers, four separate slider knobs and a clear FLIGHT 50 title.",
+  "layout": null,
+  "needsReview": true,
+  "assumptions": [
+   "The title sits 2 mm lower than before so it clears the top rail."
+  ],
+  "edits": [
+   {
+    "action": "replace",
+    "operationIndex": 30,
+    "operation": {
+     "kind": "text",
+     "label": "Title",
+     "action": "add",
+     "optional": false,
+     "position": {
+      "x": 0,
+      "y": 58.5,
+      "z": 5.5
+     },
+     "rotation": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+     },
+     "text": "FLIGHT 50",
+     "fontSize": 6,
+     "depth": 1.5
+    }
+   }
+  ]
+ },
+ "choices": [
+  "Make the slider knobs taller and easier to grip",
+  "Raise the coffee cup lines instead of engraving them",
+  "Show me just one slider and slot as a small test piece"
+ ],
+ "checks": []
+}

@@ -62,28 +62,35 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
 export function progressLabel(problems, round) {
   const names = [...new Set(problems.map(problem => problem.key))];
-  return `Round ${round + 1} · fixing ${names.length === 1 ? names[0].slice(0, 60) : plural(names.length, 'detail')}`;
+  return `Round ${round + 1} · fixing ${names.length === 1 ? shortName(names[0]) : plural(names.length, 'detail')}`;
 }
 
-const listed = names => names.length < 2 ? names.join('') : names.slice(0, -1).join(', ') + ' and ' + names.at(-1);
+/** A label that fits one line on a phone. Requirements arrive as whole sentences. */
+export function shortName(text, max = 34) {
+  const name = text.replace(/[.\s]+$/, '').replace(/^(The|A|An) (?=[a-z])/, '');
+  if (name.length <= max) return name;
+  return name.slice(0, max + 1).replace(/[\s,;:]+\S*$/, '').replace(/[\s,;:]+(the|a|an|and|of|with|to|in|on|at|is|are)$/, '').slice(0, max) + '…';
+}
 
-/** The plain words that end the reply, and the record kept behind “What I checked”. */
-export function describeOutcome({ problems = [], loop, review, adjusted = [], stop, usage }) {
+/** What the user reads, and the record kept one tap behind it. With something missing, that comes first. */
+export function describeOutcome({ reply = '', problems = [], loop, review, adjusted = [], stop, usage }) {
   const missing = problems.filter((problem, index) => problems.findIndex(other => other.key === problem.key) === index)
     .map(({ key, reason }) => ({ label: key.slice(0, 160), reason: String(reason).slice(0, 260) }));
   const ending = {
     limit: 'Your ChatGPT plan reached its limit, so I stopped there.',
     stopped: 'You stopped the build there.',
     time: 'That was the most I could do in 45 minutes.',
-  }[stop] ?? (missing.length ? 'More tries had stopped making it better.' : '');
-  const names = missing.slice(0, 4).map(item => item.label.replace(/[.\s]+$/, ''));
-  const more = missing.length > 4 ? `, plus ${missing.length - 4} more` : '';
+  }[stop] ?? (missing.length ? 'I stopped because more tries weren’t making it better.' : '');
+  const short = missing.map(item => item.label.replace(/[.\s]+$/, '')).filter(label => label.length <= 40);
+  const subject = missing.length > 2 || short.length < missing.length
+    ? missing.length === 1 ? 'One thing isn’t right yet' : `${missing.length} things aren’t right yet`
+    : short.length === 1 ? `“${short[0]}” isn’t right yet` : `“${short.join('” and “')}” aren’t right yet`;
   return {
-    text: missing.length ? `Not right yet: ${listed(names)}${more}. ${ending} Everything else is in the model.` : ending,
+    text: missing.length ? `${subject}. ${ending} Everything else is in the model.` : [reply, ending].filter(Boolean).join('\n\n'),
     check: {
       rounds: loop.round + 1, pictured: Boolean(review?.length),
       items: (review ?? []).map(({ requirement, status, evidence }) => ({ requirement, status, evidence })),
-      missing, adjusted: adjusted.slice(0, 20), ...(stop && { stop }), ...(usage && { usage }),
+      missing, ...(missing.length && reply && { about: reply.slice(0, 2000) }), adjusted: adjusted.slice(0, 20), ...(stop && { stop }), ...(usage && { usage }),
     },
   };
 }

@@ -257,10 +257,10 @@ try {
 
   await page.locator('#description').fill('Fail every attempt at one detail.');
   await page.locator('#generate').click();
-  await page.getByText('1 thing not right yet').waitFor({ timeout: 60_000 });
-  await page.getByText(/Not right yet: Flatten underside\./).waitFor();
+  await page.getByText('See what’s missing and why').waitFor({ timeout: 60_000 });
+  await page.getByText(/“Flatten underside” isn’t right yet\./).waitFor();
   assert.equal(await page.getByText('It would have removed the whole part.').isVisible(), false);
-  await page.getByText('1 thing not right yet').click();
+  await page.getByText('See what’s missing and why').click();
   assert.equal(await page.getByText('It would have removed the whole part.').isVisible(), true);
   assert.equal(await page.getByRole('button', { name: 'Keep going' }).isVisible(), true);
   assert.equal(await page.locator('#preview-name').textContent(), part.name);

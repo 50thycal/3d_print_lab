@@ -1,0 +1,21 @@
+{
+ "plan": "Frame: as the current design, board face Z=6, underside Z=0, X right, Y up. Photo scale 5 px per mm (estimate). Layout changes to plate: board plus 4 loose sliders.\nKeep everything except the four Switch bases, which the sliders replace.\n1. Remove Switch 1-4 base.\n2. Slider slots 1-4: through stroke cuts 6 wide at x=-36,-12,12,36 from y=-19 to -47 (ends at -16 and -50).\n3. Slider channels 1-4: underside stroke cuts 11 wide on the same lines, Z -0.5 to 2.6. They hold the slider feet so nothing sticks out below.\n4. Tick marks: engraved strokes 1 wide, 1 deep, right of each slot, y=-18,-24,-30,-36,-42,-48. First and last are 4 long (x+8.6 to x+12.6), the middle four 2.4 long. Repeat 4 times with step x 24.\n5. Numbers 1 2 3 4: raised text, fontSize 6, at y=-57 under each slot, clear of the bottom rail at y=-62.\n6. Coffee cup bottom left, engraved 1.4 wide, 1 deep: cup body closed outline (-86.5,-32), (-64.5,-32), (-67.5,-54), (-83.5,-54) with rounded corners; handle arc (-65,-36) to (-66.7,-48) via (-61,-41.5). Moved 3.5 right of the photo to clear the mounting hole at (-90,-55).\n7. Three wavy steam lines above the cup at x=-80,-75.5,-71, y=-29.5 to -22, below the throttle block.\n8. Sliders 1-4, separate, printed cap down at y=-86, x=-36,-12,12,36: rounded cap 14 x 8 x 5, round stem radius 2.65 from Z 4.6 to 9.4, foot 9 x 5.3 x 2 from Z 9 to 11.\nAssembly: turn a slider so its foot lines up with the slot, push it in, then turn it a quarter so the foot catches in the channel. Clearance 0.35 per side.\nAssumption: slider positions in the photo are only settings, since the sliders move.",
+ "checks": [],
+ "components": [
+  "Slider slots",
+  "Tick marks and numbers",
+  "Coffee cup",
+  "Sliders"
+ ],
+ "requirements": [
+  "A coffee cup outline with a handle is drawn at the bottom left of the board",
+  "Three wavy steam lines rise above the coffee cup",
+  "Four vertical slider slots sit in a row below the dice",
+  "Four slider knobs are included, one for each slot, wider than the slot",
+  "The sliders are separate pieces with clearance so they can move",
+  "A column of six tick lines sits to the right of each slot",
+  "The top and bottom tick lines are longer than the four between them",
+  "The numbers 1, 2, 3 and 4 sit below the slots from left to right",
+  "The four gauges with needles, the FLIGHT 50 title, the three dice, the throttle block, the rails and the mounting holes are kept"
+ ]
+}

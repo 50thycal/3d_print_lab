@@ -218,10 +218,9 @@ async function finishBuild(store, id, record, attempt, { reply, candidate, issue
 /** Hand over the best model this job has made, and say plainly what is still wrong with it. */
 async function deliver(store, id, record, { stop, attempt, model, photoReceipt = record.data.photoReceipt } = {}) {
   const { best, loop, usage, summary } = record.data;
-  const outcome = describeOutcome({ problems: best.problems, loop, review: best.review, adjusted: best.adjusted, stop, usage });
-  const text = [summary ?? best.reply.reply, outcome.text].filter(Boolean).join('\n\n');
+  const outcome = describeOutcome({ reply: summary ?? best.reply.reply, problems: best.problems, loop, review: best.review, adjusted: best.adjusted, stop, usage });
   return finishBuild(store, id, record, attempt, {
-    reply: { ...best.reply, reply: text, choices: best.problems.length ? ['Keep working on what is missing', 'Leave those details out'] : best.reply.choices },
+    reply: { ...best.reply, reply: outcome.text, choices: best.problems.length ? ['Keep working on what is missing', 'Leave those details out'] : best.reply.choices },
     candidate: best.candidate, check: outcome.check, model, photoReceipt,
   });
 }
