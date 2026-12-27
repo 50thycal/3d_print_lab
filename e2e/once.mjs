@@ -31,7 +31,7 @@ const slice = async name => {
     console.log('PLATE', name, value('index'), 'seconds', value('prediction'), 'grams', value('weight'), 'supports', value('support_used'), [...plate.matchAll(/<filament [^>]*color="(#\w+)"[^>]*used_g="([\d.]+)"/g)].map(m => m[1] + '=' + m[2]).join(' '), [...plate.matchAll(/<warning [^>]*msg="([^"]*)"/g)].map(m => m[1]).join(' ; '), 'objects', [...plate.matchAll(/<object /g)].length);
   }
   await run('unzip', ['-oq', join(folder, 'sliced.3mf'), 'Metadata/plate_1.gcode', '-d', folder]);
-  const boxes = {}; let [feature, x, y, z, layers] = ['', 0, 0, 0, 0];
+  const boxes = {}; const cells = new Map(); let [feature, x, y, z, layers] = ['', 0, 0, 0, 0];
   for (const line of (await readFile(join(folder, 'Metadata/plate_1.gcode'), 'utf8')).split('\n')) {
     if (line.startsWith('; FEATURE:')) feature = line.slice(10).trim();
     if (line.startsWith('; CHANGE_LAYER')) layers++;
@@ -39,9 +39,12 @@ const slice = async name => {
     if (!/^G[0123] /.test(line)) continue;
     const at = Object.fromEntries([...line.matchAll(/ ([XYZE])(-?[\d.]+)/g)].map(m => [m[1], Number(m[2])]));
     const [a, b] = [at.X ?? x, at.Y ?? y];
-    if (at.E > 0 && ('X' in at || 'Y' in at)) { const box = boxes[feature] ??= [1e9, 1e9, -1e9, -1e9, 0]; for (const [p, q] of [[x, y], [a, b]]) { box[0] = Math.min(box[0], p); box[1] = Math.min(box[1], q); box[2] = Math.max(box[2], p); box[3] = Math.max(box[3], q); } box[4] += at.E; }
+    if (at.E > 0 && ('X' in at || 'Y' in at)) { const box = boxes[feature] ??= [1e9, 1e9, -1e9, -1e9, 0]; for (const [p, q] of [[x, y], [a, b]]) { box[0] = Math.min(box[0], p); box[1] = Math.min(box[1], q); box[2] = Math.max(box[2], p); box[3] = Math.max(box[3], q); } box[4] += at.E; if (layers <= 1) for (let i = 0, n = Math.ceil(Math.hypot(a - x, b - y) / .4) || 1; i <= n; i++) { const k = Math.round((x + (a - x) * i / n) * 2) + ',' + Math.round((y + (b - y) * i / n) * 2); cells.set(k, (cells.get(k) || 0) | (feature === 'Brim' ? 1 : 2)); } }
     [x, y] = [a, b];
   }
+  const seen = new Set(), islands = [];
+  for (const start of cells.keys()) if (!seen.has(start)) { const todo = [start], box = [1e9, 1e9, -1e9, -1e9]; let brim = 0, piece = 0; seen.add(start); while (todo.length) { const at = todo.pop(), [i, j] = at.split(',').map(Number); if (cells.get(at) & 1) brim++; if (cells.get(at) & 2) piece++; box[0] = Math.min(box[0], i / 2); box[1] = Math.min(box[1], j / 2); box[2] = Math.max(box[2], i / 2); box[3] = Math.max(box[3], j / 2); for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) { const k = (i + a) + ',' + (j + b); if (cells.has(k) && !seen.has(k)) { seen.add(k); todo.push(k); } } } islands.push(box.join(' ') + ' brim ' + brim + ' piece ' + piece); }
+  console.log('ISLANDS', name, islands.length, islands.slice(0, 16).join(' | '));
   console.log('BOX', name, 'layers', layers, Object.entries(boxes).filter(([n]) => /Brim|tower|Support|Outer wall/i.test(n)).map(([n, b]) => n + ' ' + b.map(v => v.toFixed(1)).join(',')).join(' | '));
 };
 for (const file of (await readdir('e2e/once')).filter(f => f.endsWith('.3mf'))) await slice(file.slice(0, -4)).catch(error => console.log('FAILED', file, error.message.slice(0, 1500)));
