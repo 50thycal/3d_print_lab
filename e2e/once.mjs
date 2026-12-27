@@ -11,7 +11,7 @@ const whole = async (kind, name) => {
   for (const parent of [inherits, ...[include].flat()].filter(Boolean)) base.push(await whole(kind, parent));
   return Object.assign({}, ...base, own);
 };
-for (const [kind, name] of [['machine', 'Bambu Lab X2D'], ...['0.2', '0.4'].map(size => ['machine', `Bambu Lab X2D ${size} nozzle`]), ['process', '0.20mm Standard @BBL X2D'], ['process', '0.10mm Standard @BBL X2D 0.2 nozzle'], ...['0.2', '0.4'].map(size => ['filament', `Bambu PLA Basic @BBL X2D ${size} nozzle`])]) {
+for (const [kind, name] of [['machine', 'Bambu Lab X2D'], ...['0.2', '0.4'].map(size => ['machine', `Bambu Lab X2D ${size} nozzle`]), ['process', '0.20mm Standard @BBL X2D'], ['process', '0.10mm Standard @BBL X2D 0.2 nozzle'], ['process', '0.12mm Balanced Quality @BBL X2D 0.2 nozzle'], ...['0.2', '0.4'].map(size => ['filament', `Bambu PLA Basic @BBL X2D ${size} nozzle`])]) {
   await mkdir(join(folder, kind + '_full'), { recursive: true });
   await writeFile(join(folder, kind + '_full', name + '.json'), JSON.stringify({ ...await whole(kind, name), inherits: '', from: 'system' }));
 }
@@ -23,6 +23,22 @@ const slice = async name => {
   await writeFile(join(to, 'log.txt'), done.stdout + done.stderr);
   console.log('FILE', name, done.stdout.slice(-1200), done.stderr.slice(-600));
   const info = (await run('unzip', ['-p', join(to, 'sliced.3mf'), 'Metadata/slice_info.config'])).stdout;
-  console.log('INFO', name, info);
+  console.log('INFO', name, info.split('\n').filter(line => /prediction|weight|diameters|filament_maps|<filament |<nozzle |warning|support_used|layer_filament/.test(line)).join('\n'));
+  await run('unzip', ['-oq', join(to, 'sliced.3mf'), 'Metadata/plate_1.gcode', '-d', to]);
+  const file = join(to, 'Metadata/plate_1.gcode');
+  const code = (await readFile(file, 'utf8')).split('\n');
+  const sum = {}; let [feature, tool, changes] = ['', 0, 0];
+  for (const line of code) {
+    if (line.startsWith('; FEATURE:')) feature = line.slice(10).trim();
+    if (/^T\d+/.test(line) && Number(line.slice(1)) < 4) { tool = parseInt(line.slice(1)); changes++; }
+    const push = /^G[123] .* E(\d*\.?\d+)/.exec(line); if (push) sum[tool + ' ' + feature] = (sum[tool + ' ' + feature] ?? 0) + Number(push[1]);
+  }
+  console.log('CODE', name, 'changes', changes, JSON.stringify(Object.fromEntries(Object.entries(sum).map(([key, value]) => [key, Math.round(value)]))));
+  console.log('SET', name, code.filter(line => /^; (nozzle_diameter|filament_map|filament_map_mode|layer_height|wall_generator|line_width|brim_type|brim_width|support_type|flush_volumes_matrix|physical_extruder_map|extruder_type|total filament change|estimated|model printing|enable_support|printer_settings_id|total layer)/i.test(line)).join(' | '));
+  for (const [part, box] of [['logo', [-34.1, -24.1, -4.6, 4.6]], ...(name === 'C 10' ? [['all', [-39, 39, -8, 8]]] : [])]) {
+    await run('python3', ['e2e/see.py', file, join(to, part + '.ppm'), ...box.map(String)], { maxBuffer: 1e8 });
+    const { stdout } = await run('convert', [join(to, part + '.ppm'), '-resize', part === 'all' ? '1500x' : '520x', '-quality', '70', join(to, part + '.jpg')]);
+    console.log('PICTURE', name, part, (await readFile(join(to, part + '.jpg'))).toString('base64').match(/.{1,4000}/g).map(row => '\nROW ' + row).join(''), '\nEND');
+  }
 };
 await Promise.all((await readdir('e2e/once')).filter(file => file.endsWith('.3mf')).map(file => slice(file.slice(0, -4)).catch(error => console.log('FAILED', file, error.message.slice(0, 1500)))));
