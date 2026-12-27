@@ -140,11 +140,12 @@ What changed:
 - The picture check looks over the photos once more for anything the list left out. If the request asked for it, it is built in the same run. If not, the reply offers it with one button.
 - Checked once on the real servers: four marks and one photo with close-ups on the 85-operation board. All four came out in two rounds and eight minutes. The last look at the photo found seven more details, built six and offered one.
 - That run also showed two faults. The slots for loose pieces were narrower than in the photo, and a change from a later version came back although an earlier one was open. A note can now carry the size of the piece that has to fit, and the builder starts from the version that is open.
+- A second run gave those sizes. All 13 slots were enlarged, two rounds, seven minutes. To make room it moved several numbers from the track to beside it, which the photo does not show.
 - `PRINTLAB_SCENE=marks node lab/phone.mjs` walks through it at phone size.
 
 ## Where it stands
 
-Real builds on the ChatGPT plan: 9 started, 9 finished as one solid model (or the separate pieces asked for), 7 in one round and 2 in two rounds.
+Real builds on the ChatGPT plan: 11 started, 11 finished as one solid model (or the separate pieces asked for), 7 in one round and 4 in two rounds.
 
 Not proven:
 

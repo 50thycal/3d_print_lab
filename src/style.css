@@ -99,6 +99,8 @@ textarea { resize: vertical; display: block; margin-bottom: 16px; line-height: 1
 .viewport-badge span { width: 6px; height: 6px; border-radius: 50%; background: var(--lime); }
 .view-instructions { right: 13px; bottom: 13px; }
 .viewport.marking { outline: 3px solid #ffb35c; outline-offset: -3px; cursor: crosshair; }
+/* The model needs the whole view while someone points at it. */
+.viewport.marking .viewport-badge, .viewport.marking .view-instructions { display: none; }
 .mark-pins { position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; }
 .mark-pin {
   position: absolute; left: 0; top: 0; width: 44px; height: 44px; padding: 0; border: 0; background: none; pointer-events: auto;

@@ -74,7 +74,6 @@ export function createMarking({ viewer, state, send, photoSlots, preparePhoto, s
     $('mark-start').setAttribute('aria-pressed', String(marking));
     $('mark-start').disabled = !marking && list.length >= maxMarks;
     $('viewport').classList.toggle('marking', marking);
-    $('view-instructions').textContent = marking ? 'Two fingers turn the model' : 'Drag to orbit · Scroll or pinch to zoom';
     $('mark-hint').hidden = !marking;
     $('mark-send').hidden = !list.length;
     $('mark-send').disabled = busy;
@@ -206,7 +205,7 @@ export function createMarking({ viewer, state, send, photoSlots, preparePhoto, s
     let tapped = null;
     const cancel = () => { start = null; box.hidden = true; };
     const found = place => {
-      $('mark-hint').textContent = place ? 'Tap a spot, or drag a box around an area.' : 'That missed the model. Tap on the model itself.';
+      $('mark-hint').textContent = place ? 'Tap a spot, or drag a box around an area. Two fingers turn the model.' : 'That missed the model. Tap on the model itself.';
       if (place) open(place);
     };
     viewer.canvas.addEventListener('pointerdown', event => {

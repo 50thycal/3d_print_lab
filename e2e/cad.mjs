@@ -381,6 +381,8 @@ try {
   assert.ok(revisionFile.length > 2_650_000, 'STEP should exceed the former combined preview budget.');
   await third.tab.locator('#version-select').selectOption('0');
   await third.tab.waitForFunction(() => document.getElementById('version-select').value === '0');
+  // The version changes at once and its model follows. Ticking the box before then would tick it for the old model.
+  await third.tab.waitForFunction(() => document.getElementById('model-summary').textContent !== 'Expanded patterned model.');
   if (await third.tab.locator('#confirm-dimensions').isVisible()) await third.tab.locator('#confirm-dimensions').check();
   const downloadPending = third.tab.waitForEvent('download');
   await third.tab.locator('#export-step').click();

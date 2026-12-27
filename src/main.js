@@ -789,7 +789,7 @@ async function acceptCloudChat(next) {
       const followReply = Boolean(chat.pending && thread.clientHeight &&
         thread.scrollHeight - thread.scrollTop - thread.clientHeight < 40);
       const keepViewing = (model || loading) && chat.selected >= 0 && next.versions.length > chat.versions.length &&
-        (comparison || chat.selected < chat.versions.length - 1);
+        (comparison || chat.selected < chat.versions.length - 1 && next.versions.at(-1).parent !== chat.selected);
       if (keepViewing) next.selected = chat.selected;
       const reload = !keepViewing && next.versions[next.selected] &&
         !(next.selected === chat.selected && sameModel(next.versions[next.selected], chat.versions[chat.selected]));
