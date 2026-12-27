@@ -161,6 +161,10 @@ When colors become part of the model, color statements have to be checked again.
 
 Left open: lettering that crosses the seam of a turned body can leave a small false triangle in the print file, although the solid is sound and the surface is closed. The seam is where the profile starts, at local +X. On the tee it ran through the word.
 
+## A logo on something round
+
+Lines and words could be laid onto a curved surface, but a filled shape could not. A logo with solid areas had to be drawn as an outline, or stood on a flat plate that is wider than a thin shaft. **extrude** now takes `follow` as well, with its holes, raised or cut in. The test shape `badge` puts a framed badge and a sunk one on a tapered cup.
+
 ## Where it stands
 
 Real builds on the ChatGPT plan: 11 started, 11 finished as one solid model (or the separate pieces asked for), 7 in one round and 4 in two rounds.

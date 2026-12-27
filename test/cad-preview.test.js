@@ -26,6 +26,15 @@ test('rejects arbitrary CAD operations and expensive thread input before compila
   changed.operations[1].kind = 'python';
   assert.throws(() => validateDesign(changed), /unsupported operations/);
 });
+test('a filled shape such as a logo can be laid onto a curved surface', () => {
+  const flat = (x, y) => ({ x, y });
+  const triangle = size => ({ start: flat(0, size), segments: [{ to: flat(size, -size), via: null }, { to: flat(-size, -size), via: null }] });
+  const emblem = { ...placed, kind: 'extrude', label: 'Emblem', position: at(0, -8, 12), rotation: at(90, 0, 0), profile: triangle(3), holes: [triangle(1)], depth: 0.6, cornerRadius: 0, smooth: false };
+  const read = follow => validateDesign({ ...cad, operations: [cad.operations[0], { ...emblem, follow }] }).operations[1];
+  assert.equal(read(true).follow, true);
+  // Designs saved before this existed stay exactly as they were.
+  assert.equal('follow' in read(false), false);
+});
 test('a CadQuery preview reads the STL positions and checks the kernel dimensions', async () => {
   const data = Buffer.alloc(134);
   data.writeUInt32LE(1, 80);
