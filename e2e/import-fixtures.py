@@ -56,6 +56,18 @@ with zipfile.ZipFile(out / "negative-part.3mf", "w", zipfile.ZIP_DEFLATED) as ar
     archive.writestr("3D/3dmodel.model", head.format(unit="centimeter") + mesh_xml(1, 0.1) + mesh_xml(2, 0.05, (0.5, 0.5, 1.5)) + mesh_xml(3, 0.2)
                      + '<object id="9" type="model"><components><component objectid="1"/><component objectid="2"/><component objectid="3"/></components></object></resources><build><item objectid="9"/></build></model>')
     archive.writestr("Metadata/model_settings.config", '<config><object id="9"><metadata key="name" value="Box.stl"/><part id="1" subtype="normal_part"/><part id="2" subtype="negative_part"/><part id="3" subtype="modifier_part"/></object></config>')
+# As Bambu Studio saves a color print: one object of three volumes with a filament each. The third reaches into the first.
+with zipfile.ZipFile(out / "three-colors.3mf", "w", zipfile.ZIP_DEFLATED) as archive:
+    archive.writestr("3D/3dmodel.model", head.format(unit="millimeter") + mesh_xml(1) + mesh_xml(2, 0.5, (0, 0, 20)) + mesh_xml(3, 0.5, (5, 5, -5))
+                     + '<object id="9" type="model"><components><component objectid="1"/><component objectid="2"/><component objectid="3"/></components></object></resources><build><item objectid="9"/></build></model>')
+    volume = '<part id="{0}" subtype="normal_part"><metadata key="extruder" value="{1}"/></part>'
+    archive.writestr("Metadata/model_settings.config", '<config><object id="9"><metadata key="name" value="Tower"/><metadata key="extruder" value="1"/>' + volume.format(1, 2) + volume.format(2, 1) + volume.format(3, 4) + "</object></config>")
+    archive.writestr("Metadata/project_settings.config", '{"filament_colour": ["#FF0000", "#FFFFFFFF", "#00FF00", "#1060C0"]}')
+# Plain 3MF materials: two objects in a color of their own.
+with zipfile.ZipFile(out / "materials.3mf", "w", zipfile.ZIP_DEFLATED) as archive:
+    materials = '<basematerials id="5"><base name="Snow" displaycolor="#FFFFFF"/><base name="Coal" displaycolor="#101010FF"/></basematerials>'
+    archive.writestr("3D/3dmodel.model", head.format(unit="millimeter") + materials + mesh_xml(1, name="Lid").replace('type="model"', 'type="model" pid="5" pindex="0"') + mesh_xml(2, 0.5, name="Knob").replace('type="model"', 'type="model" pid="5" pindex="1"')
+                     + '</resources><build><item objectid="1"/><item objectid="2" transform="1 0 0 0 1 0 0 0 1 40 0 0"/></build></model>')
 with zipfile.ZipFile(out / "download.zip", "w") as archive:
     archive.write(out / "bracket.stl", "files/bracket.stl")
     archive.write(out / "cube-text.stl", "files/cube.stl")

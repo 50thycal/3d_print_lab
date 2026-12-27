@@ -106,7 +106,7 @@ export function createViewer(container) {
   function addMesh(model, surface, outline, offset = [0, 0, 0], order = 0) {
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new BufferAttribute(model.positions, 3));
-    geometry.setAttribute('normal', new BufferAttribute(smoothNormals(model.positions), 3));
+    geometry.setAttribute('normal', new BufferAttribute(smoothNormals(model.positions, { joints: model.joints }), 3));
     if (Array.isArray(surface)) {
       let start = 0;
       for (const { color, triangles } of model.regions) {
@@ -115,7 +115,8 @@ export function createViewer(container) {
       }
     }
     const mesh = new Mesh(geometry, surface);
-    const edges = new LineSegments(new EdgesGeometry(geometry, 25), outline);
+    // On a sculpted model with this much detail the outlines would cover the surface.
+    const edges = new LineSegments(model.triangles > 60_000 ? new BufferGeometry() : new EdgesGeometry(geometry, 25), outline);
     mesh.position.fromArray(offset);
     edges.position.fromArray(offset);
     mesh.renderOrder = order;
