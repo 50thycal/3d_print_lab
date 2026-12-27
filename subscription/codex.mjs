@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { designPrompt, finishChatTurn, turnSchema, readReview, readUnlisted, readRequirements, planningInstructions, readPlanComponents, readDimensionChecks, readModelId, referencePhotos, turnInstructions } from './spec.mjs';
+import { designPrompt, finishChatTurn, turnSchema, readReview, readUnlisted, readRequirements, readPlanComponents, readDimensionChecks, readModelId, referencePhotos, turnInstructions } from './spec.mjs';
 
 const settings = {
   'features.shell_tool': false, 'features.shell_snapshot': false,
@@ -198,7 +198,7 @@ export class Codex {
       review: ['gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.2-sol', 'gpt-6.1-sol'],
     }[input.escalate && input.stage === 'build' ? 'plan' : input.stage] ?? [];
     const review = input.stage === 'review';
-    const photos = [...(review ? [input.render] : []), ...referencePhotos(input)];
+    const photos = [...(review ? [input.render] : []), ...(input.guide ? [input.guide.picture] : []), ...referencePhotos(input)];
     const compatible = catalog.filter(model => !photos.length || model.acceptsPhoto);
     const selected = input.model ? catalog.find(model => model.id === input.model)
       : preference.map(id => compatible.find(model => model.id === id)).find(Boolean);
@@ -227,7 +227,7 @@ export class Codex {
       }
       const started = await this.rpc('thread/start', {
         ...(chosen && { model: chosen.id }),
-        cwd, baseInstructions: input.stage === 'plan' ? planningInstructions : turnInstructions(input), approvalPolicy: 'never', sandbox: 'read-only', ephemeral: true,
+        cwd, baseInstructions: turnInstructions(input), approvalPolicy: 'never', sandbox: 'read-only', ephemeral: true,
       });
       threadId = started.thread.id;
       const threadModel = readModelId(started.model);

@@ -11,6 +11,6 @@ The owner checks work in the live app's library, not on preview deployments.
 
 ## Before you change the builder
 
-- `docs/build-loop-log.md` has what was tried, measured and left open.
-- `npm test` runs the unit tests, `e2e/shapes.mjs` builds the shape set with real CadQuery, and `npm run test:e2e` runs the full flow.
+- `docs/build-loop-log.md` has what was tried, measured and left open. `docs/import-log.md` has the same for uploaded 3D files.
+- `npm test` runs the unit tests, `e2e/shapes.mjs` builds the shape set with real CadQuery, `npm run test:imports` opens and changes 3D files (it also needs `manifold3d==4.0.0` in that Python), and `npm run test:e2e` runs the full flow.
 - Look at rendered pictures of a model, not only at whether it built.

@@ -1,6 +1,8 @@
 // Places the user pointed at on the model, each with what should change there.
 // Coordinates are the design's own, so they line up with its operations.
 
+import { placedOperations } from './import-spec.js';
+
 export const maxMarks = 8;
 export const maxNote = 240;
 const axes = ['x', 'y', 'z'];
@@ -85,7 +87,7 @@ function balls(op) {
 
 /** Names of the closest features, nearest first. A small one beats the body it sits on. */
 export function featuresNear(design, at, area) {
-  const operations = design?.operations ?? design?.features ?? [];
+  const operations = placedOperations(design);
   const reach = area ? Math.hypot(...axes.map(axis => area.max[axis] - area.min[axis])) / 2 : 0;
   const ranked = operations.flatMap((op, index) => {
     let score = Infinity;

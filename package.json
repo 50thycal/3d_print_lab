@@ -8,6 +8,7 @@
     "test": "node --test",
     "build": "npm test && vite build",
     "test:shapes": "node e2e/shapes.mjs",
+    "test:imports": "node e2e/imports.mjs",
     "test:e2e": "vite build && node e2e/cad.mjs"
   },
   "engines": {
