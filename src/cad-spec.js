@@ -1,4 +1,5 @@
 import { maxColors, maxParts, partsInstructions, readParts } from './parts.js';
+import { importDefinitions, isImported, readImportOperation, wholeKinds } from './import-spec.js';
 
 const number = { type: 'number' };
 const text = { type: 'string' };
@@ -68,19 +69,16 @@ const properties = {
 };
 export const cadSchema = { type: 'object', additionalProperties: false, required: Object.keys(properties), properties };
 
-const editFields = {
-  operationIndex: { type: 'integer' },
-  operation: { anyOf: definitions },
-};
+const operationIndex = { type: 'integer' };
 const nullableNumber = { anyOf: [number, { type: 'null' }] };
-const editTypes = [
-  { action: { type: 'string', enum: ['append'] }, operation: editFields.operation },
-  { action: { type: 'string', enum: ['replace'] }, ...editFields },
-  { action: { type: 'string', enum: ['remove'] }, operationIndex: editFields.operationIndex },
-  { action: { type: 'string', enum: ['setAssembly'] }, operationIndex: editFields.operationIndex,
+const editTypes = operation => [
+  { action: { type: 'string', enum: ['append'] }, operation },
+  { action: { type: 'string', enum: ['replace'] }, operationIndex, operation },
+  { action: { type: 'string', enum: ['remove'] }, operationIndex },
+  { action: { type: 'string', enum: ['setAssembly'] }, operationIndex,
     count: nullableNumber, pitch: nullableNumber, lengthScale: nullableNumber },
 ];
-const patchProperties = {
+const patchProperties = allowed => ({
   engine: { type: 'string', enum: ['cad-patch'] },
   summary: text,
   layout: { anyOf: [{ type: 'null' }, { type: 'string', enum: ['single', 'plate'] }] },
@@ -88,13 +86,18 @@ const patchProperties = {
   assumptions: { type: 'array', items: text },
   outdatedAssumptions: { type: 'array', items: { type: 'integer' } },
   colors: orNull(colorList), parts: orNull(partList),
-  edits: { type: 'array', items: { anyOf: editTypes.map(properties => ({
+  edits: { type: 'array', items: { anyOf: editTypes({ anyOf: allowed }).map(properties => ({
     type: 'object', additionalProperties: false, required: Object.keys(properties), properties,
   })) } },
+});
+const patchSchema = allowed => {
+  const properties = patchProperties(allowed);
+  return { type: 'object', additionalProperties: false, required: Object.keys(properties), properties };
 };
-export const cadPatchSchema = {
-  type: 'object', additionalProperties: false, required: Object.keys(patchProperties), properties: patchProperties,
-};
+export const cadPatchSchema = patchSchema(definitions);
+// An uploaded file can also be resized, turned, mirrored, stretched and split as a whole.
+export const importPatchSchema = patchSchema([...definitions, ...Object.keys(importDefinitions).map(ref)]);
+export const importPatchDefinitions = { ...cadDefinitions, ...importDefinitions };
 
 export function applyCadPatch(base, patch, rejected) {
   if (base?.engine !== 'cadquery' || !Array.isArray(patch.edits) || !patch.edits.length && !patch.colors && !patch.parts ||
@@ -114,6 +117,7 @@ export function applyCadPatch(base, patch, rejected) {
       if (!validTarget || !(action === 'remove' || action === 'replace' && operation || action === 'setAssembly')) {
         throw new Error('The CAD revision has an invalid or duplicate operation number.');
       }
+      if (operationIndex === 1 && isImported(base)) throw new Error('This is the uploaded file. It cannot be replaced or removed. Cut away what should go and add what should be new.');
       if (action === 'setAssembly') {
         const source = base.operations[operationIndex - 1];
         if (source.kind !== 'assemblyPattern' || [count, pitch, lengthScale].every(value => value == null)) {
@@ -360,7 +364,9 @@ export function validateCadDesign(value, rejected) {
     }
   }
   const operations = [];
-  const [partTotal, colorTotal] = [value.parts, value.colors].map(list => Array.isArray(list) ? list.length : 0);
+  const imported = isImported(value);
+  // An uploaded file stays one part in the color picked in the preview.
+  const [partTotal, colorTotal] = [value.parts, value.colors].map(list => Array.isArray(list) && !imported ? list.length : 0);
   if (partTotal > maxParts || colorTotal > maxColors) throw new Error(`Use up to ${maxParts} parts and ${maxColors} colors.`);
   const begun = new Set();
   /** The part and color of an operation. Both are left out of a design that has neither. */
@@ -377,7 +383,7 @@ export function validateCadDesign(value, rejected) {
   }
   for (const [index, operation] of value.operations.entries()) {
     const counts = [characterCount, repeatedWork];
-    try { operations.push(assigned(operation, validateOperation(operation, index, true), index)); }
+    try { operations.push(imported && (operation?.kind === 'import' || wholeKinds.includes(operation?.kind)) ? readImportOperation(operation, index) : assigned(operation, validateOperation(operation, index, true), index)); }
     catch (error) {
       if (!rejected || !index) throw error;
       [characterCount, repeatedWork] = counts;
@@ -385,7 +391,7 @@ export function validateCadDesign(value, rejected) {
     }
   }
   const assumptions = value.assumptions.map(item => words(item, 240));
-  const split = readParts(value, operations);
+  const split = imported ? null : readParts(value, operations);
   // Parts are placed by the app, so a design with several has no plate of its own.
   if (split?.parts.length > 1 && value.layout) value = { ...value, layout: 'single' };
   return {

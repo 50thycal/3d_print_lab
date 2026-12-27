@@ -614,3 +614,9 @@ button, a, summary, label, select { touch-action: manipulation; }
 .part-list li { padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
 .part-list .too-big small { color: #9b3a1d; }
 @media (max-width: 760px) { .pieces { padding: 0 12px; } .other-files summary { min-height: 44px; display: flex; align-items: center; } }
+.model-upload { width: 100%; margin-bottom: 16px; font: inherit; text-align: left; cursor: pointer; }
+.model-upload:disabled { opacity: .5; }
+.upload-name { margin: 10px 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+#upload-choices { display: grid; gap: 12px; }
+#upload-choices select { width: 100%; }
+#upload-dialog .dialog-actions:empty, #upload-dialog .dialog-actions:has(> [hidden]:only-child) { display: none; }

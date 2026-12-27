@@ -49,6 +49,7 @@ test('Codex device sign-in and photo turn use the documented private protocol', 
     await copyFile(new URL('../src/spec.js', import.meta.url), join(root, 'spec.mjs'));
     await copyFile(new URL('../src/cad-spec.js', import.meta.url), join(root, 'cad-spec.js'));
     await copyFile(new URL('../src/parts.js', import.meta.url), join(root, 'parts.js'));
+    await copyFile(new URL('../src/import-spec.js', import.meta.url), join(root, 'import-spec.js'));
     await copyFile(new URL('../src/marks.js', import.meta.url), join(root, 'marks.js'));
     const binary = join(root, 'mock-codex');
     const source = `#!${process.execPath}

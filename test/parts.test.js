@@ -121,3 +121,10 @@ test('triangles that meet share their corners', () => {
   assert.equal(grid.length / 3, 8);
   assert.equal(indices.length / 3, 12);
 });
+
+test('an uploaded file stays one part in the color of the preview', () => {
+  const upload = { kind: 'import', action: 'add', label: 'Uploaded model', source: 'a'.repeat(64), format: 'stl', file: 'hook.stl', scale: 1 };
+  const design = validateCadDesign({ ...plain, colors: [white, red], parts: [{ name: 'Hook', color: 1 }, { name: 'Lid', color: 2 }], operations: [upload, box('Pad', { part: 2, color: 2 })] });
+  assert(!('parts' in design) && !('colors' in design));
+  assert(design.operations.every(operation => !('part' in operation) && !('color' in operation)));
+});

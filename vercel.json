@@ -7,17 +7,21 @@
     },
     "api/subscription.js": {
       "maxDuration": 270,
-      "includeFiles": "{subscription/*.mjs,subscription/*.py,subscription/fonts/*.ttf,src/design-input.js,src/spec.js,src/cad-spec.js,src/marks.js,src/parts.js}"
+      "includeFiles": "{subscription/*.mjs,subscription/*.py,subscription/fonts/*.ttf,src/design-input.js,src/spec.js,src/cad-spec.js,src/import-spec.js,src/marks.js,src/parts.js}"
     },
     "api/build-worker.js": {
       "maxDuration": 300,
-      "includeFiles": "{subscription/*.mjs,subscription/*.py,subscription/fonts/*.ttf,src/design-input.js,src/spec.js,src/cad-spec.js,src/marks.js,src/parts.js}",
+      "includeFiles": "{subscription/*.mjs,subscription/*.py,subscription/fonts/*.ttf,src/design-input.js,src/spec.js,src/cad-spec.js,src/import-spec.js,src/marks.js,src/parts.js}",
       "experimentalTriggers": [
         {
           "type": "queue/v2beta",
           "topic": "printlab-builds-v1"
         }
       ]
+    },
+    "api/source.js": {
+      "maxDuration": 300,
+      "includeFiles": "{subscription/*.mjs,subscription/*.py,subscription/fonts/*.ttf}"
     }
   },
   "headers": [

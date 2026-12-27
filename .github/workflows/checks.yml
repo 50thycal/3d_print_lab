@@ -34,10 +34,13 @@ jobs:
         with: { python-version: '3.13' }
       - run: npm ci
       - run: pip install --only-binary :all: cadquery==2.7.0
+      - run: pip install --only-binary :all: manifold3d==4.0.0
       - run: npx playwright install --with-deps chromium
       - run: npx vite build
       - run: node lab/parts.mjs pictures
       - run: node e2e/cad.mjs
+        if: always()
+      - run: node e2e/imports.mjs
         if: always()
       - uses: actions/upload-artifact@v4
         if: always()

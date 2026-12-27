@@ -4,6 +4,8 @@ import { join, posix } from 'node:path';
 import { Sandbox } from '@vercel/sandbox';
 import { sandboxSuffix, workspaceStore } from './workspace-store.js';
 import { shapeOnly } from '../src/parts.js';
+import { isImported } from '../src/import-spec.js';
+import { compileImported, importedAsset } from './imported.js';
 
 const install = `set -eu
 umask 077
@@ -29,9 +31,31 @@ export async function finishedBuild(store, asset) {
   }
 }
 
+/** The CAD worker, with CadQuery ready in it. */
+export async function openCad() {
+  const sandbox = await Sandbox.getOrCreate({
+    name: 'printlab-cadquery' + sandboxSuffix, persistent: true, runtime: 'python3.13',
+    resources: { vcpus: 2 }, timeout: 10 * 60_000, keepLastSnapshots: { count: 1 },
+  });
+  if (sandbox.expiresAt && sandbox.expiresAt.getTime() - Date.now() < 260_000) {
+    await sandbox.extendTimeout(280_000).catch(() => {});
+  }
+  const root = posix.join(sandbox.cwd, '.printlab-cadquery');
+  const setup = await sandbox.runCommand('mkdir', ['-p', root]);
+  if (setup.exitCode !== 0) throw new Error('Could not prepare the CAD worker.');
+  const ready = await sandbox.runCommand('flock', [posix.join(root, 'setup.lock'), 'bash', '-c', install, 'printlab', root]);
+  if (ready.exitCode !== 0) throw new Error('Could not install the CAD worker.');
+  return { sandbox, root };
+}
+
 // tolerant: build everything that can be built, report all failures and draw pictures of the result.
 // A model that needs longer than one pass answers 202. Ask again to go on, or with lastPass to take what there is.
-export async function compileCad(design, selected, { tolerant = false, lastPass = false } = {}) {
+export async function compileCad(design, selected, { tolerant = false, lastPass = false, previous } = {}) {
+  if (isImported(design)) {
+    if (!workspaceStore) return { status: 503, payload: { error: 'Uploaded models need the PrintLab workspace, which is unavailable here.' } };
+    const saved = selected == null && !tolerant && await finishedBuild(workspaceStore, await importedAsset(design));
+    return saved || compileImported(design, selected, { openCad, task: randomUUID(), store: workspaceStore, tolerant, previous });
+  }
   const hasText = design.operations.some(operation => operation.kind === 'text' || operation.members?.some(member => member.kind === 'text'));
   const [compiler, renderer, font] = await Promise.all([
     readFile(join(process.cwd(), 'subscription/build-cad.py')),
@@ -45,14 +69,7 @@ export async function compileCad(design, selected, { tolerant = false, lastPass 
     const saved = await finishedBuild(workspaceStore, asset);
     if (saved) return saved;
   }
-  const sandbox = await Sandbox.getOrCreate({
-    name: 'printlab-cadquery' + sandboxSuffix, persistent: true, runtime: 'python3.13',
-    resources: { vcpus: 2 }, timeout: 10 * 60_000, keepLastSnapshots: { count: 1 },
-  });
-  if (sandbox.expiresAt && sandbox.expiresAt.getTime() - Date.now() < 260_000) {
-    await sandbox.extendTimeout(280_000).catch(() => {});
-  }
-  const root = posix.join(sandbox.cwd, '.printlab-cadquery');
+  const { sandbox, root } = await openCad();
   const task = posix.join(root, randomUUID());
   const setup = await sandbox.runCommand('mkdir', ['-p', task]);
   if (setup.exitCode !== 0) throw new Error('Could not prepare the CAD worker.');
@@ -67,8 +84,6 @@ export async function compileCad(design, selected, { tolerant = false, lastPass 
       { path: input, content: Buffer.from(JSON.stringify(design)) },
       ...(font ? [{ path: fontPath, content: font }] : []),
     ]);
-    const ready = await sandbox.runCommand('flock', [posix.join(root, 'setup.lock'), 'bash', '-c', install, 'printlab', root]);
-    if (ready.exitCode !== 0) throw new Error('Could not install the CAD worker.');
     const whole = selected == null;
     const progress = posix.join(root, 'progress', asset + (tolerant ? '-tolerant' : ''));
     if (whole) await sandbox.runCommand('bash', ['-c', 'mkdir -p "$1" && find "$1" -type f -mtime +0 -delete', 'printlab', posix.dirname(progress)]);

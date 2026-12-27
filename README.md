@@ -11,6 +11,10 @@ Turn a description or a reference photo into an editable 3D model for a househol
 
 Use **Design chat** to discuss what to build, answer follow-up questions, and request revisions. PrintLab saves conversations in this browser. Start fresh with **New chat**, or reopen a conversation from **Saved chats**. The most recent 24 messages and the selected geometry go to the AI with your next reply. Use **Model version** to view or export a saved version and **Color overlay** to compare it with another in the same CAD coordinates. A revision made from an earlier version is saved as a new version. Use **Edit features** to adjust dimensions, positions, or angles directly. You can undo model changes during the session or save the editable JSON. The last successful editable design is saved to this browser. The reference photo stays in the tab until generation. If you explicitly select the OpenAI API key option, the key stays in the tab and applies only to that route.
 
+## Change an existing 3D file
+
+Use **Library → Open a 3D file** (or the ＋ button in Chat) for an STL, 3MF, OBJ, STEP or zip of up to 100 MB. PrintLab repairs it where it can, shows it with its size, and then takes changes in words: add, cut, move or resize holes, letter, resize, stretch, turn, mirror and split. The file itself is operation 1 of the design and is never redrawn. Each version is measured against the one before, so a change somewhere else is caught. STL, 3MF and OBJ files come back as STL. A STEP file also comes back as STEP when the exact version of the change matches. This needs the owner workspace.
+
 ## Scope
 
 PrintLab makes mechanical parts such as brackets, spacers, plates, and simple housings assembled from a small set of parametric primitives. It uses a photo as a reference for reconstructing shape. Complex organic or obscured geometry may be approximate or outside its modeling capabilities. The app checks the shape in software. A physical fit, load capacity, and printer-specific settings still need verification.
