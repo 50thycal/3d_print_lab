@@ -33,7 +33,7 @@ const out = resolve(process.argv[2] ?? '/tmp/printlab-bambu');
 const shapes = JSON.parse(await readFile(new URL('shapes.json', import.meta.url)));
 const script = new URL('../subscription/build-cad.py', import.meta.url).pathname;
 // gear stands for every model from before parts and colors existed.
-const names = ['color-sign', 'color-tag', 'color-box-and-lid', 'color-peg', 'color-wrapped', 'parts-on-plates', 'gear'];
+const names = ['color-sign', 'color-tag', 'color-box-and-lid', 'color-peg', 'color-wrapped', 'color-underside', 'parts-on-plates', 'gear'];
 
 async function check(name) {
   const folder = join(out, name);

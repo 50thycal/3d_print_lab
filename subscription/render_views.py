@@ -164,7 +164,12 @@ def draw(triangles, normals, direction, size=TILE, cut=None, tint=None, paint=No
         detail += int(((ink | border) & (np.minimum(turned[near], turned[far]) > 0.75) & hit.reshape(size, size)[near] & hit.reshape(size, size)[far]).sum())
     image[slope] = image[slope] * 0.25 + 10
     # In millimeters: the round end of a long thin part fills its tile, so its pixels would outweigh lettering along the side.
-    return image.clip(0, 255).astype(np.uint8), detail / scale, fresh
+    # How much of each color this view shows, in square millimeters.
+    seen = {}
+    if paint is not None and hit.any():
+        hues, pixels = np.unique(paint[owner[hit]], axis=0, return_counts=True)
+        seen = {tuple(each): count / scale ** 2 for each, count in zip(hues.tolist(), pixels.tolist())}
+    return image.clip(0, 255).astype(np.uint8), detail / scale, fresh, seen
 
 
 def png(image):
@@ -212,6 +217,16 @@ def surface(triangles):
     return triangles[keep].astype(np.float64), normals[keep] / length[keep, None], keep
 
 
+def unseen_sides(sides, shown):
+    """The sides to add so that every color can be judged, such as the underside of a lid that prints with its lettering down."""
+    added = []
+    for hue in sorted({hue for view in sides.values() for hue in view[3]}):
+        best = max(sides, key=lambda side: sides[side][3].get(hue, 0))
+        if max(view[3].get(hue, 0) for view in [*shown, *(sides[side] for side in added)]) < 0.25 * sides[best][3][hue]:
+            added.append(best)
+    return added
+
+
 def color_sheet(names, wholes, painted):
     """All parts together in their real colors, then each part from its best sides.
 
@@ -235,14 +250,18 @@ def color_sheet(names, wholes, painted):
         middle, extent = (points.min(0) + points.max(0)) / 2, np.ptp(points, axis=0)
         across = SIDES[1] if extent[0] >= extent[1] else SIDES[2]
         section = draw(plain, plain_normals, across[1], TILE, cut=float(middle @ camera(across[1])[2]) - 0.013)[0]
-        corner = look(CORNERS[0][1])[0]
+        corner = look(CORNERS[0][1])
         if single:
             others = [side for side in ("top", "front", "right side", "back", "bottom") if side != best[0]][:3]
-            tiles += [corner, *(sides[side][0] for side in others), look(CORNERS[1][1])[0], section]
+            back = look(CORNERS[1][1])
+            for side in unseen_sides(sides, [corner, back, sides[best[0]], *(sides[side] for side in others)]):
+                others = [side, *others][:3]
+            tiles += [corner[0], *(sides[side][0] for side in others), back[0], section]
             views += ["front right", *others, "back left", f"cut through the middle, seen from the {across[0]}"]
         else:
-            tiles += [corner, sides[best[0]][0], *([section] if len(names) <= 4 else [])]
-            views += [f"{name}: front right", f"{name}: {best[0]}", *([f"{name}: cut through the middle"] if len(names) <= 4 else [])]
+            extra = unseen_sides(sides, [corner, sides[best[0]]])
+            tiles += [corner[0], sides[best[0]][0], *(sides[side][0] for side in extra), *([section] if len(names) <= 4 else [])]
+            views += [f"{name}: front right", f"{name}: {best[0]}", *(f"{name}: {side}" for side in extra), *([f"{name}: cut through the middle"] if len(names) <= 4 else [])]
     if single:
         best, triangles, normals, hues = busiest[0]
         large, *_ = draw(triangles, normals, best[1], TILE * 2, paint=hues)
@@ -252,7 +271,7 @@ def color_sheet(names, wholes, painted):
         views.insert(0, "large: all parts next to each other, front right")
     for tile in (large, *tiles):
         tile[:2], tile[-2:], tile[:, :2], tile[:, -2:] = 190, 190, 190, 190
-    columns = 3
+    columns = 4 if len(tiles) in (7, 8) else 3
     blank = np.full((TILE, TILE, 3), 250, dtype=np.uint8)
     tiles += [blank] * (-len(tiles) % columns)
     rows = [np.hstack(tiles[start:start + columns]) for start in range(0, len(tiles), columns)]

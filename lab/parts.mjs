@@ -45,7 +45,7 @@ async function compile(design, selected) {
   assets.set(`printlab/assets/${asset}.preview.json`, JSON.stringify(result.payload));
   return result;
 }
-const projects = [['sign', 'Desk sign', 'color-sign'], ['plates', 'Big parts', 'parts-on-plates'], ['tee', 'Wrapped tee', 'color-wrapped'], ['old', 'Old gear', 'gear']];
+const projects = [['sign', 'Desk sign', 'color-sign'], ['plates', 'Big parts', 'parts-on-plates'], ['tee', 'Wrapped tee', 'color-wrapped'], ['lid', 'Screw box', 'color-underside'], ['old', 'Old gear', 'gear']];
 for (const [id, title, shape] of projects) {
   const design = { ...validateCadDesign(shapes[shape].design), needsReview: false };
   const { payload } = await compile(design);
@@ -125,6 +125,12 @@ async function walk(label, options) {
 
   await open('Wrapped tee');
   await snap('wrapped');
+
+  await open('Screw box');
+  await snap('lid');
+  await page.locator('#turn-over').click();
+  await snap('lid-turned-over');
+  await page.locator('#turn-over').click();
 
   await open('Big parts');
   await snap('plates');

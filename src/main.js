@@ -409,7 +409,7 @@ function refreshControls() {
   $('save-project').disabled = busy || Boolean(workspace.chats.find(item => item.id === managedProject)?.pending);
   for (const button of document.querySelectorAll('#chat-messages .chat-version-link, #quick-replies button')) button.disabled = busy;
   $('undo').disabled = busy || (chat?.versions[chat.selected]?.parent ?? -1) < 0;
-  $('reset-view').disabled = !model || !viewer;
+  for (const id of ['turn-over', 'reset-view']) $(id).disabled = !model || !viewer;
   const mayExport = !busy && model && !model.design.concept && (!model.design.needsReview || $('confirm-dimensions').checked);
   $('export-3mf').disabled = !mayExport || Boolean(model?.previewUnavailable && !model?.asset);
   for (const field of document.querySelectorAll('#color-list input')) field.disabled = busy || pending;
@@ -769,6 +769,7 @@ const still = $('viewer-still');
 still.addEventListener('load', () => { still.hidden = false; status(viewerMessage); });
 function showStill() {
   still.hidden = true;
+  $('view-instructions').hidden = !viewer;
   if ((!viewer || model?.previewUnavailable) && model?.asset) still.src = modelFile(model.asset, 'png');
   else still.removeAttribute('src');
 }
@@ -1942,6 +1943,7 @@ $('chat-messages').addEventListener('click', event => {
   whenFree(() => chooseVersion(Number(link.dataset.version)));
 });
 $('reset-view').addEventListener('click', () => viewer?.reset());
+$('turn-over').addEventListener('click', () => viewer?.turnOver());
 $('prototype-mode').addEventListener('change', () => { persist(); refreshControls(); });
 $('model-color').addEventListener('input', event => showModelColor(event.target.value));
 $('model-color').addEventListener('change', event => {

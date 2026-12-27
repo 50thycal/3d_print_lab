@@ -169,6 +169,10 @@ Lines and words could be laid onto a curved surface, but a filled shape could no
 
 The preview drew every flat triangle as a flat strip, so a smooth shaft looked faceted. `smoothNormals` now blends the light over faces that meet at less than 28 degrees. Real edges stay sharp, and the shape itself does not change. Files for parts up to 100 mm also follow curves twice as closely, within 0.05 mm.
 
+## Words on the underside of a lid
+
+Two real color builds on the live app: a box with a lid in three colors and a round cup in four. Both finished in one round with the right parts and colors. The lid lay with its show side down, which prints best, but no picture showed that side. So the check passed red letters it had not seen, and the user had no quick way to see them. A color that the pictures would miss now gets a picture of its best side, the builder is told how to turn words on an underside so they are not mirrored, and the preview has Turn over.
+
 ## Where it stands
 
 Real builds on the ChatGPT plan: 11 started, 11 finished as one solid model (or the separate pieces asked for), 7 in one round and 4 in two rounds.

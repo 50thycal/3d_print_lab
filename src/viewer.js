@@ -51,8 +51,13 @@ export function createViewer(container) {
   const direction = new Vector3(1.15, -1.45, 1.13).normalize();
   const framingCenter = new Vector3();
 
+  let floor;
   let onRender;
   function render() {
+    // Seen from below, the light comes along and the grid does not lie in front of the model.
+    const below = camera.position.z < controls.target.z;
+    key.position.z = below ? -9 : 9;
+    if (floor) floor.visible = !below;
     renderer.render(scene, camera);
     onRender?.();
   }
@@ -78,6 +83,11 @@ export function createViewer(container) {
     resize();
   }
   const reset = () => frame(direction);
+  /** The other side of the model, for lettering on the face that lies on the bed. */
+  function turnOver() {
+    const view = camera.position.clone().sub(controls.target);
+    frame(view.z < 0 ? direction : new Vector3(direction.x, direction.y, -direction.z));
+  }
   const observer = new ResizeObserver(resize);
   observer.observe(container);
   controls.addEventListener('change', render);
@@ -154,6 +164,7 @@ export function createViewer(container) {
     grid.rotation.x = Math.PI / 2;
     grid.position.z = -0.02;
     world.add(grid);
+    floor = grid;
     highlightObjects = [];
     setHighlight(highlighted);
     frame(viewDirection);
@@ -235,10 +246,10 @@ export function createViewer(container) {
   function setMarking(on) {
     controls.touches = { ONE: on ? -1 : TOUCH.ROTATE, TWO: on ? TOUCH.DOLLY_ROTATE : TOUCH.DOLLY_PAN };
     controls.mouseButtons = { LEFT: on ? -1 : MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: on ? MOUSE.ROTATE : MOUSE.PAN };
-    // A flat board is much easier to point at from straight above.
+    // A flat board is much easier to point at from straight above, or from below when it was turned over.
     const [width, depth, height] = activeModel?.dimensions ?? [];
     if (on && height < Math.min(width, depth) * 0.3) {
-      frame(new Vector3(0, -0.001, 1).normalize());
+      frame(new Vector3(0, -0.001, camera.position.z < controls.target.z ? -1 : 1).normalize());
       camera.zoom = Math.max(1, 0.92 * Math.min((camera.right - camera.left) / width, (camera.top - camera.bottom) / depth));
       camera.updateProjectionMatrix();
       render();
@@ -259,5 +270,5 @@ export function createViewer(container) {
     render();
   }
 
-  return { setModel, setHighlight, setColors, setPalette, reset, canvas: renderer.domElement, pickPoint, pickArea, project, setMarking, showAreas, onRender: callback => { onRender = callback; } };
+  return { setModel, setHighlight, setColors, setPalette, reset, turnOver, canvas: renderer.domElement, pickPoint, pickArea, project, setMarking, showAreas, onRender: callback => { onRender = callback; } };
 }
