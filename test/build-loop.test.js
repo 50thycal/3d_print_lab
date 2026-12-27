@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { processBuild, startBuild, stopBuild } from '../subscription/workspace.js';
-import { loopLimits, newLoop, recordAttempt, repairIssues } from '../src/build-loop.js';
+import { loopLimits, newLoop, recordAttempt, repairIssues, describeOutcome } from '../src/build-loop.js';
 
 const at = (x, y, z) => ({ x, y, z });
 const box = (label, extra = {}) => ({ kind: 'box', label, action: 'add', optional: false, position: at(0, 0, 0), rotation: at(0, 0, 0), size: at(10, 10, 10), ...extra });
@@ -232,4 +232,10 @@ test('a detail that takes too long goes back to the AI by name, and the last pas
   assert.match(calls.find(call => call.repair).repair.issues[0], /“Cup” takes too long/);
   assert.deepEqual(reply.check.missing, []);
   assert.equal(chat.versions.length, 1);
+});
+
+test('the reply names details added from the photo and keeps the unasked ones aside', () => {
+  const done = describeOutcome({ reply: 'Cut the slots.', loop: newLoop(), review: [{ requirement: 'Slots', status: 'met', evidence: '' }], added: 2, unasked: [{ detail: 'Two screw heads', where: 'corners' }] });
+  assert.match(done.text, /^Cut the slots\.\n\nI also added 2 details from your photo/);
+  assert.equal(done.check.unasked[0].detail, 'Two screw heads');
 });

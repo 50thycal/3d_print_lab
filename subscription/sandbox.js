@@ -14,10 +14,11 @@ function sources() {
     readFile(join(process.cwd(), 'src/spec.js'), 'utf8'),
     readFile(join(process.cwd(), 'src/design-input.js'), 'utf8'),
     readFile(join(process.cwd(), 'src/cad-spec.js'), 'utf8'),
-  ]).then(([worker, codex, spec, input, cad]) => ({
-    'worker.mjs': worker, 'codex.mjs': codex, 'spec.mjs': spec.replace("'./cad-spec.js'", "'./cad-spec.mjs'"), 'cad-spec.mjs': cad,
-    'design-input.mjs': input.replace("'./spec.js'", "'./spec.mjs'"),
-  }));
+    readFile(join(process.cwd(), 'src/marks.js'), 'utf8'),
+  ]).then(([worker, codex, ...shared]) => {
+    const [spec, input, cad, marks] = shared.map(source => source.replace(/(from '\.\/[\w-]+)\.js'/g, "$1.mjs'"));
+    return { 'worker.mjs': worker, 'codex.mjs': codex, 'spec.mjs': spec, 'cad-spec.mjs': cad, 'design-input.mjs': input, 'marks.mjs': marks };
+  });
   return sourceFiles;
 }
 

@@ -1,7 +1,7 @@
 import {
   AmbientLight, BufferAttribute, BufferGeometry, Color, DirectionalLight,
   EdgesGeometry, GridHelper, Group, LineBasicMaterial, LineSegments, Mesh,
-  MeshStandardMaterial, OrthographicCamera, Scene, Vector3, WebGLRenderer,
+  BoxGeometry, MeshStandardMaterial, OrthographicCamera, Raycaster, Scene, TOUCH, MOUSE, Vector2, Vector3, WebGLRenderer,
 } from 'three';
 import { overlayOffset } from './geometry.js';
 import { defaultModelColor } from './model-color.js';
@@ -48,8 +48,10 @@ export function createViewer(container) {
   const direction = new Vector3(1.15, -1.45, 1.13).normalize();
   const framingCenter = new Vector3();
 
+  let onRender;
   function render() {
     renderer.render(scene, camera);
+    onRender?.();
   }
   function resize() {
     const width = container.clientWidth;
@@ -110,7 +112,8 @@ export function createViewer(container) {
       if (item.isGridHelper || item.type === 'GridHelper') item.material.dispose();
       world.remove(item);
     }
-    if (model.positions.length) addMesh(model, comparison ? activeOverlay : material, comparison ? activeOutline : wireMaterial);
+    modelMesh = null;
+    if (model.positions.length) [modelMesh] = addMesh(model, comparison ? activeOverlay : material, comparison ? activeOutline : wireMaterial);
     const min = model.dimensions.map((value, axis) => axis === 2 ? 0 : -value / 2);
     const max = model.dimensions.map((value, axis) => axis === 2 ? value : value / 2);
     if (comparison?.positions.length) {
@@ -143,5 +146,80 @@ export function createViewer(container) {
     render();
   }
 
-  return { setModel, setHighlight, setColors, reset };
+  // --- Pointing at the model ---
+  // Points going in and out are in the design's own coordinates. The picture is shifted to sit on the grid.
+  const ray = new Raycaster();
+  const markLines = new Group();
+  const markEdge = new LineBasicMaterial({ color: '#ffb35c', depthTest: false, transparent: true });
+  scene.add(markLines);
+  const origin = () => new Vector3(...(activeModel?.origin ?? [0, 0, 0]));
+  let modelMesh;
+
+  function hit(x, y) {
+    if (!modelMesh) return null;
+    const { clientWidth, clientHeight } = container;
+    ray.setFromCamera(new Vector2(x / clientWidth * 2 - 1, 1 - y / clientHeight * 2), camera);
+    const [found] = ray.intersectObject(modelMesh, false);
+    if (!found) return null;
+    const normal = found.face.normal;
+    const axis = ['x', 'y', 'z'].reduce((best, name) => Math.abs(normal[name]) > Math.abs(normal[best]) ? name : best);
+    return { at: found.point.clone().add(origin()), facing: (normal[axis] < 0 ? '-' : '+') + axis };
+  }
+  const plain = ({ x, y, z }) => ({ x, y, z });
+
+  function pickPoint(x, y) {
+    const found = hit(x, y);
+    return found && { at: plain(found.at), facing: found.facing };
+  }
+
+  /** The part of the surface inside a box drawn on the screen. */
+  function pickArea(left, top, right, bottom) {
+    const steps = 8;
+    const hits = [];
+    for (let row = 0; row <= steps; row++) for (let column = 0; column <= steps; column++) {
+      const found = hit(left + (right - left) * column / steps, top + (bottom - top) * row / steps);
+      if (found) hits.push(found);
+    }
+    if (!hits.length) return null;
+    const min = hits.reduce((low, { at }) => low.min(at), hits[0].at.clone());
+    const max = hits.reduce((high, { at }) => high.max(at), hits[0].at.clone());
+    const count = {};
+    for (const { facing } of hits) count[facing] = (count[facing] ?? 0) + 1;
+    return { at: plain(min.clone().add(max).multiplyScalar(0.5)), area: { min: plain(min), max: plain(max) }, facing: Object.keys(count).reduce((a, b) => count[b] > count[a] ? b : a) };
+  }
+
+  function project(point) {
+    const place = new Vector3(point.x, point.y, point.z).sub(origin()).project(camera);
+    return { x: (place.x + 1) / 2 * container.clientWidth, y: (1 - place.y) / 2 * container.clientHeight };
+  }
+
+  /** One finger points while marking. Two fingers still turn and zoom. */
+  function setMarking(on) {
+    controls.touches = { ONE: on ? -1 : TOUCH.ROTATE, TWO: on ? TOUCH.DOLLY_ROTATE : TOUCH.DOLLY_PAN };
+    controls.mouseButtons = { LEFT: on ? -1 : MOUSE.ROTATE, MIDDLE: MOUSE.DOLLY, RIGHT: on ? MOUSE.ROTATE : MOUSE.PAN };
+    // A flat board is much easier to point at from straight above.
+    const [width, depth, height] = activeModel?.dimensions ?? [];
+    if (on && height < Math.min(width, depth) * 0.3) {
+      frame(new Vector3(0, -0.001, 1).normalize());
+      camera.zoom = Math.max(1, 0.92 * Math.min((camera.right - camera.left) / width, (camera.top - camera.bottom) / depth));
+      camera.updateProjectionMatrix();
+      render();
+    }
+  }
+
+  function showAreas(areas) {
+    for (const item of [...markLines.children]) { item.geometry.dispose(); markLines.remove(item); }
+    for (const { min, max } of areas) {
+      const size = ['x', 'y', 'z'].map(axis => Math.max(max[axis] - min[axis], 0.2) + 0.4);
+      const solid = new BoxGeometry(...size);
+      const outline = new LineSegments(new EdgesGeometry(solid), markEdge);
+      solid.dispose();
+      outline.position.set((min.x + max.x) / 2, (min.y + max.y) / 2, (min.z + max.z) / 2).sub(origin());
+      outline.renderOrder = 20;
+      markLines.add(outline);
+    }
+    render();
+  }
+
+  return { setModel, setHighlight, setColors, reset, canvas: renderer.domElement, pickPoint, pickArea, project, setMarking, showAreas, onRender: callback => { onRender = callback; } };
 }
