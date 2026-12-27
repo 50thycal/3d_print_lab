@@ -146,7 +146,8 @@ def draw(triangles, normals, direction, size=TILE, cut=None):
         slope[far] |= ink
         detail += int((ink & (np.minimum(turned[near], turned[far]) > 0.75) & hit.reshape(size, size)[near] & hit.reshape(size, size)[far]).sum())
     image[slope] = image[slope] * 0.25 + 10
-    return image.clip(0, 255).astype(np.uint8), detail
+    # In millimeters: the round end of a long thin part fills its tile, so its pixels would outweigh lettering along the side.
+    return image.clip(0, 255).astype(np.uint8), detail / scale
 
 
 def png(image):

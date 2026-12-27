@@ -143,6 +143,24 @@ What changed:
 - A second run gave those sizes. All 13 slots were enlarged, two rounds, seven minutes. To make room it moved several numbers from the track to beside it, which the photo does not show.
 - `PRINTLAB_SCENE=marks node lab/phone.mjs` walks through it at phone size.
 
+## Asking for something a shape cannot hold
+
+A golf tee was finished in shape, and the build still ended with "2 things aren't right yet". Both were colors: "The tee body is white" and "The lettering uses contrasting colors matching the logo". It spent four of its seven rounds on them.
+
+- The planner wrote every wish down as something to see in the model. The picture check looked for white in a picture that is shaded green to show depth, and marked it missing.
+- The builder answered four times, in words, that color is not part of the geometry. The loop threw the words away and told it that its answer held no geometry.
+- The user was told that more tries were not helping, and not why.
+
+What changed:
+
+- A color, material, finish or print setting gets a statement of its own, and the picture check can mark it **unseen**. It is never repaired. The reply names it as still to set when printing.
+- A repair answered in words is quoted back once, to the stronger model, with the choice to fix what can be fixed or to stand by it. A second answer in words ends the build, and the reason is kept behind "See what's missing and why". This covers every wish that cannot be met, not only colors.
+- The large picture went to the round end of the tee, so the lettering was judged from a tile where it is a few pixels wide. The side is now chosen by the length of its drawn detail in millimeters. Of 19 test models only the tee changes its view.
+
+When colors become part of the model, color statements have to be checked again. The two places are `unseen` in `reviewInstructions` and the statement about color in `planningInstructions`.
+
+Left open: lettering that crosses the seam of a turned body can leave a small false triangle in the print file, although the solid is sound and the surface is closed. The seam is where the profile starts, at local +X. On the tee it ran through the word.
+
 ## Where it stands
 
 Real builds on the ChatGPT plan: 11 started, 11 finished as one solid model (or the separate pieces asked for), 7 in one round and 4 in two rounds.
