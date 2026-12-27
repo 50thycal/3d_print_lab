@@ -6,11 +6,29 @@ import { execFile } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { bambuFile, readPartsFile, readTriangles, singlePart } from '../src/bambu-file.js';
+import { bambuFile, printer, readPartsFile, readTriangles, singlePart } from '../src/bambu-file.js';
 import { validateCadDesign } from '../src/cad-spec.js';
 import { readPalette } from '../src/parts.js';
 
 const run = promisify(execFile);
+
+/**
+ * The window of Bambu Studio finds presets by name and puts them together from what they inherit.
+ * Its command line only reads finished ones, so make those from the same files, in the same order: parent, includes, own values.
+ */
+async function finishPresets(resources) {
+  const folder = join(resources, 'profiles/BBL');
+  const whole = async (kind, name) => {
+    const { inherits, include = [], ...own } = JSON.parse(await readFile(join(folder, kind, name + '.json')));
+    const base = [];
+    for (const parent of [inherits, ...[include].flat()].filter(Boolean)) base.push(await whole(kind, parent));
+    return Object.assign({}, ...base, own);
+  };
+  for (const [kind, name] of [['machine', printer.machine], ['machine', printer.name], ['process', printer.process], ['filament', printer.filament]]) {
+    await mkdir(join(folder, kind + '_full'), { recursive: true });
+    await writeFile(join(folder, kind + '_full', name + '.json'), JSON.stringify({ ...await whole(kind, name), inherits: '', from: 'system' }));
+  }
+}
 const out = resolve(process.argv[2] ?? '/tmp/printlab-bambu');
 const shapes = JSON.parse(await readFile(new URL('shapes.json', import.meta.url)));
 const script = new URL('../subscription/build-cad.py', import.meta.url).pathname;
@@ -46,6 +64,7 @@ async function check(name) {
   console.log('PASS:', name, JSON.stringify(Object.fromEntries(used)), [...info.matchAll(/key="(printer_model_id|nozzle_diameters|prediction|weight)" value="([^"]*)"/g)].map(match => match[1] + '=' + match[2]).join(' '));
 }
 
+if (process.env.BAMBU_RESOURCES) await finishPresets(process.env.BAMBU_RESOURCES);
 const problems = [];
 for (const name of names) await check(name).catch(error => { problems.push(error.message); console.error('FAIL:', error.message); });
 process.exitCode = problems.length ? 1 : 0;

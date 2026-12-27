@@ -38,6 +38,9 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npx vite build
       - run: node lab/parts.mjs pictures
+      - name: Pictures in the log
+        if: always()
+        run: for file in pictures/*.png; do echo "PICTURE $(basename "$file" .png)"; convert "$file" -resize '900x900>' -quality 60 jpg:- | base64 -w 4000; echo END; done
       - run: node e2e/cad.mjs
         if: always()
       - run: node e2e/imports.mjs
@@ -70,7 +73,7 @@ jobs:
         run: sudo apt-get update -q && sudo apt-get install -yq xvfb imagemagick xdotool libwebkit2gtk-4.1-0 libgl1 libglu1-mesa libegl1 libgl1-mesa-dri libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 gstreamer1.0-plugins-base
       - name: Open and slice the samples
         env: { LC_ALL: C.UTF-8 }
-        run: BAMBU_STUDIO="$RUNNER_TEMP/bambu/squashfs-root/AppRun" xvfb-run -a -s '-screen 0 1600x1000x24' node e2e/bambu.mjs bambu
+        run: BAMBU_RESOURCES="$RUNNER_TEMP/bambu/squashfs-root/resources" BAMBU_STUDIO="$RUNNER_TEMP/bambu/squashfs-root/AppRun" xvfb-run -a -s '-screen 0 1600x1000x24' node e2e/bambu.mjs bambu
       - name: Picture of a sample in the Bambu Studio window
         if: always()
         env: { LC_ALL: C.UTF-8, LIBGL_ALWAYS_SOFTWARE: '1' }
@@ -79,8 +82,9 @@ jobs:
           echo '{"app":{"language":"en_US","region":"North America","stealth_mode":"true","sync_user_preset":"false","check_stable_update_only":"false"},"firstguide":{"finish":"true","privacyuse":"false"},"models":[{"vendor":"BBL","model":"Bambu Lab X2D","nozzle_diameter":"\"0.4\""}]}' > ~/.config/BambuStudio/BambuStudio.conf
           Xvfb :77 -screen 0 1600x1000x24 & export DISPLAY=:77; sleep 2
           "$RUNNER_TEMP/bambu/squashfs-root/AppRun" "$PWD/bambu/color-sign.3mf" > bambu/window.log 2>&1 & 
-          for shot in 1 2 3 4; do sleep 20; import -window root bambu/window-$shot.png; done
+          for shot in 1 2 3; do sleep 20; import -window root bambu/window-$shot.png; done
           xdotool search --onlyvisible --name '.*' getwindowname %@ || true
+          echo "PICTURE window"; convert bambu/window-3.png -resize 1200x -quality 60 jpg:- | base64 -w 4000; echo "END"
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: bambu-studio, path: bambu, if-no-files-found: ignore }
