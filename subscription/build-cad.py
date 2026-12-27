@@ -1509,7 +1509,6 @@ def build(design, selection=None, tolerant=False, progress=None, tools=None):
 BED = 256  # The bed of the Bambu X2D, in millimeters each way.
 MARGIN = 6
 GAP = 8  # Between parts on the plate.
-TOWER = 52  # A strip at the back for the tower where a multi-color print changes filament.
 
 
 def boxes_touch(first, second):
@@ -1604,43 +1603,73 @@ def color_regions(final, paints, tools, base, describe):
     return dict(sorted(regions.items())), problems
 
 
-def lay_out(sizes, tower=False):
-    """Put parts side by side on as few plates as they need. Returns the plate and the center of each."""
-    room = BED - 2 * MARGIN
-    order = sorted(range(len(sizes)), key=lambda index: -sizes[index][1])
+def tower_size(filaments, height):
+    """The tower where a multi-color print changes filament, and the rim around its foot. The same numbers as src/plate-room.js."""
+    least = 5 if height <= 5 else 5 + (height - 5) * 15 / 95 if height <= 100 else 20 + (height - 100) * 20 / 150 if height <= 250 else 40 + (min(height, 350) - 250) * 20 / 100
+    volume = 30 * filaments + 12.03 * (filaments // 2)
+    return max(least, math.sqrt(volume / 0.2 * 1.5)) + 8 / math.sqrt(2), min(height, 100) * 0.08
 
-    def pack(depth):
-        plates, found = [], {}
-        for index in order:
-            width, length = sizes[index][:2]
-            for number, rows in enumerate([*plates, None]):
-                if rows is None:
-                    rows = []
-                    plates.append(rows)
-                row = next((row for row in rows if row["used"] + width <= room and length <= row["length"] + 1e-6), None)
-                if row is None:
-                    start = sum(row["length"] + GAP for row in rows)
-                    if rows and start + length > depth:
-                        continue
-                    row = {"start": start, "used": 0, "length": length}
-                    rows.append(row)
-                found[index] = (number, row["used"] + width / 2, row["start"] + length / 2)
-                row["used"] += width + GAP
+
+def shelves(members, sizes, regions):
+    """Rows of parts inside the regions, given as left, front, right, back. None when they do not all fit."""
+    rows = [[] for _ in regions]
+    for index in members:
+        width, length = sizes[index][:2]
+        for (left, front, right, back), region in zip(regions, rows):
+            row = next((row for row in region if left + row["used"] + width <= right + 1e-6 and length <= row["length"] + 1e-6), None)
+            if row is None:
+                start = sum(row["length"] + GAP for row in region)
+                if width > right - left + 1e-6 or start + length > back - front + 1e-6:
+                    continue
+                row = {"start": start, "used": 0, "length": length, "parts": []}
+                region.append(row)
+            row["parts"].append((index, row["used"] + width / 2, row["start"] + length / 2))
+            row["used"] += width + GAP
+            break
+        else:
+            return None
+    found = {}
+    for (left, front, right, back), region in zip(regions, rows):
+        spots = [spot for row in region for spot in row["parts"]]
+        if spots:
+            low, high = ([pick(spot[axis] + side * sizes[spot[0]][axis - 1] / 2 for spot in spots) for axis in (1, 2)] for pick, side in ((min, -1), (max, 1)))
+            shift = [(begin + end - near - far) / 2 for begin, end, near, far in zip((left, front), (right, back), low, high)]
+            found.update({index: (x + shift[0], y + shift[1]) for index, x, y in spots})
+    return found
+
+
+def lay_out(sizes, colors):
+    """Put parts side by side on as few plates as they need. Returns the plate and the center of each.
+
+    A plate with several colors keeps room for the tower: at the back, or beside a part that is too long for that."""
+    def arranged(members, near):
+        filaments = len(set().union(*(colors[index] for index in members)))
+        side, brim = tower_size(filaments, max(sizes[index][2] for index in members))
+        around = brim + 4
+        behind = BED - 15 - side - around
+        # Bambu Studio keeps a tower 15 mm from the edge, and the second nozzle does not reach the first 21 mm.
+        beside = max(15, 21 + brim) + side + around
+        far = BED - near
+        options = [[(near, near, far, far)]] if filaments < 2 else [
+            [(near, near, far, behind)],
+            [(beside, near, far, far), (near, near, beside - GAP, behind)],
+            [(near, near, behind, far), (behind + GAP, near, far, behind)],
+        ]
+        return next(filter(None, (shelves(members, sizes, regions) for regions in options)), None)
+
+    plates = []
+    for index in sorted(range(len(sizes)), key=lambda index: -sizes[index][1]):
+        for plate in plates:
+            spots = arranged([*plate["members"], index], plate["near"])
+            if spots:
+                plate.update(members=[*plate["members"], index], spots=spots)
                 break
-        return found
-
-    # Keep the strip for the tower free when the parts allow it.
-    depth = room - TOWER if tower and all(size[1] <= room - TOWER for size in sizes) else room
-    found = pack(depth)
-    centers = []
-    for index in range(len(sizes)):
-        number, x, y = found[index]
-        mates = [other for other in found if found[other][0] == number]
-        low = [min(found[other][axis + 1] - sizes[other][axis] / 2 for other in mates) for axis in (0, 1)]
-        high = [max(found[other][axis + 1] + sizes[other][axis] / 2 for other in mates) for axis in (0, 1)]
-        middle = (BED / 2, MARGIN + depth / 2 if depth < room else BED / 2)
-        centers.append((number, x + middle[0] - (low[0] + high[0]) / 2, y + middle[1] - (low[1] + high[1]) / 2))
-    return centers
+        else:
+            # Only a part that needs it goes closer to the edge. One without any room for the tower still gets a plate, and the app says so.
+            tries = ((near, arranged([index], near)) for near in (MARGIN, 4))
+            near, spots = next((found for found in tries if found[1]), (4, {index: (BED / 2, BED / 2)}))
+            plates.append({"members": [index], "near": near, "spots": spots})
+    return [next((number, *plate["spots"][index]) for number, plate in enumerate(plates) if index in plate["spots"]) for index in range(len(sizes))]
 
 
 def build_parts(design, selection, tolerant, progress_for):
@@ -1728,8 +1757,7 @@ def finish_parts(design, output, selection, tolerant, kept):
     fine = [triangles_of(shape, scratch, *fineness(part["dimensions"])) for part, _, shape in pieces]
 
     many = len(design["parts"]) > 1
-    colors_used = {color for part in built for color in part["regions"]}
-    centers = lay_out([part["dimensions"] for part in built], len(colors_used) > 1)
+    centers = lay_out([part["dimensions"] for part in built], [set(part["regions"]) for part in built])
     # The preview shows every plate, one next to the other, with the empty room between them left out.
     offsets, right = {}, 0
     for plate in sorted({center[0] for center in centers}):

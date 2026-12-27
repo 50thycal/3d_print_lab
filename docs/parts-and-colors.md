@@ -21,6 +21,7 @@ A colored model saves one more file, `.mesh`: a small description and the triang
 
 - Each part is an object. Each color in it is a piece with its own filament number.
 - The file is set up for a **Bambu Lab X2D with a 0.4 mm nozzle and AMS**, 0.20 mm layers and PLA Basic. It names Bambu Studio's own presets, which supply every other setting.
+- A plate with several filaments needs a tower of 29 to 55 mm, 15 mm from the edge. `src/plate-room.js` works out its size and place, and `lay_out` in `build-cad.py` leaves room at the back or beside a long part. A model that leaves no room gets a note instead of a file.
 - Several plates follow Bambu Studio's grid: 1.2 plate widths apart, as many columns as the square root of the count, rounded up.
 - To support another printer, change `printer` at the top of that file and `BED` in `build-cad.py`, and read the names from `resources/profiles/BBL` in the Bambu Studio source.
 
@@ -30,6 +31,7 @@ A colored model saves one more file, `.mesh`: a small description and the triang
 - `node e2e/shapes.mjs` builds the shapes whose names start with `color-` or `parts-` and checks that every piece is closed and that the pieces add up to the part.
 - A color that only shows on another side, such as words on the underside of a lid, gets its own picture in the check of the finished model. In the preview, Turn over shows that side.
 - `node lab/parts.mjs` opens a colored project and an older plain one in a browser, recolors, downloads, and saves pictures.
+- `node e2e/plate-room.mjs` lays out hundreds of sets of parts and checks that the tower never touches one.
 - `node e2e/bambu.mjs` lets Bambu Studio itself open and slice sample files, and checks the objects, plates and filament colors it found.
 - `.github/workflows/checks.yml` runs all of these on every pull request.
 

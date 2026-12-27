@@ -2,6 +2,8 @@
 // The layout follows Bambu Studio's own reader and writer, src/libslic3r/Format/bbs_3mf.cpp.
 // Works in Node and in the browser. A 3MF is a ZIP with XML and JSON files in it.
 
+import { crowdedNote, placeTowers } from './plate-room.js';
+
 /** The printer the file is set up for. Everything else comes from the presets inside Bambu Studio, found by these names. */
 export const printer = {
   name: 'Bambu Lab X2D', nozzle: '0.4', bed: 256, height: 256,
@@ -89,6 +91,12 @@ export function readPartsFile(bytes) {
   }) }));
 }
 
+const sizeOf = ({ regions }) => [0, 1, 2].map(axis => {
+  let [low, high] = [Infinity, -Infinity];
+  for (const { positions } of regions) for (let index = axis; index < positions.length; index += 3) [low, high] = [Math.min(low, positions[index]), Math.max(high, positions[index])];
+  return high - low;
+});
+
 /** One plain part, seated in the middle of the plate. */
 export function singlePart(name, positions) {
   const low = [Infinity, Infinity, Infinity];
@@ -103,7 +111,7 @@ export function singlePart(name, positions) {
 
 // --- The files inside --------------------------------------------------------------------
 
-function projectSettings(filaments, plates) {
+function projectSettings(filaments, towers) {
   const each = value => filaments.map(() => value);
   return JSON.stringify({
     from: 'project', name: 'project_settings', version: appVersion,
@@ -116,8 +124,8 @@ function projectSettings(filaments, plates) {
     printable_area: [`0x0`, `${printer.bed}x0`, `${printer.bed}x${printer.bed}`, `0x${printer.bed}`], printable_height: printer.printableHeight,
     curr_bed_type: printer.plate,
     inherits_group: ['', ...each(''), ''], different_settings_to_system: ['', ...each(''), ''],
-    // The tower where the printer changes filament goes in the free strip at the back.
-    wipe_tower_x: Array(plates).fill('28'), wipe_tower_y: Array(plates).fill('204'),
+    // Where the tower stands on each plate, for changing filament.
+    wipe_tower_x: towers.map(({ x }) => short(x)), wipe_tower_y: towers.map(({ y }) => short(y)),
   }, null, 1);
 }
 
@@ -163,7 +171,10 @@ const relationships = `<?xml version="1.0" encoding="UTF-8"?>
  * parts: [{ name, plate, bed: [x, y], regions: [{ color, positions }] }], with positions around the middle of the part.
  * colors: [{ name, hex }], where a region's color counts from 1.
  */
-export async function bambuFile({ name, parts, colors }) {
+export async function bambuFile({ name, parts: given, colors }) {
+  const plates = placeTowers(given.map(part => ({ plate: part.plate, bed: part.bed, size: part.size ?? sizeOf(part), colors: part.regions.map(region => region.color) })));
+  if (plates.some(plate => plate.crowded)) throw Object.assign(new Error(crowdedNote), { code: 'no_room_for_tower' });
+  const parts = given.map(part => ({ ...part, bed: part.bed.map((value, axis) => value + plates[part.plate].move[axis]) }));
   const used = [...new Set(parts.flatMap(part => part.regions.map(region => region.color)))].sort((a, b) => a - b);
   const filaments = used.map(number => colors[number - 1] ?? colors[0]);
   const plateCount = Math.max(...parts.map(part => part.plate)) + 1;
@@ -209,7 +220,7 @@ ${filaments.map(({ name: label, hex }) => `   <base name="${xml(label)}" display
     ['_rels/.rels', [relationships]],
     ['3D/3dmodel.model', model()],
     ['Metadata/model_settings.config', [modelSettings(objects, plateCount)]],
-    ['Metadata/project_settings.config', [projectSettings(filaments, plateCount)]],
+    ['Metadata/project_settings.config', [projectSettings(filaments, plates.map(plate => plate.tower))]],
   ]);
 }
 
