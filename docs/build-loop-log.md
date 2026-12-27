@@ -165,6 +165,10 @@ Left open: lettering that crosses the seam of a turned body can leave a small fa
 
 Lines and words could be laid onto a curved surface, but a filled shape could not. A logo with solid areas had to be drawn as an outline, or stood on a flat plate that is wider than a thin shaft. **extrude** now takes `follow` as well, with its holes, raised or cut in. The test shape `badge` puts a framed badge and a sunk one on a tapered cup.
 
+## Round shapes that look round
+
+The preview drew every flat triangle as a flat strip, so a smooth shaft looked faceted. `smoothNormals` now blends the light over faces that meet at less than 28 degrees. Real edges stay sharp, and the shape itself does not change. Files for parts up to 100 mm also follow curves twice as closely, within 0.05 mm.
+
 ## Where it stands
 
 Real builds on the ChatGPT plan: 11 started, 11 finished as one solid model (or the separate pieces asked for), 7 in one round and 4 in two rounds.

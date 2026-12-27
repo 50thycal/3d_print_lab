@@ -6,6 +6,7 @@ import {
 import { overlayOffset } from './geometry.js';
 import { defaultModelColor } from './model-color.js';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { smoothNormals } from './smooth-normals.js';
 
 export function createViewer(container) {
   const scene = new Scene();
@@ -95,7 +96,7 @@ export function createViewer(container) {
   function addMesh(model, surface, outline, offset = [0, 0, 0], order = 0) {
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new BufferAttribute(model.positions, 3));
-    geometry.computeVertexNormals();
+    geometry.setAttribute('normal', new BufferAttribute(smoothNormals(model.positions), 3));
     if (Array.isArray(surface)) {
       let start = 0;
       for (const { color, triangles } of model.regions) {
