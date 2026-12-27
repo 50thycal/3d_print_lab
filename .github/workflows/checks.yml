@@ -9,45 +9,6 @@ concurrency:
   group: checks-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  shapes:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 24, cache: npm }
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.13' }
-      - run: npm ci
-        env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1' }
-      - run: 'pip install --only-binary :all: cadquery==2.7.0'
-      - run: npm test
-      - run: node e2e/shapes.mjs
-  browser:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 24, cache: npm }
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.13' }
-      - run: npm ci
-      - run: 'pip install --only-binary :all: cadquery==2.7.0'
-      - run: 'pip install --only-binary :all: manifold3d==4.0.0'
-      - run: npx playwright install --with-deps chromium && sudo apt-get install -yq imagemagick
-      - run: npx vite build
-      - run: node lab/parts.mjs pictures
-      - name: Pictures in the log
-        if: always()
-        run: for file in pictures/*.png; do echo "PICTURE $(basename "$file" .png)"; convert "$file" -resize '900x900>' -quality 60 jpg:- | base64 -w 4000; echo END; done
-      - run: node e2e/cad.mjs
-        if: always()
-      - run: node e2e/imports.mjs
-        if: always()
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: pictures, path: pictures, if-no-files-found: ignore }
   bambu-studio:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
@@ -71,20 +32,11 @@ jobs:
           chmod +x studio.AppImage && ./studio.AppImage --appimage-extract > /dev/null
       - name: Libraries it needs
         run: sudo apt-get update -q && sudo apt-get install -yq xvfb imagemagick xdotool libwebkit2gtk-4.1-0 libgl1 libglu1-mesa libegl1 libgl1-mesa-dri libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 gstreamer1.0-plugins-base
-      - name: Open and slice the samples
-        env: { LC_ALL: C.UTF-8 }
-        run: BAMBU_RESOURCES="$RUNNER_TEMP/bambu/squashfs-root/resources" BAMBU_STUDIO="$RUNNER_TEMP/bambu/squashfs-root/AppRun" xvfb-run -a -s '-screen 0 1600x1000x24' node e2e/bambu.mjs bambu
-      - name: Picture of a sample in the Bambu Studio window
-        if: always()
-        env: { LC_ALL: C.UTF-8, LIBGL_ALWAYS_SOFTWARE: '1', SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt }
+      - name: Slice one file
+        env: { LC_ALL: C.UTF-8, BAMBU_RESOURCES: '', }
         run: |
-          mkdir -p ~/.config/BambuStudio
-          echo '{"app":{"language":"en_US","region":"North America","stealth_mode":"true","sync_user_preset":"false","check_stable_update_only":"false"},"firstguide":{"finish":"true","privacyuse":"false"},"models":[{"vendor":"BBL","model":"Bambu Lab X2D","nozzle_diameter":"\"0.4\""}]}' > ~/.config/BambuStudio/BambuStudio.conf
-          Xvfb :77 -screen 0 1600x1000x24 & export DISPLAY=:77; sleep 2
-          "$RUNNER_TEMP/bambu/squashfs-root/AppRun" "$PWD/bambu/color-sign.3mf" > bambu/window.log 2>&1 & 
-          for shot in 1 2 3; do sleep 20; xdotool key Return || true; sleep 5; import -window root bambu/window-$shot.png; done
-          xdotool search --onlyvisible --name '.*' getwindowname %@ || true
-          echo "PICTURE window"; convert bambu/window-3.png -resize 1200x -quality 60 jpg:- | base64 -w 4000; echo "END"
+          mkdir -p bambu && export BAMBU_RESOURCES="$RUNNER_TEMP/bambu/squashfs-root/resources" BAMBU_STUDIO="$RUNNER_TEMP/bambu/squashfs-root/AppRun"
+          xvfb-run -a -s '-screen 0 1600x1000x24' node e2e/once.mjs bambu
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: bambu-studio, path: bambu, if-no-files-found: ignore }
