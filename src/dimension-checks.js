@@ -68,6 +68,12 @@ function socketMeasurements(check, mesh, hasObstruction) {
   return { values: [...crossSections.map(([low, high]) => high - low), depth], face, crossSections };
 }
 
+/** The heading over the table. It says passed only when every measurement is. */
+export function checksHeading(report) {
+  const missed = report.filter(check => check.issue).length;
+  return !missed ? 'Dimension checks passed' : report.length === 1 ? 'This size is not right yet' : `${missed} of ${report.length} sizes not right yet`;
+}
+
 export function checkDimensions(checks, mesh, hasObstruction) {
   const mouths = [];
   return checks.map(check => {
