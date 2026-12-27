@@ -35,8 +35,17 @@ const slice = async name => {
   }
   console.log('CODE', name, 'changes', changes, JSON.stringify(Object.fromEntries(Object.entries(sum).map(([key, value]) => [key, Math.round(value)]))));
   console.log('SET', name, code.filter(line => /^; (nozzle_diameter|filament_map|filament_map_mode|layer_height|wall_generator|line_width|brim_type|brim_width|support_type|flush_volumes_matrix|physical_extruder_map|extruder_type|total filament change|estimated|model printing|enable_support|printer_settings_id|total layer)/i.test(line) && !/LAYER_HEIGHT|LINE_WIDTH/.test(line)).join(' | '));
+  const boxes = {}; { let [f, x, y] = ['', 0, 0];
+    for (const line of code) {
+      if (line.startsWith('; FEATURE:')) f = line.slice(10).trim();
+      if (!/^G[0123] /.test(line)) continue;
+      const a = Number(/ X(-?[\d.]+)/.exec(line)?.[1] ?? x), b = Number(/ Y(-?[\d.]+)/.exec(line)?.[1] ?? y);
+      if (/ E\d*\.?\d*[1-9]/.test(line) && (a !== x || b !== y)) { const box = boxes[f] ??= [1e9, 1e9, -1e9, -1e9]; for (const [p, q] of [[x, y], [a, b]]) { box[0] = Math.min(box[0], p); box[1] = Math.min(box[1], q); box[2] = Math.max(box[2], p); box[3] = Math.max(box[3], q); } }
+      [x, y] = [a, b];
+    } }
+  console.log('BOX', name, Object.entries(boxes).map(([f, b]) => f + ' ' + b.map(v => v.toFixed(1)).join(',')).join(' | '));
   for (const [part, box] of [['logo', [-34.1, -24.1, -4.6, 4.6]], ...(name === 'C 10' ? [['all', [-39, 39, -8, 8]]] : [])]) {
-    await run('python3', ['e2e/see.py', file, join(to, part + '.ppm'), ...box.map(String)], { maxBuffer: 1e8 });
+    await run('python3', ['e2e/see.py', file, join(to, part + '.ppm'), ...box.map(String), '128', '102'], { maxBuffer: 1e8 });
     const { stdout } = await run('convert', [join(to, part + '.ppm'), '-resize', part === 'all' ? '1500x' : '520x', '-quality', '70', join(to, part + '.jpg')]);
     console.log('PICTURE', name, part, (await readFile(join(to, part + '.jpg'))).toString('base64').match(/.{1,4000}/g).map(row => '\nROW ' + row).join(''), '\nEND');
   }
