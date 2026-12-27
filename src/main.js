@@ -437,7 +437,7 @@ async function selectFeature(feature, index) {
   const badge = $('feature-selection');
   badge.hidden = !feature;
   if (!feature) return;
-  const name = feature.label + (feature.action === 'cut' ? ' · Removed material' : '');
+  const name = feature.label + ({ cut: ' · Removed material', paint: ' · Color only' }[feature.action] ?? '');
   badge.textContent = name + ' · Highlighting…';
   const selectedModel = model;
   if (!highlightCache.has(selectedModel)) highlightCache.set(selectedModel, new Map());
@@ -467,7 +467,7 @@ function renderFeatures() {
     const item = document.createElement('details');
     item.name = 'model-features';
     const summary = document.createElement('summary');
-    summary.textContent = feature.label + (feature.action === 'cut' ? ' · Cut' : '');
+    summary.textContent = feature.label + ({ cut: ' · Cut', paint: ' · Color' }[feature.action] ?? '');
     item.append(summary);
     item.addEventListener('toggle', () => {
       if (!item.isConnected) return;

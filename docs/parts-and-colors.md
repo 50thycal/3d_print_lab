@@ -6,7 +6,8 @@
 - Each operation may have a `part` (left out when there is one part) and a `color` (left out when it is the color of its part). Numbers count from 1. A cut has no color.
 - A design with one part and no colors has none of these fields and is saved, built and hashed exactly as before.
 - Each part has coordinates of its own. The app puts the parts on the plates, so the AI never has to leave room for the others.
-- Where operations overlap, the later one decides the color. An add in another color may lie wholly inside the body, as long as it reaches the surface. That is a flush inlay.
+- Where operations overlap, the later one decides the color.
+- Action `paint` colors the material inside a shape and leaves the solid as it is. With `follow`, words and logos wrap a round body and stay level with its surface.
 
 ## In the builder
 

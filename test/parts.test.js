@@ -128,3 +128,11 @@ test('an uploaded file stays one part in the color of the preview', () => {
   assert(!('parts' in design) && !('colors' in design));
   assert(design.operations.every(operation => !('part' in operation) && !('color' in operation)));
 });
+
+test('painting needs a color to paint with, and a part to paint on', () => {
+  const colored = { ...plain, colors: [white, red], parts: [{ name: 'Box', color: 1 }] };
+  const design = validateCadDesign({ ...colored, operations: [box('Body', { part: 1, color: 0 }), box('Badge', { action: 'paint', part: 1, color: 2 })] });
+  assert.deepEqual([design.operations[1].action, design.operations[1].color], ['paint', 2]);
+  assert.throws(() => validateCadDesign({ ...plain, operations: [box('Body'), box('Badge', { action: 'paint' })] }), /list of colors/);
+  assert.throws(() => validateCadDesign({ ...colored, operations: [box('Badge', { action: 'paint', part: 1, color: 2 })] }));
+});

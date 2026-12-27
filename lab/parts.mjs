@@ -45,7 +45,7 @@ async function compile(design, selected) {
   assets.set(`printlab/assets/${asset}.preview.json`, JSON.stringify(result.payload));
   return result;
 }
-const projects = [['sign', 'Desk sign', 'color-sign'], ['plates', 'Big parts', 'parts-on-plates'], ['old', 'Old gear', 'gear']];
+const projects = [['sign', 'Desk sign', 'color-sign'], ['plates', 'Big parts', 'parts-on-plates'], ['tee', 'Wrapped tee', 'color-wrapped'], ['old', 'Old gear', 'gear']];
 for (const [id, title, shape] of projects) {
   const design = { ...validateCadDesign(shapes[shape].design), needsReview: false };
   const { payload } = await compile(design);
@@ -123,6 +123,9 @@ async function walk(label, options) {
   assert(colors.includes('#7B2FF2') && !colors.includes('#D81E2C'), 'The file has the colors ' + colors);
   assert.equal(inside(sign, '3D/3dmodel.model').match(/<item /g).length, 2);
 
+  await open('Wrapped tee');
+  await snap('wrapped');
+
   await open('Big parts');
   await snap('plates');
   assert.equal(await page.locator('#piece-summary').textContent(), '3 parts');
@@ -135,7 +138,7 @@ async function walk(label, options) {
   assert.equal(inside(await save('#export-3mf', 'old.3mf'), '3D/3dmodel.model').match(/<item /g).length, 1);
   await page.locator('.other-files summary').click();
   await snap('old-other-files');
-  const [, , asset] = [...assets.keys()].filter(path => path.endsWith('.stl'));
+  const asset = [...assets.keys()].filter(path => path.endsWith('.stl')).at(projects.findIndex(([id]) => id === 'old'));
   assert.deepEqual(await readFile(await save('#export-stl', 'old.stl')), assets.get(asset), 'The STL of an older project changed.');
   await page.close();
   console.log('PASS:', label);

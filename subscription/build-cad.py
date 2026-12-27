@@ -565,7 +565,7 @@ def revolve(op):
 
 
 def flat_drawing(op, depth):
-    """The pieces of a line drawing or a word as if it stood on its own flat plane."""
+    """The pieces of a line drawing, a filled shape or a word as if it stood on its own flat plane."""
     flat = {**op, "depth": depth, "follow": False}
     return stroke_pieces(flat) if op["kind"] == "stroke" else make_shape(flat).Solids()
 
@@ -612,7 +612,7 @@ def surface_layer(face, below, above, stencil):
 
 
 def laid_on(before, op):
-    """A drawing or a word wrapped onto a curved surface with an even depth."""
+    """A drawing, a filled shape or a word wrapped onto a curved surface with an even depth."""
     faces, longest = landing(before, op)
     depth = op["depth"]
     reach = longest + depth + 1
@@ -626,7 +626,9 @@ def laid_on(before, op):
     tools = []
     for face in faces:
         # Raised detail only needs a grip in the wall. Going deeper could break through a thin one.
-        for layer in surface_layer(face, depth if op["action"] == "cut" else min(depth, 0.4), depth, stencil):
+        # A painted one goes in to its full depth and pokes out a little, so its color reaches the surface everywhere.
+        below, above = (min(depth, 0.4), depth) if op["action"] == "add" else (depth, depth if op["action"] == "cut" else 0.2)
+        for layer in surface_layer(face, below, above, stencil):
             tools.extend(upright.intersect(layer).Solids())
     if not tools:
         raise ShapeError("The drawing could not be laid onto this surface.")
@@ -1040,13 +1042,16 @@ def check_letters(before, shape, cut, label):
 def add_to_model(before, op, label, optional=False, moves=None, inlay=False):
     """Join one operation. With moves, a near miss is corrected and the shift is recorded.
 
-    With inlay, the operation has a color of its own, so it may lie wholly inside the part and change only the color there."""
+    With inlay, the operation has a color of its own, so it may lie wholly inside the part and change only the color there.
+    Painting always does just that: the part stays as it is."""
     cut = op["action"] == "cut"
-    laid = op["kind"] in ("stroke", "text") and op.get("follow") and before is not None
+    laid = op["kind"] in ("stroke", "text", "extrude") and op.get("follow") and before is not None
     if laid:
         try:
             tools = laid_on(before, op)
             shape = cq.Compound.makeCompound(tools)
+            if op["action"] == "paint":
+                return before, shape
             result = all_at_once(before, shape, cut, tools)
             if result:
                 return result, shape
@@ -1056,6 +1061,10 @@ def add_to_model(before, op, label, optional=False, moves=None, inlay=False):
             raise ValueError(f"{label} could not be laid onto the surface. Simplify the drawing or make its corners rounder.") from None
     else:
         shape = place(op, label)
+        if op["action"] == "paint":
+            if (shared_volume(before, shape) or 0) <= 1e-3:
+                raise MisplacedError(f"{label} does not reach the part, so it colors nothing. Move it into the part. {where(before, shape)}")
+            return before, shape
         if inlay and lies_inside(before, shape):
             return before, shape
 
@@ -1356,7 +1365,8 @@ def build(design, selection=None, tolerant=False, progress=None, tools=None):
         if moves:
             shifts[index] = shifts.get(index, cq.Vector()) + moves[0]
             op["position"] = dict(zip("xyz", (cq.Vector(*xyz(op["position"])) + moves[0]).toTuple()))
-        stages.append((index, result, before, []))
+        if op["action"] != "paint":
+            stages.append((index, result, before, []))
         if not cut:
             shapes[index] = shape
             if progress and tools is not None and op.get("follow"):
@@ -1413,7 +1423,7 @@ def build(design, selection=None, tolerant=False, progress=None, tools=None):
             if index in done:
                 continue
             shape = None
-            if result is not None and index != selection and not op.get("follow") and index not in alone and index not in stuck:
+            if result is not None and index != selection and op["action"] != "paint" and not op.get("follow") and index not in alone and index not in stuck:
                 if progress:
                     progress.write(".now", [index])
                 try:
@@ -1443,7 +1453,7 @@ def build(design, selection=None, tolerant=False, progress=None, tools=None):
         if not tolerant:
             raise ValueError("This part has disconnected pieces. Overlap its features, or use a plate layout for separate parts.")
         recall_shapes()
-        main, loose = loose_pieces(result, shapes)
+        main, loose = loose_pieces(result, {index: shape for index, shape in shapes.items() if operations[index]["action"] != "paint"})
         fixable = {}
         for index, gap, toward, _, solid in loose:
             if index is None or gap > 1.0 or index in shifts:
@@ -1485,7 +1495,7 @@ def build(design, selection=None, tolerant=False, progress=None, tools=None):
         failures.append({"index": index, "label": operations[index]["label"] if index is not None else "The surface", "code": "gaps",
                          "error": f'{name(index) if index is not None else "One of the features"} leaves gaps in the surface of the print file. Build that feature another way: use simpler shapes, larger radii, or overlap it with the body by at least 0.5 mm instead of letting surfaces only touch.'})
     if selected is not None:
-        if design["operations"][selection]["action"] == "add":
+        if design["operations"][selection]["action"] != "cut":
             selected = selected.intersect(result)
         result = selected
     if not result or result.Volume() <= 0:
@@ -1749,7 +1759,7 @@ def finish_parts(design, output, selection, tolerant, kept):
     for (part, color, _), mesh in zip(pieces, fine):
         if tolerant and open_edges(mesh):
             owner = next((index for index in range(len(design["operations"]) - 1, -1, -1) if design["operations"][index].get("part", 1) == part["number"]
-                          and design["operations"][index]["action"] == "add" and design["operations"][index].get("color", design["parts"][part["number"] - 1]["color"]) == color), None)
+                          and design["operations"][index]["action"] != "cut" and design["operations"][index].get("color", design["parts"][part["number"] - 1]["color"]) == color), None)
             label = design["operations"][owner]["label"] if owner is not None else part["name"]
             if not any(fault["code"] in ("gaps", "color") for fault in failures):
                 failures.append({"index": owner, "label": label, "code": "color", "error": f'“{label}” leaves gaps in the surface where its color meets the rest of the part. Build it from simpler shapes, or overlap it with the body by at least 0.5 mm.'})
