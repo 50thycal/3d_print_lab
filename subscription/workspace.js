@@ -3,6 +3,7 @@ import { readDimensionChecks, readPlanComponents, readChatReply, readModelId, re
 import { addUsage, describeOutcome, findProblems, newLoop, progressLabel, recordAttempt, repairIssues, loopLimits } from '../src/build-loop.js';
 import { buildCadPreview } from '../src/cad-preview.js';
 import { compactChat, readVersionDesign, saveVersion } from './version-store.js';
+import { markRequirements } from '../src/marks.js';
 import { userMessage } from '../src/chat-message.js';
 import { chatFolder } from '../src/folders.js';
 import { readModelColor } from '../src/model-color.js';
@@ -57,6 +58,7 @@ export async function startBuild(store, enqueue, body, legacyStore) {
   const planner = body.planning ? readDesignInput({
     ...input, model: body.planning.model, effort: body.planning.effort, stage: 'plan',
   }) : null;
+  if (input.marks) input.requirements = readRequirements(markRequirements(input.marks));
   const planning = planner && { model: planner.model, effort: planner.effort };
   const path = jobPath(id);
   const existing = await store.read(path);
@@ -221,8 +223,8 @@ async function finishBuild(store, id, record, attempt, { reply, candidate, issue
 
 /** Hand over the best model this job has made, and say plainly what is still wrong with it. */
 async function deliver(store, id, record, { stop, attempt, model, photoReceipt = record.data.photoReceipt } = {}) {
-  const { best, loop, usage, summary } = record.data;
-  const outcome = describeOutcome({ reply: summary ?? best.reply.reply, problems: best.problems, loop, review: best.review, adjusted: best.adjusted, stop, usage, picture: best.pictured && best.candidate.asset });
+  const { best, loop, usage, summary, added } = record.data;
+  const outcome = describeOutcome({ reply: summary ?? best.reply.reply, problems: best.problems, loop, review: best.review, unasked: best.unasked, added, adjusted: best.adjusted, stop, usage, picture: best.pictured && best.candidate.asset });
   return finishBuild(store, id, record, attempt, {
     reply: { ...best.reply, reply: outcome.text, choices: best.problems.length ? ['Keep working on what is missing', 'Leave those details out'] : best.reply.choices },
     // The picture check runs on the planning model. The label names the one that built the shape.
@@ -357,7 +359,7 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
     return next('build', {
       components: readPlanComponents(planned.payload.components), planningModel: readModelId(planned.payload.model ?? model),
       checks: readDimensionChecks(planned.payload.checks), usage: usageAfter(planned),
-      input: { ...job.input, ...(plan && { plan }), requirements: readRequirements(planned.payload.requirements) },
+      input: { ...job.input, ...(plan && { plan }), requirements: readRequirements([...markRequirements(job.input.marks), ...(planned.payload.requirements ?? [])]) },
     });
   }
 
@@ -434,10 +436,15 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
     if (result === null) return keepWaiting();
     // The solid is already complete. A picture check that cannot run is not a reason to withhold it.
     if (result?.status !== 200) return conclude({ usage: result && usageAfter(result) }, result?.payload?.code === 'usage_limit' ? 'limit' : undefined);
-    const review = result.payload.review ?? [];
+    // What the photo shows and nobody listed is either asked for and built, or offered to the user.
+    // Only the first check adds to the list, so later attempts are held to the same measure.
+    const unlisted = result.payload.unlisted ?? [];
+    const wanted = loop.reviews ? [] : unlisted.filter(item => item.wanted);
+    const review = [...(result.payload.review ?? []), ...wanted.map(({ detail, where }) => ({ requirement: detail, status: 'missing', evidence: 'It is in your photo and not in the model.', fix: where && `Position: ${where}` }))];
     const problems = findProblems({ review, rejected: job.rejected });
-    const reviewed = { ...job.best, review, problems };
-    const state = { usage: usageAfter(result), loop: { ...loop, reviews: loop.reviews + 1 } };
+    const reviewed = { ...job.best, review, problems, unasked: unlisted.filter(item => !wanted.includes(item)) };
+    const requirements = readRequirements([...(job.input.requirements ?? []), ...wanted.map(item => item.detail)]);
+    const state = { usage: usageAfter(result), loop: { ...loop, reviews: loop.reviews + 1 }, ...(wanted.length && { added: wanted.length }) };
     if (!problems.length) return conclude({ ...state, best: reviewed });
     // Compare reviewed models with each other. The first review sets the mark to beat.
     const earlier = job.reviewed;
@@ -454,7 +461,7 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
     const nextLoop = { ...state.loop, tries, round, sinceBest: 0, bestScore: undefined };
     return next('repair', {
       ...state, ...(isImported(job.best.attempted) && { current: job.best.candidate.asset }), reviewed: leading, best: leading.best, loop: nextLoop, label: progressLabel(problems, round),
-      input: { ...job.input, escalate: stay > 0, repair: { candidate: job.best.attempted, issues: repairIssues(problems, nextLoop), checks: job.checks ?? [] } },
+      input: { ...job.input, requirements, escalate: stay > 0, repair: { candidate: job.best.attempted, issues: repairIssues(problems, nextLoop), checks: job.checks ?? [] } },
     });
   }
 

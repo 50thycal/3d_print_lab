@@ -30,6 +30,7 @@ STL and 3MF are nearly everything on the model sites, then OBJ and STEP. The fir
 
 - Three requests worked out by a stand-in for the AI on real files (Voron display plate, 3MF gear heart, Benchy). Two first tries missed: one had read the picture from below upside down, one had set a word too low. Both got an error with measurements that was enough to fix them, and the instructions now explain the picture from below.
 - The checker's large picture showed the side with the most detail, not the side that changed, so new lettering under the plate was not in any picture. The changed side is now the large one, and carved lettering that follows a surface is blue too. A badly removed chimney that all the numbers passed is now plain to see.
+- Marking a spot works on uploaded files too. The app names the nearest feature only when it was added in PrintLab and has not been moved since, because the file itself has no named features. The spot, its measurements and the ruled picture share the same coordinates.
 
 ## Limits
 

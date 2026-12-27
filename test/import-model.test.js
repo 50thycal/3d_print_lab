@@ -5,6 +5,8 @@ import { handleSubscription } from '../subscription/access.js';
 import { processBuild, startBuild } from '../subscription/workspace.js';
 import { applyCadPatch } from '../src/cad-spec.js';
 import { designPrompt, turnInstructions, turnSchema, validateDesign } from '../src/spec.js';
+import { readDesignInput } from '../src/design-input.js';
+import { featuresNear } from '../src/marks.js';
 import { checkFile, importDesign, introduce, partChoices, scaleChoices, uploadModel } from '../src/model-upload.js';
 
 const at = (x, y, z) => ({ x, y, z });
@@ -43,6 +45,19 @@ test('the AI is told about the file only when there is one', () => {
   assert.doesNotMatch(JSON.stringify(turnSchema(plain)), /stretch/);
   const prompt = JSON.parse(designPrompt({ ...build, guide: { picture: '', facts: ['Flat face at z 20.'] } }));
   assert.deepEqual(prompt.measuredModel, ['Flat face at z 20.']);
+});
+
+test('a marked spot on an uploaded file is passed on, and only features that are still in place are named', () => {
+  const later = { ...tab, label: 'Later tab' };
+  const design = validateDesign({ ...file(), operations: [...file().operations, tab, { kind: 'turn', label: 'Turned', rotation: at(90, 0, 0) }, later] });
+  assert.deepEqual(featuresNear(design, at(30, 0, 2)).map(({ label }) => label), ['Later tab']);
+  assert.deepEqual(featuresNear(file(), at(30, 0, 2)), []);
+  const guide = { picture: 'data:image/png;base64,aaaa', facts: ['Flat face at z 20.'] };
+  const input = readDesignInput({ description: 'Change it', previous: file(), advanced: true, stage: 'build', guide, marks: [{ note: 'Close this hole', at: at(10, 5, 20), facing: '+z' }] });
+  const prompt = JSON.parse(designPrompt(input));
+  assert.equal(prompt.markedSpots.spots[0].note, 'Close this hole');
+  assert.deepEqual(prompt.measuredModel, guide.facts);
+  assert.match(turnInstructions(input), /photo numbers count only those/);
 });
 
 test('units and parts are only asked about when the file leaves them open', () => {

@@ -4,6 +4,7 @@ import { axes, bracket, bracketDescription, checkPhotoScale, maxPhotoPayload, ma
 import { buildModel, encodeSTL } from './geometry.js';
 import { buildCadPreview, decodeFile, readCadMesh } from './cad-preview.js';
 import { runDesignTurn } from './design-turn.js';
+import { createMarking } from './marking.js';
 import { createViewer } from './viewer.js';
 import { subscriptionUI } from './subscription.js';
 import { addVersion, chatTitle, exportWorkspace, importWorkspace, loadWorkspace, newChat, prepareWorkspaceBackup, saveWorkspace } from './chat-history.js';
@@ -12,7 +13,7 @@ import { userMessage } from './chat-message.js';
 import { defaultModelColor, readModelColor } from './model-color.js';
 import { chatFolder, folderName, foldersFrom } from './folders.js';
 import { cloudWorkspace, modelFile } from './cloud-workspace.js';
-import { describeImportStep, isImported } from './import-spec.js';
+import { describeImportStep, isImported, placedOperations } from './import-spec.js';
 import { checkFile, importDesign, introduce, partChoices, scaleChoices, uploadModel } from './model-upload.js';
 
 const $ = id => document.getElementById(id);
@@ -21,6 +22,7 @@ const measurement = $('measurement');
 const formStatus = $('form-status');
 const viewerMessage = $('viewer-message');
 let viewer;
+let marking = null;
 let model;
 let mode = 'sample';
 let photos = [];
@@ -204,7 +206,15 @@ function checkDetails(check) {
     link.append(image);
     details.append(summary, link);
   } else details.append(summary);
-  details.append(list, ...notes.map(note => {
+  if (check.unasked?.length) {
+    const heading = document.createElement('p');
+    heading.textContent = 'In your photo, but not in the model:';
+    const extra = document.createElement('ul');
+    extra.append(...check.unasked.map(({ detail }) => Object.assign(document.createElement('li'), { textContent: detail })));
+    extra.className = 'check-unasked';
+    details.append(list, heading, extra);
+  } else details.append(list);
+  details.append(...notes.map(note => {
     const line = document.createElement('p');
     line.textContent = note;
     return line;
@@ -321,6 +331,13 @@ $('keep-going').addEventListener('click', () => {
   $('design-form').requestSubmit();
 });
 
+$('add-unasked').addEventListener('click', () => {
+  const extra = conversation.at(-1)?.check?.unasked ?? [];
+  if (!extra.length || busy || chat?.pending) return;
+  description.value = ('Add these details from my photo:\n' + extra.map(({ detail, where }) => `- ${detail}${where ? ` (${where})` : ''}`).join('\n')).slice(0, description.maxLength);
+  $('design-form').requestSubmit();
+});
+
 $('copy-conversation').addEventListener('click', event => {
   const transcript = conversation.map(turn => (turn.role === 'user' ? 'You' : 'PrintLab') + ':\n' + turnText(turn)).join('\n\n');
   void copyText(transcript, event.currentTarget, 'Copy chat');
@@ -399,6 +416,7 @@ function refreshControls() {
   const exportNote = model?.design.concept ? 'Concept preview. Build with Prototype mode off to enable model downloads.'
     : model?.design.needsReview && !$('confirm-dimensions').checked ? 'Confirm the dimensions below to enable downloads.' : '';
   status($('model-export-note'), exportNote);
+  marking?.draw();
 }
 
 let highlightTurn = 0;
@@ -454,7 +472,12 @@ function renderFeatures() {
     jump.className = 'link-button';
     jump.textContent = 'View in 3D preview';
     jump.addEventListener('click', () => $('viewport').scrollIntoView({ block: 'center' }));
-    item.append(jump);
+    const change = document.createElement('button');
+    change.type = 'button';
+    change.className = 'link-button feature-change';
+    change.textContent = 'Change this';
+    change.addEventListener('click', () => marking.feature(feature));
+    item.append(jump, ...(isImported(model.design) && !placedOperations(model.design).includes(feature) ? [] : [change]));
     if (advanced) {
       const kind = document.createElement('p');
       kind.textContent = isImported(model.design) && describeImportStep(feature) ? describeImportStep(feature)
@@ -784,7 +807,7 @@ async function acceptCloudChat(next) {
       const followReply = Boolean(chat.pending && thread.clientHeight &&
         thread.scrollHeight - thread.scrollTop - thread.clientHeight < 40);
       const keepViewing = (model || loading) && chat.selected >= 0 && next.versions.length > chat.versions.length &&
-        (comparison || chat.selected < chat.versions.length - 1);
+        (comparison || chat.selected < chat.versions.length - 1 && next.versions.at(-1).parent !== chat.selected);
       if (keepViewing) next.selected = chat.selected;
       const reload = !keepViewing && next.versions[next.selected] &&
         !(next.selected === chat.selected && sameModel(next.versions[next.selected], chat.versions[chat.selected]));
@@ -828,6 +851,9 @@ function showKeepGoing() {
   const atEnd = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 40;
   if (shown && button.hidden && atEnd) requestAnimationFrame(() => { thread.scrollTop = thread.scrollHeight; });
   button.hidden = !shown;
+  const extra = last?.role === 'assistant' && Number.isInteger(last.version) ? last.check?.unasked?.length ?? 0 : 0;
+  $('add-unasked').hidden = !extra || Boolean(chat?.pending || submitting || busy);
+  $('add-unasked').textContent = `Add ${extra} more ${extra === 1 ? 'detail' : 'details'} from the photo`;
 }
 
 function pendingSummary({ phase, label, round }) {
@@ -1275,7 +1301,7 @@ function clearPhoto() {
 
 function currentInput() {
   return {
-    description: description.value.trim(), measurement: measurement.value.trim(), images: [...photos],
+    description: description.value.trim(), measurement: measurement.value.trim(), ...(marking?.request(photos) ?? { images: [...photos], marks: [] }),
     photoGridMm: photos.length && $('photo-on-grid').checked
       ? Math.round($('grid-size').valueAsNumber * { mm: 1, cm: 10, in: 25.4 }[$('grid-unit').value] * 100000) / 100000
       : null,
@@ -1484,6 +1510,7 @@ function submitDesign(stage) {
     return;
   }
   input.prototype = $('prototype-mode').checked;
+  if (input.marks.length && !input.description) input.description = 'Make the changes I marked on the model.';
   if (!input.description && !input.measurement && !input.images.length) {
     status(formStatus, 'Write a message or add measurements or a reference photo.', true);
     return;
@@ -1509,6 +1536,7 @@ function submitDesign(stage) {
       const id = crypto.randomUUID();
       const job = { id, chatId: chat.id, turn: userMessage(input, id) };
       submitting = job;
+      marking.sent();
       description.value = '';
       refreshControls();
       renderConversation({ latest: true });
@@ -1543,6 +1571,7 @@ function submitDesign(stage) {
     const sentDraft = description.value;
     persist();
     submitting = { chatId: chat.id };
+    marking.sent();
     description.value = '';
     conversation = [...earlier, turn];
     refreshControls();
@@ -1960,6 +1989,12 @@ try {
 } catch {
   status(viewerMessage, '3D preview requires WebGL. You can still inspect dimensions and download the model.');
 }
+marking = createMarking({
+  viewer, status, state: () => ({ chat, model, mode, busy, submitting }),
+  send: () => { goTo('chat'); submitDesign('build'); },
+  photoSlots: () => maxReferencePhotos - photos.length,
+  preparePhoto: file => resizePhoto(file, Math.floor(maxPhotoPayload / maxReferencePhotos)),
+});
 try { workspace = loadWorkspace(localStorage); }
 catch { /* Storage may be unavailable in this browser. */ }
 openChat(workspace.chats.find(item => item.id === workspace.active) ?? newChat());

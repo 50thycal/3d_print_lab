@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { designPrompt, finishChatTurn, turnSchema, readReview, readRequirements, readPlanComponents, readDimensionChecks, readModelId, referencePhotos, turnInstructions } from './spec.mjs';
+import { designPrompt, finishChatTurn, turnSchema, readReview, readUnlisted, readRequirements, readPlanComponents, readDimensionChecks, readModelId, referencePhotos, turnInstructions } from './spec.mjs';
 
 const settings = {
   'features.shell_tool': false, 'features.shell_snapshot': false,
@@ -243,7 +243,7 @@ export class Codex {
         }
         return [200, { plan: raw.plan.trim().slice(0, 2000), components: readPlanComponents(raw.components), checks: readDimensionChecks(raw.checks), requirements: readRequirements(raw.requirements), model, usage }];
       }
-      if (review) return [200, { review: readReview(raw), model, usage }];
+      if (review) return [200, { review: readReview(raw), unlisted: readUnlisted(raw), model, usage }];
       try { return [200, { ...finishChatTurn(raw, input, { salvage: true }), model, usage }]; }
       catch (error) {
         return [422, { error: String(error.message).slice(0, 300), model, code: 'invalid_design_output', usage }];

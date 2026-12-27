@@ -65,7 +65,8 @@ export function readGuide(value) {
 }
 
 export const importInstructions = `This model starts from a 3D file the user uploaded. Operation 1, kind import, is that file. You cannot see how it was made, and you must not redraw, replace or remove it. Change it with further operations, and leave everything the user did not mention exactly as it is.
-measuredModel lists what was measured on the model as it is now: its size, its flat faces, its round holes and posts, and a coarse map of its surface. The first image is that same model from the top, front and right side, then the bottom, the back and one corner. The rulers and dotted lines show the design's own coordinates in millimetres. Read positions from the measurements first, and from the rulers for anything not listed. Note that the view from the back has X running the other way, and that the view from the bottom has -Y at its top edge.
+measuredModel lists what was measured on the model as it is now: its size, its flat faces, its round holes and posts, and a coarse map of its surface. The first image is that same model from the top, front and right side, then the bottom, the back and one corner. The rulers and dotted lines show the design's own coordinates in millimetres. Read positions from the measurements first, and from the rulers for anything not listed. Note that the view from the back has X running the other way, and that the view from the bottom has -Y at its top edge. This picture is not one of the user's photos: any photos come after it, and photo numbers count only those.
+When markedSpots is given, each spot is on the surface of the model as it is now, in the same coordinates as measuredModel. Match it to the measured face, hole or edge there before you change anything.
 Name in the plan which measured face, hole or edge each change refers to. "Front" is the side facing -Y and "right" is +X, unless the picture clearly shows that the object faces another way.
 To change part of the shape:
 - Add material with any add operation. Sink it at least 0.6 mm into the model, more on a sloped or curved surface.
@@ -84,7 +85,7 @@ If the user asks for something this cannot do well, such as changing the pose of
 
 export const importPlanNote = 'In requirements, add one statement that everything else in the uploaded model is unchanged.';
 
-export const importReviewNote = `This model was made from a 3D file the user uploaded. In the first image, surfaces that are new in this version are blue and everything else is green. The second image is the model before this change, with rulers. builtModel.change was measured: it says how much material was added and removed, and exactly where. Use it to check that each change is in the right place and has the right size, and that nothing else changed. If material was added or removed somewhere the user did not ask about, or a cut damaged a neighbouring feature, the statement that the rest is unchanged is wrong, so say where. Do not fail an item over the style or quality of the uploaded file itself.`;
+export const importReviewNote = `This model was made from a 3D file the user uploaded. In the first image, surfaces that are new in this version are blue and everything else is green. The second image is the model before this change, with rulers. It is not one of the user's photos. builtModel.change was measured: it says how much material was added and removed, and exactly where. Use it to check that each change is in the right place and has the right size, and that nothing else changed. If material was added or removed somewhere the user did not ask about, or a cut damaged a neighbouring feature, the statement that the rest is unchanged is wrong, so say where. Do not fail an item over the style or quality of the uploaded file itself.`;
 
 const size = value => String(Number(value.toFixed(2)));
 /** One line for the list of features. */
@@ -101,4 +102,10 @@ export function describeImportStep(operation) {
   if (kind === 'split') return `Whole model · split across ${direction}`;
   if (kind === 'stretch') return `Whole model · ${size(Math.abs(amount))} mm ${amount > 0 ? 'longer' : 'shorter'} along ${direction}`;
   return null;
+}
+
+/** The operations whose own coordinates still say where they are on the finished model. */
+export function placedOperations(design) {
+  const operations = design?.operations ?? design?.features ?? [];
+  return isImported(design) ? operations.slice(Math.max(...operations.map(({ kind }, index) => kind === 'import' || wholeKinds.includes(kind) ? index : 0)) + 1) : operations;
 }

@@ -15,10 +15,11 @@ function sources() {
     readFile(join(process.cwd(), 'src/design-input.js'), 'utf8'),
     readFile(join(process.cwd(), 'src/cad-spec.js'), 'utf8'),
     readFile(join(process.cwd(), 'src/import-spec.js'), 'utf8'),
+    readFile(join(process.cwd(), 'src/marks.js'), 'utf8'),
   ]).then(([worker, codex, ...shared]) => {
     // The worker runs these as modules without a package file, so they need their other extension.
-    const [spec, input, cad, imported] = shared.map(source => source.replace(/from '\.\/([\w-]+)\.js'/g, "from './$1.mjs'"));
-    return { 'worker.mjs': worker, 'codex.mjs': codex, 'spec.mjs': spec, 'cad-spec.mjs': cad, 'import-spec.mjs': imported, 'design-input.mjs': input };
+    const [spec, input, cad, imported, marks] = shared.map(source => source.replace(/from '\.\/([\w-]+)\.js'/g, "from './$1.mjs'"));
+    return { 'worker.mjs': worker, 'codex.mjs': codex, 'spec.mjs': spec, 'cad-spec.mjs': cad, 'import-spec.mjs': imported, 'design-input.mjs': input, 'marks.mjs': marks };
   });
   return sourceFiles;
 }

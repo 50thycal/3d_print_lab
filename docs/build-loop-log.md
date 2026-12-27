@@ -124,9 +124,28 @@ A real request for a full game board, 178 x 248 mm with 85 operations and 29 pie
 - A model may now carry 400 characters of lettering instead of 120.
 - The new `manyparts` shape has 73 operations and one misplaced number. Only that number may be reported.
 
+## Saying what should change
+
+A finished board looked right at first glance but missed details from the reference photo, and nothing said so. Three causes:
+
+- The planner could list at most 16 things to check, and the board has more than 40 details.
+- The picture check only went through that list. It never compared the whole photo with the model.
+- A symbol the builder simplified was only mentioned in the assumptions.
+
+What changed:
+
+- **Mark a change** in Preview. Tap a spot or drag a box, say what should change, add a close-up if it helps. Up to eight marks go out together. Each one carries its position in the design's own coordinates, the features around it and its photo, and each one is checked on the finished model by name.
+- Every entry under Edit features has the same thing as **Change this**, for screens without the 3D view.
+- The list can hold 40 things now, and the planner goes over each photo area by area.
+- The picture check looks over the photos once more for anything the list left out. If the request asked for it, it is built in the same run. If not, the reply offers it with one button.
+- Checked once on the real servers: four marks and one photo with close-ups on the 85-operation board. All four came out in two rounds and eight minutes. The last look at the photo found seven more details, built six and offered one.
+- That run also showed two faults. The slots for loose pieces were narrower than in the photo, and a change from a later version came back although an earlier one was open. A note can now carry the size of the piece that has to fit, and the builder starts from the version that is open.
+- A second run gave those sizes. All 13 slots were enlarged, two rounds, seven minutes. To make room it moved several numbers from the track to beside it, which the photo does not show.
+- `PRINTLAB_SCENE=marks node lab/phone.mjs` walks through it at phone size.
+
 ## Where it stands
 
-Real builds on the ChatGPT plan: 9 started, 9 finished as one solid model (or the separate pieces asked for), 7 in one round and 2 in two rounds.
+Real builds on the ChatGPT plan: 11 started, 11 finished as one solid model (or the separate pieces asked for), 7 in one round and 4 in two rounds.
 
 Not proven:
 
