@@ -114,6 +114,7 @@ export async function handleWorkspace(request, response, {
     response.setHeader('Cache-Control', 'private, no-store');
     console.warn(JSON.stringify({ event: 'printlab.workspace.failed', action: request.body?.action, kind: error?.name, code: error?.code, resource: request.url?.includes('version=') ? 'version' : request.url?.includes('asset=') ? 'asset' : undefined }));
     if (request.method === 'GET' && error?.code === 'missing_version') return json(404, { error: error.message });
+    if (error?.code === 'no_room_for_tower') return json(409, { error: error.message });
     const known = /^(This chat |Invalid build ID|Add a description|Choose |Grid spacing|The existing design)/.test(error?.message);
     return json(known ? 409 : 503, { error: known ? error.message : 'PrintLab could not save or load the cloud workspace. Please retry.' });
   }

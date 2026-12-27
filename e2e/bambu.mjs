@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import { bambuFile, printer, readPartsFile, readTriangles, singlePart } from '../src/bambu-file.js';
 import { validateCadDesign } from '../src/cad-spec.js';
 import { readPalette } from '../src/parts.js';
+import { placeTowers, towerSize } from '../src/plate-room.js';
 
 const run = promisify(execFile);
 
@@ -33,7 +34,48 @@ const out = resolve(process.argv[2] ?? '/tmp/printlab-bambu');
 const shapes = JSON.parse(await readFile(new URL('shapes.json', import.meta.url)));
 const script = new URL('../subscription/build-cad.py', import.meta.url).pathname;
 // gear stands for every model from before parts and colors existed.
-const names = ['color-sign', 'color-tag', 'color-box-and-lid', 'color-peg', 'color-wrapped', 'color-underside', 'parts-on-plates', 'gear'];
+const names = ['color-sign', 'color-tag', 'color-box-and-lid', 'color-peg', 'color-wrapped', 'color-underside', 'color-board', 'color-board-wide', 'parts-on-plates', 'gear'];
+
+/** The tower as it is really printed must stand where the app left room, clear of every part. */
+async function checkTower(name, folder, parts) {
+  const measured = [];
+  for (const [index, { tower, move, crowded }] of placeTowers(parts.map(part => ({ ...part, colors: part.regions.map(region => region.color) }))).entries()) {
+    const mates = parts.filter(part => part.plate === index);
+    const filaments = new Set(mates.flatMap(part => part.regions.map(region => region.color))).size;
+    const { stdout: code } = await run('unzip', ['-p', join(folder, 'sliced.3mf'), `Metadata/plate_${index + 1}.gcode`], { maxBuffer: 1e9 });
+    const low = [Infinity, Infinity];
+    const high = [-Infinity, -Infinity];
+    const { side, brim } = towerSize(Math.max(2, filaments), Math.max(...mates.map(part => part.size[2])));
+    const away = [];
+    let [inside, at] = [false, [0, 0]];
+    const lines = code.split('\n');
+    for (const [number, line] of lines.entries()) {
+      if (line.startsWith('; FEATURE:')) inside = line.includes('Prime tower');
+      const step = /^G[123] /.test(line) && [/ X(-?[\d.]+)/, / Y(-?[\d.]+)/].map(axis => line.match(axis)?.[1]);
+      if (!step) continue;
+      const next = step.map((value, axis) => value === undefined ? at[axis] : Number(value));
+      // Filament that comes out without a move only fills the nozzle again, over the next part.
+      if (inside && step.some(Boolean) && / E\d*\.?\d*[1-9]/.test(line)) {
+        for (const point of [at, next]) point.forEach((value, axis) => { low[axis] = Math.min(low[axis], value); high[axis] = Math.max(high[axis], value); });
+        if (next.some((value, axis) => Math.abs(value - [tower?.x, tower?.y][axis] - side / 2) > side / 2 + brim + 1)) away.push(lines.slice(Math.max(0, number - 8), number + 2).join(' | '));
+      }
+      at = next;
+    }
+    assert(!crowded, name + ' has no room for the tower');
+    if (filaments < 2) { assert.equal(low[0], Infinity, name + ' has a tower it does not need'); continue; }
+    measured.push(`plate ${index + 1}: x ${low[0].toFixed(1)} to ${high[0].toFixed(1)}, y ${low[1].toFixed(1)} to ${high[1].toFixed(1)}, expected ${[tower.x, tower.x + side, tower.y, tower.y + side].map(value => value.toFixed(1))} and a rim of ${brim.toFixed(1)}`);
+    assert(low[0] < Infinity, name + ' has no tower');
+    for (const axis of [0, 1]) {
+      const start = [tower.x, tower.y][axis] - brim;
+      assert(low[axis] > start - 1 && high[axis] < start + side + 2 * brim + 1, `${name}: the tower is not where the app left room. ${measured.at(-1)}. ${away.length} moves away from it: ${away.slice(0, 2).join(' || ')}`);
+    }
+    for (const part of mates) {
+      const apart = [0, 1].some(axis => { const middle = part.bed[axis] + move[axis]; return high[axis] < middle - part.size[axis] / 2 || low[axis] > middle + part.size[axis] / 2; });
+      assert(apart, `${name}: the tower stands on ${part.name}. ${measured.at(-1)}`);
+    }
+  }
+  return measured.join('; ');
+}
 
 async function check(name) {
   const folder = join(out, name);
@@ -61,7 +103,8 @@ async function check(name) {
   assert.deepEqual([...used.keys()].sort(), wanted.sort(), name + ' is sliced in other colors');
   assert([...used.values()].every(grams => grams > 0));
   assert.match(info, /printer_model_id" value="\w+/, name + ' has no printer');
-  console.log('PASS:', name, JSON.stringify(Object.fromEntries(used)), [...info.matchAll(/key="(printer_model_id|nozzle_diameters|prediction|weight)" value="([^"]*)"/g)].map(match => match[1] + '=' + match[2]).join(' '));
+  const tower = await checkTower(name, folder, parts);
+  console.log('PASS:', name, tower && 'Tower on ' + tower, JSON.stringify(Object.fromEntries(used)), [...info.matchAll(/key="(printer_model_id|nozzle_diameters|prediction|weight)" value="([^"]*)"/g)].map(match => match[1] + '=' + match[2]).join(' '));
 }
 
 if (process.env.BAMBU_RESOURCES) await finishPresets(process.env.BAMBU_RESOURCES);

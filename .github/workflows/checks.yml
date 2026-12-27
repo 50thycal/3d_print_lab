@@ -23,6 +23,7 @@ jobs:
       - run: 'pip install --only-binary :all: cadquery==2.7.0'
       - run: npm test
       - run: node e2e/shapes.mjs
+      - run: node e2e/plate-room.mjs
   browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 25

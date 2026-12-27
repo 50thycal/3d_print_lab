@@ -4,6 +4,7 @@ import { inflateRawSync } from 'node:zlib';
 import { bambuFile, readPartsFile, readTriangles, singlePart, weld } from '../src/bambu-file.js';
 import { applyCadPatch, validateCadDesign } from '../src/cad-spec.js';
 import { colorOf, readPalette, shapeOnly, writePalette } from '../src/parts.js';
+import { placeTowers, towerSize } from '../src/plate-room.js';
 
 const at = (x, y, z) => ({ x, y, z });
 const box = (label, extra = {}) => ({ kind: 'box', action: 'add', label, optional: false, position: at(0, 0, 5), rotation: at(0, 0, 0), size: at(20, 20, 10), cornerRadius: 0, ...extra });
@@ -141,4 +142,15 @@ test('painting needs a color to paint with, and a part to paint on', () => {
   assert.deepEqual([design.operations[1].action, design.operations[1].color], ['paint', 2]);
   assert.throws(() => validateCadDesign({ ...plain, operations: [box('Body'), box('Badge', { action: 'paint' })] }), /list of colors/);
   assert.throws(() => validateCadDesign({ ...colored, operations: [box('Badge', { action: 'paint', part: 1, color: 2 })] }));
+});
+
+test('the tower of a multi-color print never stands on the model', async () => {
+  const board = { size: [175.3, 244.2, 8], plate: 0, bed: [128, 128], colors: [1, 2, 3, 4] };
+  const [{ tower, move }] = placeTowers([board]);
+  assert(tower.x + towerSize(4, 8).side < 128 + move[0] - board.size[0] / 2, 'It stands beside the board, which moves over');
+  assert(128 + move[0] + board.size[0] / 2 < 256);
+  assert.equal(placeTowers([{ ...board, colors: [1] }])[0].crowded, false, 'One color needs no tower');
+  assert.equal(placeTowers([{ ...board, size: [230, 230, 8] }])[0].crowded, true);
+  const piece = color => ({ color, positions: box3(230, 230, 5) });
+  await assert.rejects(bambuFile({ name: 'Big', colors: [white, red], parts: [{ name: 'Big', plate: 0, bed: [128, 128], regions: [piece(1), piece(2)] }] }), /60 mm of free bed/);
 });

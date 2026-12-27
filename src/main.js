@@ -13,6 +13,7 @@ import { addVersion, chatTitle, exportWorkspace, importWorkspace, loadWorkspace,
 import { userMessage } from './chat-message.js';
 import { defaultModelColor, readModelColor } from './model-color.js';
 import { bambuFile, printer, singlePart } from './bambu-file.js';
+import { crowdedNote, placeTowers } from './plate-room.js';
 import { isColored, writePalette } from './parts.js';
 import { chatFolder, folderName, foldersFrom } from './folders.js';
 import { cloudWorkspace, modelFile } from './cloud-workspace.js';
@@ -411,7 +412,8 @@ function refreshControls() {
   $('undo').disabled = busy || (chat?.versions[chat.selected]?.parent ?? -1) < 0;
   for (const id of ['turn-over', 'reset-view']) $(id).disabled = !model || !viewer;
   const mayExport = !busy && model && !model.design.concept && (!model.design.needsReview || $('confirm-dimensions').checked);
-  $('export-3mf').disabled = !mayExport || Boolean(model?.previewUnavailable && !model?.asset);
+  const crowded = Boolean(model) && noRoomForTower(model);
+  $('export-3mf').disabled = !mayExport || crowded || Boolean(model?.previewUnavailable && !model?.asset);
   for (const field of document.querySelectorAll('#color-list input')) field.disabled = busy || pending;
   $('export-stl').disabled = !mayExport || Boolean(model?.previewUnavailable && !model?.asset);
   $('export-step').disabled = !mayExport;
@@ -422,7 +424,7 @@ function refreshControls() {
   $('export-step').hidden = !model?.step && !model?.asset || model.exact === false;
   const exportNote = model?.design.concept ? 'Concept preview. Build with Prototype mode off to enable model downloads.'
     : model?.design.needsReview && !$('confirm-dimensions').checked ? 'Confirm the dimensions below to enable downloads.'
-      : model && piecesOf(model).some(tooBig) ? `${piecesOf(model).length > 1 ? 'A part' : 'This model'} is bigger than the ${printer.bed} mm bed. Ask me to split it into parts that fit.` : '';
+      : model && piecesOf(model).some(tooBig) ? `${piecesOf(model).length > 1 ? 'A part' : 'This model'} is bigger than the ${printer.bed} mm bed. Ask me to split it into parts that fit.` : crowded ? crowdedNote : '';
   status($('model-export-note'), exportNote);
   marking?.draw();
 }
@@ -695,6 +697,9 @@ function renderVersions() {
 
 const piecesOf = value => value.parts ?? [{ name: value.design.name, dimensions: value.dimensions }];
 const tooBig = ({ dimensions: [width, depth, height] }) => Math.max(width, depth) > printer.bed || height > printer.height;
+const noRoomForTower = ({ parts, regions = [] }) => Boolean(parts?.every(part => part.bed)) && placeTowers(parts.map((part, index) => ({
+  plate: part.plate, bed: part.bed, size: part.dimensions, colors: regions.filter(region => region.part === index + 1).map(region => region.color),
+}))).some(plate => plate.crowded);
 const millimeters = sizes => sizes.map(n => Number(n.toFixed(2))).join(' × ') + ' mm';
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
@@ -1980,7 +1985,7 @@ function previewParts() {
     const positions = model.positions.slice(start, start += triangles * 9).map((value, index) => value - place[index % 3]);
     return { part, color, positions };
   });
-  return model.parts.map((part, index) => ({ name: part.name, plate: part.plate, bed: part.bed ?? [printer.bed / 2, printer.bed / 2], regions: pieces.filter(piece => piece.part === index + 1) }));
+  return model.parts.map((part, index) => ({ name: part.name, size: part.dimensions, plate: part.plate, bed: part.bed ?? [printer.bed / 2, printer.bed / 2], regions: pieces.filter(piece => piece.part === index + 1) }));
 }
 
 async function download(format) {
