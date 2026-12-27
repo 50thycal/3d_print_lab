@@ -152,11 +152,22 @@
             <div id="model-dimensions">—</div>
             <p id="model-check">Waiting for geometry</p>
           </div>
-          <label class="model-color">Color <input id="model-color" type="color" value="#bedb59" aria-label="Preview color"></label>
-          <button class="button outline compact" type="button" id="export-step" hidden>Download STEP</button>
-          <button class="button download" type="button" id="export-stl" disabled>Download STL <span aria-hidden="true">↓</span></button>
+          <label class="model-color" id="model-color-field">Color <input id="model-color" type="color" value="#bedb59" aria-label="Preview color"></label>
+          <details class="other-files">
+            <summary>Other files</summary>
+            <div>
+              <button class="button outline compact" type="button" id="export-stl" disabled>Download STL</button>
+              <button class="button outline compact" type="button" id="export-step" hidden>Download STEP</button>
+            </div>
+          </details>
+          <button class="button download" type="button" id="export-3mf" disabled>Bambu Studio file <span aria-hidden="true">↓</span></button>
           <p class="status" id="model-export-note" hidden></p>
         </div>
+        <details class="pieces" id="pieces" hidden>
+          <summary><span id="piece-summary"></span><span class="swatches" id="piece-swatches" aria-hidden="true"></span></summary>
+          <ul id="color-list" class="color-list" aria-label="Colors"></ul>
+          <ul id="part-list" class="part-list" aria-label="Parts"></ul>
+        </details>
         <div class="dimension-comparison" id="dimension-report" hidden>
           <table>
             <caption>Dimension checks passed</caption>

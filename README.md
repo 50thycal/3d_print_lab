@@ -7,7 +7,7 @@ Turn a description or a reference photo into an editable 3D model for a househol
 1. Describe the part, upload a reference photo, or do both. The camera button opens the rear camera on supported phones.
 2. Supply a measured dimension and any critical hole spacing, thickness, or clearance. A photo provides shape cues, while actual measurements establish scale and fit.
 3. Use **AI settings → Connect ChatGPT** to generate and revise with your ChatGPT plan. OpenAI handles sign-in. You can also use **Import from ChatGPT** to copy a brief and paste the returned design JSON.
-4. Inspect the model, confirm any provisional dimensions, then download the STL. Import it into your slicer in millimeters, select your printer and material, and inspect the sliced layers before printing.
+4. Inspect the model, confirm any provisional dimensions, then download the **Bambu Studio file**. It opens as a project with every part and color in place. For another slicer, take the STL or STEP under **Other files**. Inspect the sliced layers before printing.
 
 Use **Design chat** to discuss what to build, answer follow-up questions, and request revisions. PrintLab saves conversations in this browser. Start fresh with **New chat**, or reopen a conversation from **Saved chats**. The most recent 24 messages and the selected geometry go to the AI with your next reply. Use **Model version** to view or export a saved version and **Color overlay** to compare it with another in the same CAD coordinates. A revision made from an earlier version is saved as a new version. Use **Edit features** to adjust dimensions, positions, or angles directly. You can undo model changes during the session or save the editable JSON. The last successful editable design is saved to this browser. The reference photo stays in the tab until generation. If you explicitly select the OpenAI API key option, the key stays in the tab and applies only to that route.
 
@@ -17,7 +17,11 @@ Use **Library → Open a 3D file** (or the ＋ button in Chat) for an STL, 3MF, 
 
 ## Scope
 
-The first version targets single, connected mechanical parts such as brackets, spacers, plates, and simple housings assembled from a small set of parametric primitives. It uses a photo as a reference for reconstructing shape. Complex organic or obscured geometry may be approximate or outside its modeling capabilities. The app checks the shape in software. A physical fit, load capacity, and printer-specific settings still need verification.
+PrintLab makes mechanical parts such as brackets, spacers, plates, and simple housings assembled from a small set of parametric primitives. It uses a photo as a reference for reconstructing shape. Complex organic or obscured geometry may be approximate or outside its modeling capabilities. The app checks the shape in software. A physical fit, load capacity, and printer-specific settings still need verification.
+
+### Parts and colors
+
+Ask for several parts, several colors on one part, or both. A line under the preview shows how many there are, and a tap on it lists each part's size and each color. Changing a color there does not rebuild the shape. See [docs/parts-and-colors.md](docs/parts-and-colors.md).
 
 ## Development
 

@@ -600,6 +600,20 @@ button, a, summary, label, select { touch-action: manipulation; }
   .viewport.loading-model .viewport-message::before, .status.is-loading::before, .check-picture.is-loading::before { animation-duration: 3s; }
 }
 
+.other-files summary { cursor: pointer; font-size: 13px; font-weight: 685; color: #33492b; padding: 8px 0; }
+.other-files > div { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 4px; }
+.pieces { border-top: 1px solid var(--line); padding: 0 19px; }
+.pieces summary { cursor: pointer; padding: 13px 0; font-size: 14px; font-weight: 680; }
+.swatches { display: inline-flex; margin-left: 10px; vertical-align: -3px; }
+.swatches i { width: 16px; height: 16px; margin-right: -4px; border: 1.5px solid var(--white); border-radius: 50%; box-shadow: 0 0 0 1px #9aa39a; }
+.color-list, .part-list { list-style: none; margin: 0; padding: 0 0 12px; }
+.color-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 4px 14px; }
+.color-list label { display: flex; align-items: center; gap: 10px; min-height: 44px; font-size: 14px; cursor: pointer; }
+.color-list input { width: 34px; height: 34px; flex: none; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: var(--white); cursor: pointer; }
+.color-list small, .part-list small { display: block; color: var(--muted); font-size: 12px; font-weight: 400; }
+.part-list li { padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; }
+.part-list .too-big small { color: #9b3a1d; }
+@media (max-width: 760px) { .pieces { padding: 0 12px; } .other-files summary { min-height: 44px; display: flex; align-items: center; } }
 .model-upload { width: 100%; margin-bottom: 16px; font: inherit; text-align: left; cursor: pointer; }
 .model-upload:disabled { opacity: .5; }
 .upload-name { margin: 10px 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }

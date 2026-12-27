@@ -11,6 +11,8 @@ import { addVersion, chatTitle, exportWorkspace, importWorkspace, loadWorkspace,
 
 import { userMessage } from './chat-message.js';
 import { defaultModelColor, readModelColor } from './model-color.js';
+import { bambuFile, printer, singlePart } from './bambu-file.js';
+import { isColored, writePalette } from './parts.js';
 import { chatFolder, folderName, foldersFrom } from './folders.js';
 import { cloudWorkspace, modelFile } from './cloud-workspace.js';
 import { describeImportStep, isImported, placedOperations } from './import-spec.js';
@@ -408,6 +410,8 @@ function refreshControls() {
   $('undo').disabled = busy || (chat?.versions[chat.selected]?.parent ?? -1) < 0;
   $('reset-view').disabled = !model || !viewer;
   const mayExport = !busy && model && !model.design.concept && (!model.design.needsReview || $('confirm-dimensions').checked);
+  $('export-3mf').disabled = !mayExport || Boolean(model?.previewUnavailable && !model?.asset);
+  for (const field of document.querySelectorAll('#color-list input')) field.disabled = busy || pending;
   $('export-stl').disabled = !mayExport || Boolean(model?.previewUnavailable && !model?.asset);
   $('export-step').disabled = !mayExport;
   $('compare-version').disabled ||= !model;
@@ -416,7 +420,8 @@ function refreshControls() {
   for (const control of document.querySelectorAll('[data-assembly-edit]')) control.disabled = busy || pending;
   $('export-step').hidden = !model?.step && !model?.asset || model.exact === false;
   const exportNote = model?.design.concept ? 'Concept preview. Build with Prototype mode off to enable model downloads.'
-    : model?.design.needsReview && !$('confirm-dimensions').checked ? 'Confirm the dimensions below to enable downloads.' : '';
+    : model?.design.needsReview && !$('confirm-dimensions').checked ? 'Confirm the dimensions below to enable downloads.'
+      : model && piecesOf(model).some(tooBig) ? `${piecesOf(model).length > 1 ? 'A part' : 'This model'} is bigger than the ${printer.bed} mm bed. Ask me to split it into parts that fit.` : '';
   status($('model-export-note'), exportNote);
   marking?.draw();
 }
@@ -432,7 +437,7 @@ async function selectFeature(feature, index) {
   const badge = $('feature-selection');
   badge.hidden = !feature;
   if (!feature) return;
-  const name = feature.label + (feature.action === 'cut' ? ' · Removed material' : '');
+  const name = feature.label + ({ cut: ' · Removed material', paint: ' · Color only' }[feature.action] ?? '');
   badge.textContent = name + ' · Highlighting…';
   const selectedModel = model;
   if (!highlightCache.has(selectedModel)) highlightCache.set(selectedModel, new Map());
@@ -440,7 +445,7 @@ async function selectFeature(feature, index) {
   try {
     if (!cache.has(index)) {
       const shape = selectedModel.design.engine === 'cadquery'
-        ? subscription.compile(selectedModel.design, index).then(result => readCadMesh(result.stl))
+        ? subscription.compile(selectedModel.design, index).then(result => ({ ...readCadMesh(result.stl), part: result.part }))
         : buildModel(selectedModel.design, wasmUrl, [], index);
       cache.set(index, shape.catch(error => { cache.delete(index); throw error; }));
     }
@@ -462,7 +467,7 @@ function renderFeatures() {
     const item = document.createElement('details');
     item.name = 'model-features';
     const summary = document.createElement('summary');
-    summary.textContent = feature.label + (feature.action === 'cut' ? ' · Cut' : '');
+    summary.textContent = feature.label + ({ cut: ' · Cut', paint: ' · Color' }[feature.action] ?? '');
     item.append(summary);
     item.addEventListener('toggle', () => {
       if (!item.isConnected) return;
@@ -687,6 +692,66 @@ function renderVersions() {
   $('undo').title = 'View the version this one was based on';
 }
 
+const piecesOf = value => value.parts ?? [{ name: value.design.name, dimensions: value.dimensions }];
+const tooBig = ({ dimensions: [width, depth, height] }) => Math.max(width, depth) > printer.bed || height > printer.height;
+const millimeters = sizes => sizes.map(n => Number(n.toFixed(2))).join(' × ') + ' mm';
+const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+
+/** The parts and colors of the model, one tap behind a single line. */
+function renderPieces() {
+  const parts = model?.parts ?? [];
+  const colors = model?.design.colors ?? [];
+  $('pieces').hidden = parts.length < 2 && !colors.length;
+  $('model-color-field').hidden = colors.length > 0;
+  if ($('pieces').hidden) return;
+  $('piece-summary').textContent = [parts.length > 1 && plural(parts.length, 'part'), colors.length && plural(colors.length, 'color')].filter(Boolean).join(' · ');
+  $('piece-swatches').replaceChildren(...colors.map(({ hex }) => Object.assign(document.createElement('i'), { style: `background:${hex}` })));
+  $('color-list').replaceChildren(...colors.map(({ name, hex }, index) => {
+    const row = document.createElement('li');
+    const label = document.createElement('label');
+    const field = Object.assign(document.createElement('input'), { type: 'color', value: hex });
+    field.setAttribute('aria-label', 'Color of ' + name);
+    field.addEventListener('input', () => viewer?.setPalette(colors.map((color, other) => other === index ? field.value : color.hex)));
+    field.addEventListener('change', () => recolor(index, field.value));
+    const users = model.design.parts.filter((_, part) => (model.regions ?? []).some(region => region.part === part + 1 && region.color === index + 1)).map(part => part.name);
+    const text = document.createElement('span');
+    text.textContent = name;
+    if (parts.length > 1 && users.length) text.append(Object.assign(document.createElement('small'), { textContent: users.join(', ') }));
+    label.append(field, text);
+    row.append(label);
+    return row;
+  }));
+  const plates = Math.max(0, ...parts.map(part => part.plate ?? 0)) + 1;
+  $('part-list').hidden = parts.length < 2;
+  $('part-list').replaceChildren(...parts.map(part => {
+    const row = document.createElement('li');
+    const name = Object.assign(document.createElement('strong'), { textContent: part.name });
+    const size = Object.assign(document.createElement('small'), { textContent: [millimeters(part.dimensions), plates > 1 && `plate ${part.plate + 1}`, tooBig(part) && 'too big for the bed'].filter(Boolean).join(' · ') });
+    row.classList.toggle('too-big', tooBig(part));
+    row.append(name, size);
+    return row;
+  }));
+}
+
+/** Another color is the same shape, so nothing is rebuilt. Trying a few in a row stays one version. */
+function recolor(index, hex) {
+  if (!model || busy || chat.pending || model.design.colors[index].hex === hex) return;
+  const design = structuredClone(model.design);
+  design.colors[index].hex = hex;
+  const current = chat.versions[chat.selected];
+  const candidate = { ...model, design: validateDesign(design) };
+  const trying = current?.recolored && chat.selected === chat.versions.length - 1 && !conversation.some(turn => turn.version === chat.selected);
+  if (trying) {
+    const { ref: _ref, name: _name, ...kept } = current;
+    chat.versions[chat.selected] = { ...kept, design: candidate.design };
+    model = candidate;
+    chat.updated = Math.max(Date.now(), chat.updated + 1);
+    showModel(true);
+  } else chat.versions[installModel(candidate)].recolored = true;
+  $('pieces').open = true;
+  persist(true, true);
+}
+
 function showModelColor(color = readModelColor(chat?.modelColor) ?? defaultModelColor) {
   if ($('model-color').value !== color) $('model-color').value = color;
   $('viewport').style.setProperty('--current-model-color', color);
@@ -694,7 +759,8 @@ function showModelColor(color = readModelColor(chat?.modelColor) ?? defaultModel
   const nearBlue = Math.hypot((rgb >> 16) - 101, ((rgb >> 8) & 255) - 216, (rgb & 255) - 255) < 105;
   const comparisonColor = nearBlue ? '#ffb36b' : '#65d8ff';
   $('viewport').style.setProperty('--comparison-color', comparisonColor);
-  viewer?.setColors(color, comparisonColor);
+  viewer?.setColors(model?.design.colors?.[0]?.hex ?? color, comparisonColor);
+  viewer?.setPalette((model?.design.colors ?? []).map(({ hex }) => hex));
 }
 
 // Without a 3D view, show the pictures taken when the model was checked.
@@ -718,7 +784,7 @@ function showModel(preserveView = false) {
     $('preview-name').hidden = Boolean(loading);
     $('model-dimensions').textContent = '—';
     $('model-check').textContent = '';
-    for (const id of ['review', 'features', 'dimension-report']) $(id).hidden = true;
+    for (const id of ['review', 'features', 'dimension-report', 'pieces']) $(id).hidden = true;
     renderVersions();
     refreshControls();
     return;
@@ -726,8 +792,9 @@ function showModel(preserveView = false) {
   const { design, dimensions, triangles } = model;
   $('preview-name').textContent = mode === 'sample' ? design.name + ' · Sample' : design.name;
   $('preview-name').hidden = $('preview-name').textContent === $('preview-project').textContent;
-  $('model-dimensions').textContent = dimensions.map(n => Number(n.toFixed(2))).join(' × ') + ' mm';
-  $('model-check').textContent = ((model.solidCount ?? 1) > 1 ? model.solidCount + ' separate solids' : 'One connected solid') + (model.previewUnavailable ? ' · Preview unavailable' : ' · ' + triangles.toLocaleString() + (model.reducedPreview ? ' triangles shown, all of them in the download' : ' triangles'));
+  const several = model.parts?.length > 1;
+  $('model-dimensions').textContent = several ? plural(model.parts.length, 'part') + ' to print' : millimeters(dimensions);
+  $('model-check').textContent = (several ? `On ${plural(Math.max(...model.parts.map(part => part.plate ?? 0)) + 1, 'plate')}` : (model.solidCount ?? 1) > 1 ? model.solidCount + ' separate solids' : 'One connected solid') + (model.previewUnavailable ? ' · Preview unavailable' : ' · ' + triangles.toLocaleString() + (model.reducedPreview ? ' triangles shown, all of them in the download' : ' triangles'));
   $('model-summary').textContent = design.summary;
   $('model-check').title = design.summary;
   $('dimension-report-note').textContent = design.engine === 'cadquery'
@@ -757,6 +824,7 @@ function showModel(preserveView = false) {
   $('features').hidden = false;
   status($('feature-status'));
   renderFeatures();
+  renderPieces();
   if (viewer) {
     viewer.setModel(model, comparison, preserveView);
     status(viewerMessage, model.previewUnavailable ? 'This model is saved. Its mesh is too detailed for the interactive preview.' : '');
@@ -1010,11 +1078,13 @@ async function syncWorkspace() {
 
 // Recently opened models stay in memory, so going back to one is immediate.
 const openedModels = new Map();
-const modelKey = version => version?.asset ?? version?.ref ?? null;
-const sameModel = (a, b) => Boolean(a && b) && (Boolean(a.asset) && a.asset === b.asset || JSON.stringify(a) === JSON.stringify(b));
+// Versions that differ only in color share one file, so the file alone does not name a model.
+const modelKey = version => [version?.asset, version?.ref || JSON.stringify(version?.design?.colors)].filter(Boolean).join(':') || null;
+const differ = (a, b) => Boolean(a && b) && JSON.stringify(a) !== JSON.stringify(b);
+const sameModel = (a, b) => Boolean(a && b) && (Boolean(a.asset) && a.asset === b.asset && !differ(a.ref, b.ref) && !(a.design && b.design && differ(a.design.colors ?? [], b.design.colors ?? [])) || JSON.stringify(a) === JSON.stringify(b));
 
 function rememberModel(version, value) {
-  for (const key of new Set([modelKey(version), value.asset])) {
+  for (const key of new Set([modelKey(version), !isColored(value.design) && value.asset])) {
     if (!key) continue;
     openedModels.delete(key);
     openedModels.set(key, value);
@@ -1895,14 +1965,33 @@ $('apply-edits').addEventListener('click', () => runAction($('feature-status'), 
   await setModel(edited);
   status($('feature-status'), 'Changes applied.');
 }));
+
+/** The parts as the preview has them, for a model that is not stored anywhere. */
+function previewParts() {
+  if (!model.parts) return singlePart(model.design.name, model.positions);
+  let start = 0;
+  const pieces = model.regions.map(({ part, color, triangles }) => {
+    const { place } = model.parts[part - 1];
+    const positions = model.positions.slice(start, start += triangles * 9).map((value, index) => value - place[index % 3]);
+    return { part, color, positions };
+  });
+  return model.parts.map((part, index) => ({ name: part.name, plate: part.plate, bed: part.bed ?? [printer.bed / 2, printer.bed / 2], regions: pieces.filter(piece => piece.part === index + 1) }));
+}
+
 async function download(format) {
+  const colors = model.design.colors?.length ? model.design.colors : [{ name: 'Color', hex: readModelColor(chat?.modelColor) ?? defaultModelColor }];
+  if (!model.asset && format === '3mf') {
+    saveFile(await bambuFile({ name: model.design.name, colors, parts: previewParts() }), exportName() + '.3mf', 'model/3mf');
+    return;
+  }
   if (!model.asset) {
     saveFile(format === 'stl' ? encodeSTL(model) : decodeFile(model.step), exportName() + '.' + format, 'model/' + format);
     return;
   }
   const name = exportName().slice(0, 120);
   const link = document.createElement('a');
-  link.href = modelFile(model.asset, format) + '&name=' + encodeURIComponent(name);
+  link.href = modelFile(model.asset, format) + '&name=' + encodeURIComponent(name)
+    + (format === '3mf' ? '&title=' + encodeURIComponent(model.design.name) + '&colors=' + encodeURIComponent(writePalette(colors)) : '');
   link.download = name + '.' + format;
   document.body.append(link);
   link.click();
@@ -1911,7 +2000,7 @@ async function download(format) {
   status($('model-export-note'), 'Starting your download…');
   setTimeout(() => refreshControls(), 5000);
 }
-for (const format of ['stl', 'step']) $('export-' + format).addEventListener('click', () => runAction($('version-status'), () => download(format)));
+for (const format of ['3mf', 'stl', 'step']) $('export-' + format).addEventListener('click', () => runAction($('version-status'), () => download(format)));
 $('export-json').addEventListener('click', () => saveFile(JSON.stringify(model.design, null, 2), exportName() + '.json', 'application/json'));
 
 $('open-bridge').addEventListener('click', () => {

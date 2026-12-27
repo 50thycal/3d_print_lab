@@ -55,7 +55,7 @@ export function createMarking({ viewer, state, send, photoSlots, preparePhoto, s
   function placePins() {
     if (!viewer) return;
     for (const pin of $('mark-pins').children) {
-      const { x, y } = viewer.project(JSON.parse(pin.dataset.at));
+      const { x, y } = viewer.project(JSON.parse(pin.dataset.at), Number(pin.dataset.part));
       pin.style.transform = `translate(${x}px, ${y}px) translate(-50%, -50%)`;
     }
   }
@@ -104,12 +104,13 @@ export function createMarking({ viewer, state, send, photoSlots, preparePhoto, s
       pin.type = 'button';
       pin.className = 'mark-pin';
       pin.dataset.at = JSON.stringify(mark.at);
+      pin.dataset.part = mark.part ?? 1;
       pin.textContent = index + 1;
       pin.setAttribute('aria-label', `Change ${index + 1}: ${mark.note}`);
       pin.addEventListener('click', () => open(mark, index));
       return pin;
     }));
-    viewer?.showAreas(list.flatMap(mark => mark.area ? [mark.area] : []));
+    viewer?.showAreas(list.flatMap(mark => mark.area ? [{ ...mark.area, part: mark.part }] : []));
     placePins();
   }
 
@@ -124,7 +125,7 @@ export function createMarking({ viewer, state, send, photoSlots, preparePhoto, s
   function open(mark, index, feature) {
     editing = { mark: { ...mark }, index };
     const { model } = state();
-    const near = featuresNear(model?.design, mark.at, mark.area);
+    const near = featuresNear(model?.design, mark.at, mark.area, mark.part);
     if (!mark.near?.length) editing.mark.near = near.map(item => item.label);
     $('mark-title').textContent = index === undefined ? 'What should change here?' : `Change ${index + 1}`;
     $('mark-place').textContent = editing.mark.near[0] ? `${mark.area ? 'Area around' : 'Near'} “${editing.mark.near[0]}”` : '';
@@ -260,6 +261,6 @@ export function createMarking({ viewer, state, send, photoSlots, preparePhoto, s
       draw();
     },
     /** The same thing from the list of features, without touching the model. */
-    feature(op) { if (marks().length < maxMarks) open({ at: middleOf(op), near: [op.label] }, undefined, op); },
+    feature(op) { if (marks().length < maxMarks) open({ at: middleOf(op), near: [op.label], ...(op.part && { part: op.part }) }, undefined, op); },
   };
 }

@@ -240,19 +240,19 @@ test('the reply names details added from the photo and keeps the unasked ones as
   assert.equal(done.check.unasked[0].detail, 'Two screw heads');
 });
 
-test('a color nobody can see in the shape is named for printing and never repaired', async () => {
+test('a finish nobody can see in the model is named for printing and never repaired', async () => {
   const { calls, reply } = await run({
     planning: true,
     answers: request => {
-      if (request.stage === 'plan') return { plan: 'A tee.', requirements: ['The name is on the stem', 'The tee is white and the name is green'] };
-      if (request.stage === 'review') return { review: [met('The name is on the stem'), { requirement: 'The tee is white and the name is green', status: 'unseen', evidence: 'The shape holds no color.', fix: '' }] };
+      if (request.stage === 'plan') return { plan: 'A tee.', requirements: ['The name is on the stem', 'The tee is printed in silk PLA'] };
+      if (request.stage === 'review') return { review: [met('The name is on the stem'), { requirement: 'The tee is printed in silk PLA', status: 'unseen', evidence: 'The model holds no material.', fix: '' }] };
       return { reply: 'Here is the tee.', design: design('Tee', 'Name') };
     },
     compiles: () => solid(),
   });
   assert.equal(calls.filter(call => call.repair).length, 0);
   assert.deepEqual(reply.check.missing, []);
-  assert.equal(reply.text, 'Here is the tee.\n\nNot part of the shape, so still to set when you print: The tee is white and the name is green.');
+  assert.equal(reply.text, 'Here is the tee.\n\nNot something the model can hold, so still to set when you print: The tee is printed in silk PLA.');
 });
 
 test('a builder that explains twice why something cannot be done is believed, and its reason is kept', async () => {

@@ -157,7 +157,7 @@ What changed:
 - A repair answered in words is quoted back once, to the stronger model, with the choice to fix what can be fixed or to stand by it. A second answer in words ends the build, and the reason is kept behind "See what's missing and why". This covers every wish that cannot be met, not only colors.
 - The large picture went to the round end of the tee, so the lettering was judged from a tile where it is a few pixels wide. The side is now chosen by the length of its drawn detail in millimeters. Of 19 test models only the tee changes its view.
 
-When colors become part of the model, color statements have to be checked again. The two places are `unseen` in `reviewInstructions` and the statement about color in `planningInstructions`.
+Since then colors became part of the model, so color statements are checked again: a requested color that is not in the design counts as missing, and the repair adds it. `unseen` stays for material, finish and print settings. See `docs/parts-and-colors.md`.
 
 Left open: lettering that crosses the seam of a turned body can leave a small false triangle in the print file, although the solid is sound and the surface is closed. The seam is where the profile starts, at local +X. On the tee it ran through the word.
 

@@ -20,7 +20,8 @@ export function readCadMesh(encoded) {
 export async function buildCadPreview(design, checks, compile) {
   const built = await compile(design);
   const omitted = design.concept && Array.isArray(built.omittedOperations) ? new Set(built.omittedOperations) : new Set();
-  const failed = new Set((built.failures ?? []).map(failure => failure.index).filter(Number.isInteger));
+  // A color that did not work out still has its shape in the model.
+  const failed = new Set((built.failures ?? []).filter(failure => failure.code !== 'color').map(failure => failure.index).filter(Number.isInteger));
   // Save the exact positions the compiler used when it corrected a near miss.
   const shifted = new Map((built.adjusted ?? []).map(({ index, position }) => [index, position]));
   if (shifted.size) design = { ...design, operations: design.operations.map((op, index) => shifted.has(index) ? { ...op, position: shifted.get(index) } : op) };
@@ -31,7 +32,8 @@ export async function buildCadPreview(design, checks, compile) {
   const mesh = built.previewUnavailable ? { positions: new Float32Array(0), triangles: 0 } : readCadMesh(built.stl);
   const result = { design: effectiveDesign, attempted: design, failures: built.failures ?? [],
     adjustedLabels: [...shifted.keys()].map(index => design.operations[index].label), omittedLabels, dimensions: built.dimensions, origin: built.origin, volume: built.volume,
-    ...mesh, previewUnavailable: built.previewUnavailable, step: built.step, asset: built.asset, exact: built.exact, reducedPreview: built.reducedPreview, solidCount: built.solidCount ?? 1 };
+    ...mesh, previewUnavailable: built.previewUnavailable, step: built.step, asset: built.asset, exact: built.exact, reducedPreview: built.reducedPreview, solidCount: built.solidCount ?? 1,
+    ...(built.parts && { parts: built.parts, regions: built.regions ?? [] }) };
   // Use the CAD kernel bounds. The existing socket probe requires a Manifold boolean.
   if (checks.length) result.dimensionReport = checkDimensions(checks.filter(check => check.kind === 'overall'), result);
   return result;
