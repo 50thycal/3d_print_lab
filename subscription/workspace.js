@@ -1,6 +1,6 @@
 import { readDesignInput } from '../src/design-input.js';
 import { readDimensionChecks, readPlanComponents, readChatReply, readModelId, readRequirements, referencePhotos } from '../src/spec.js';
-import { addUsage, describeOutcome, findProblems, newLoop, progressLabel, recordAttempt, repairIssues, loopLimits } from '../src/build-loop.js';
+import { addUsage, declineIssue, describeOutcome, findProblems, newLoop, progressLabel, recordAttempt, repairIssues, loopLimits } from '../src/build-loop.js';
 import { buildCadPreview } from '../src/cad-preview.js';
 import { compactChat, readVersionDesign, saveVersion } from './version-store.js';
 import { markRequirements } from '../src/marks.js';
@@ -223,8 +223,8 @@ async function finishBuild(store, id, record, attempt, { reply, candidate, issue
 
 /** Hand over the best model this job has made, and say plainly what is still wrong with it. */
 async function deliver(store, id, record, { stop, attempt, model, photoReceipt = record.data.photoReceipt } = {}) {
-  const { best, loop, usage, summary, added } = record.data;
-  const outcome = describeOutcome({ reply: summary ?? best.reply.reply, problems: best.problems, loop, review: best.review, unasked: best.unasked, added, adjusted: best.adjusted, stop, usage, picture: best.pictured && best.candidate.asset });
+  const { best, loop, usage, summary, added, said } = record.data;
+  const outcome = describeOutcome({ reply: summary ?? best.reply.reply, problems: best.problems, loop, review: best.review, unasked: best.unasked, added, adjusted: best.adjusted, stop, said, usage, picture: best.pictured && best.candidate.asset });
   return finishBuild(store, id, record, attempt, {
     reply: { ...best.reply, reply: outcome.text, choices: best.problems.length ? ['Keep working on what is missing', 'Leave those details out'] : best.reply.choices },
     // The picture check runs on the planning model. The label names the one that built the shape.
@@ -393,6 +393,7 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
     model = readModelId(result.payload?.model) ?? model;
     let reply;
     let problem;
+    let declined = 0;
     if (result.status !== 200) {
       const error = asError(result);
       if (error.code === 'usage_limit') return conclude({ usage }, 'limit', [message(error)]);
@@ -403,9 +404,12 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
       catch (error) { problem = message(error); }
       if (reply?.design && job.input.prototype) reply.design = { ...reply.design, concept: true, needsReview: true };
       if (reply && !reply.design) {
-        // A question back is a fine answer to the request. During a repair it is just an empty round.
+        // A question back is a fine answer to the request.
         if (phase === 'build') return finish({ reply });
-        problem = 'The last response contained no geometry. Return the corrected design.';
+        // During a repair, words mean the builder sees no way to do it. Ask the stronger model once more, then believe it.
+        declined = (loop.declined ?? 0) + 1;
+        if (job.best && declined >= loopLimits.declines) return conclude({ usage, said: reply.reply }, 'declined');
+        problem = declineIssue(reply.reply);
       } else if (reply && reply.design.engine !== 'cadquery') problem = 'The builder returned a design without CAD operations.';
     }
     if (problem) {
@@ -416,13 +420,13 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
       const round = verdict.loop.round + 1;
       const earlier = (job.input.repair?.issues ?? []).filter(issue => !issue.startsWith('Last response: '));
       return next('repair', {
-        usage, model, loop: { ...verdict.loop, round }, label: `Round ${round + 1} · trying again`,
-        input: { ...job.input, ...(timedOut && job.input.previous && { effort: null, conversation: (job.input.conversation ?? []).slice(-4) }),
-          repair: { candidate: repairing ?? null, issues: ['Last response: ' + problem, ...earlier].slice(0, 24), checks: job.checks ?? [] } },
+        usage, model, loop: { ...verdict.loop, round, declined }, label: `Round ${round + 1} · trying again`,
+        input: { ...job.input, ...(declined && { escalate: true }), ...(timedOut && job.input.previous && { effort: null, conversation: (job.input.conversation ?? []).slice(-4) }),
+          repair: { candidate: repairing ?? null, issues: [declined ? problem : 'Last response: ' + problem, ...earlier].slice(0, 24), checks: job.checks ?? [] } },
       });
     }
     return next(phase === 'repair' ? 'recompile' : 'compile', {
-      reply, model, loop, usage, summary: phase === 'build' || !job.summary ? reply.reply : job.summary,
+      reply, model, loop: { ...loop, declined: 0 }, usage, summary: phase === 'build' || !job.summary ? reply.reply : job.summary,
       rejected: result.payload.rejected ?? [], checks: job.checks?.length ? job.checks : readDimensionChecks(result.payload.checks),
     });
   }
