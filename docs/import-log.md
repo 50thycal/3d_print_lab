@@ -39,6 +39,10 @@ STL and 3MF are nearly everything on the model sites, then OBJ and STEP. The fir
 - Sloped faces now come with their height as a formula, the height map has 15 by 11 points instead of 9 by 7, and rounded edges under 0.4 mm are no longer listed.
 - Preview said "21,076 triangles" for a file with 225,154. It is a lighter copy for the screen, and it now says so.
 
+- Asked to carve a name into the gear heart and make it 100 mm wide, it carved the name and left the size, because the gears would grow with it. A size for the whole model now always resizes it evenly, and the reply says how much the holes and gaps grew.
+- The size table said "Dimension checks passed" over a wrong size, for every kind of model. Its heading now follows the measurements.
+- A STEP bracket made 20 mm longer kept its holes, wall and thickness, and got its new hole, in one build.
+
 ## Limits
 
 - Re-posing a figure, resculpting a face or restyling an organic surface.

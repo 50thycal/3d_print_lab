@@ -1,6 +1,7 @@
 import wasmUrl from '@cad-wasm?url';
 import './style.css';
 import { axes, bracket, bracketDescription, checkPhotoScale, maxPhotoPayload, maxReferencePhotos, portablePrompt, readPlanComponents, readChatHistory, readDimensionChecks, replyChoices, validateDesign } from './spec.js';
+import { checksHeading } from './dimension-checks.js';
 import { buildModel, encodeSTL } from './geometry.js';
 import { buildCadPreview, decodeFile, readCadMesh } from './cad-preview.js';
 import { runDesignTurn } from './design-turn.js';
@@ -802,8 +803,10 @@ function showModel(preserveView = false) {
     : 'Socket dimensions are opening width × height × depth. Check fit on the physical part.';
   const report = chat?.versions[chat.selected]?.dimensionReport ?? [];
   $('dimension-report').hidden = !report.length;
-  $('dimension-report-rows').replaceChildren(...report.map(({ label, target, actual }) => {
+  $('dimension-report-heading').textContent = checksHeading(report);
+  $('dimension-report-rows').replaceChildren(...report.map(({ label, target, actual, issue }) => {
     const row = document.createElement('tr');
+    row.classList.toggle('missed', Boolean(issue));
     for (const value of [label, target, actual]) {
       const cell = document.createElement('td');
       cell.textContent = value;

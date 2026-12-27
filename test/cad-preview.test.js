@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildCadPreview } from '../src/cad-preview.js';
+import { checkDimensions, checksHeading } from '../src/dimension-checks.js';
 import { validateDesign, finishChatTurn } from '../src/spec.js';
 
 const at = (x, y, z) => ({ x, y, z });
@@ -47,6 +48,13 @@ test('a CadQuery preview reads the STL positions and checks the kernel dimension
   assert.equal(result.positions[0], 4);
   assert.equal(result.triangles, 1);
   assert.equal(result.dimensionReport[0].issue, null);
+});
+
+test('the size table says passed only when every size is right', () => {
+  const read = (...targets) => checkDimensions(targets.map(([axis, target]) => ({ kind: 'overall', label: axis, axis, target })), { dimensions: [79.57, 47.67, 76.43] });
+  assert.equal(checksHeading(read(['x', 79.5])), 'Dimension checks passed');
+  assert.equal(checksHeading(read(['x', 100])), 'This size is not right yet');
+  assert.equal(checksHeading(read(['x', 100], ['z', 76.43])), '1 of 2 sizes not right yet');
 });
 
 test('a prototype saves only the operations in the compiled solid and names omissions', async () => {
