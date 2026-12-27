@@ -32,6 +32,13 @@ STL and 3MF are nearly everything on the model sites, then OBJ and STEP. The fir
 - The checker's large picture showed the side with the most detail, not the side that changed, so new lettering under the plate was not in any picture. The changed side is now the large one, and carved lettering that follows a surface is blue too. A badly removed chimney that all the numbers passed is now plain to see.
 - Marking a spot works on uploaded files too. The app names the nearest feature only when it was added in PrintLab and has not been moved since, because the file itself has no named features. The spot, its measurements and the ruled picture share the same coordinates.
 
+## First changes on the live app (Dec 26)
+
+- The first real request (remove a chimney, add a flag pole hole) came back as words: the builder said it could not reach the mesh and changed nothing. A stand-in for the AI had done the same change earlier from the same measurements, so the data was enough and the caution was not.
+- Now the builder is told that the measurements are all there is and that a first try is measured and corrected. If the plan found something to change and the first answer still changes nothing, it is sent back once. A second answer in words reaches the user, so a real question still gets asked.
+- Sloped faces now come with their height as a formula, the height map has 15 by 11 points instead of 9 by 7, and rounded edges under 0.4 mm are no longer listed.
+- Preview said "21,076 triangles" for a file with 225,154. It is a lighter copy for the screen, and it now says so.
+
 ## Limits
 
 - Re-posing a figure, resculpting a face or restyling an organic surface.

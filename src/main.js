@@ -727,7 +727,7 @@ function showModel(preserveView = false) {
   $('preview-name').textContent = mode === 'sample' ? design.name + ' · Sample' : design.name;
   $('preview-name').hidden = $('preview-name').textContent === $('preview-project').textContent;
   $('model-dimensions').textContent = dimensions.map(n => Number(n.toFixed(2))).join(' × ') + ' mm';
-  $('model-check').textContent = ((model.solidCount ?? 1) > 1 ? model.solidCount + ' separate solids' : 'One connected solid') + (model.previewUnavailable ? ' · Preview unavailable' : ' · ' + triangles.toLocaleString() + ' triangles');
+  $('model-check').textContent = ((model.solidCount ?? 1) > 1 ? model.solidCount + ' separate solids' : 'One connected solid') + (model.previewUnavailable ? ' · Preview unavailable' : ' · ' + triangles.toLocaleString() + (model.reducedPreview ? ' triangles shown, all of them in the download' : ' triangles'));
   $('model-summary').textContent = design.summary;
   $('model-check').title = design.summary;
   $('dimension-report-note').textContent = design.engine === 'cadquery'
