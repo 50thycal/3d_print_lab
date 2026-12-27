@@ -52,6 +52,28 @@ export function readParts(value, operations) {
   };
 }
 
+/** An uploaded file is one part. Its colors come from the file and can be changed, but not added or removed. */
+export function readUploadColors(value) {
+  if (!Array.isArray(value?.colors) || value.colors.length < 2 || value.colors.length > maxColors) return null;
+  const colors = value.colors.map((color, index) => ({ name: clean(color?.name, 30) || `Color ${index + 1}`, hex: partColor.test(color?.hex) ? color.hex.toLowerCase() : null }));
+  if (colors.some(color => !color.hex)) throw new Error('Give every color a hex value such as #ff0000.');
+  return { colors, parts: [{ name: clean(value.name, 40) || 'Part 1', color: 1 }] };
+}
+
+const known = { White: 'ffffff', Black: '000000', Gray: '808080', Silver: 'c0c0c0', Red: 'e02020', Orange: 'f08020', Yellow: 'f5d020', Green: '2e9e40', Blue: '2060d0', 'Light blue': '80c0f0', Purple: '8030b0', Pink: 'f080b0', Brown: '704020', Cream: 'f0d8b8', Tan: 'd0a878', Teal: '209090' };
+const channels = hex => [0, 2, 4].map(at => parseInt(hex.slice(at, at + 2), 16));
+/** Everyday names for hex colors, each used once. */
+export function nameColors(list) {
+  const used = new Map();
+  return list.map(hex => {
+    const own = channels(hex.slice(1));
+    const distance = name => channels(known[name]).reduce((sum, value, index) => sum + (value - own[index]) ** 2, 0);
+    const name = Object.keys(known).reduce((best, next) => distance(next) < distance(best) ? next : best);
+    used.set(name, (used.get(name) ?? 0) + 1);
+    return { name: used.get(name) > 1 ? `${name} ${used.get(name)}` : name, hex };
+  });
+}
+
 export const partOf = operation => operation?.part ?? 1;
 /** The color number of an operation, from 1. A cut has none. */
 export const colorOf = (design, operation) => operation.action === 'cut' ? null : operation.color ?? design.parts?.[partOf(operation) - 1]?.color ?? 1;

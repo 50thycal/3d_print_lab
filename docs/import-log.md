@@ -43,9 +43,18 @@ STL and 3MF are nearly everything on the model sites, then OBJ and STEP. The fir
 - The size table said "Dimension checks passed" over a wrong size, for every kind of model. Its heading now follows the measurements.
 - A STEP bracket made 20 mm longer kept its holes, wall and thickness, and got its new hole, in one build.
 
+## Colours of an uploaded 3MF
+
+- Bambu Studio and OrcaSlicer save each colour as a volume with a filament number, and plain 3MF files name a material for each object. Both are read now. A file with one colour is stored, built and shown exactly as before.
+- Every colour is kept as its own closed solid next to the whole model. Where two overlap, the later one wins, as in the slicer. After a change each colour is what is left of it inside the finished model, and the main colour takes the rest, so the pieces always add up.
+- Resizing, turning, mirroring, stretching and splitting are done to every colour with the whole model's own measurements.
+- The preview of a coloured upload has up to 220,000 triangles instead of 36,000. It is sent as shared corners, which takes no more room than the old form. A dog with fur looked like a potato at 36,000. Above 60,000 the preview leaves out the outlines, because every lock of hair has one.
+- First real one: a sculpted dog in four colours, 645,000 triangles.
+
 ## Limits
 
 - Re-posing a figure, resculpting a face or restyling an organic surface.
 - Files over 100 MB or 4 million triangles.
-- Colours and print settings in a 3MF are not kept.
+- Print settings in a 3MF are not kept, and neither are colours painted on with the brush in the slicer. Files over 1.5 million triangles open in one colour.
+- Material added to a coloured upload gets its main colour, and nothing on it can be painted.
 - A backup does not hold the uploaded file itself, so a project moved to another workspace asks for it again.

@@ -17,6 +17,25 @@ export function readCadMesh(encoded) {
   return { positions, triangles };
 }
 
+/** A detailed preview in several colors: counts, the size of one step, points, then the corners of each triangle. */
+export function readPackedMesh(encoded) {
+  const bytes = decodeFile(encoded);
+  const view = new DataView(bytes.buffer);
+  const invalid = () => { throw new Error('The preview of this model is incomplete.'); };
+  if (bytes.byteLength < 12) invalid();
+  const [corners, triangles, unit] = [view.getUint32(0, true), view.getUint32(4, true), view.getFloat32(8, true)];
+  const from = 12 + corners * 6 + corners * 6 % 4;
+  if (!triangles || from + triangles * 12 !== bytes.byteLength) invalid();
+  const points = new Int16Array(bytes.buffer, 12, corners * 3);
+  const faces = new Uint32Array(bytes.buffer, from, triangles * 3);
+  const positions = new Float32Array(triangles * 9);
+  for (let index = 0; index < faces.length; index++) {
+    if (faces[index] >= corners) invalid();
+    for (let axis = 0; axis < 3; axis++) positions[index * 3 + axis] = points[faces[index] * 3 + axis] * unit;
+  }
+  return { positions, triangles, joints: faces };
+}
+
 export async function buildCadPreview(design, checks, compile) {
   const built = await compile(design);
   const omitted = design.concept && Array.isArray(built.omittedOperations) ? new Set(built.omittedOperations) : new Set();
@@ -29,7 +48,7 @@ export async function buildCadPreview(design, checks, compile) {
   const effectiveDesign = omittedLabels.length || failed.size
     ? { ...design, operations: design.operations.filter((_, index) => !omitted.has(index) && !failed.has(index)) }
     : design;
-  const mesh = built.previewUnavailable ? { positions: new Float32Array(0), triangles: 0 } : readCadMesh(built.stl);
+  const mesh = built.previewUnavailable ? { positions: new Float32Array(0), triangles: 0 } : built.packed ? readPackedMesh(built.packed) : readCadMesh(built.stl);
   const result = { design: effectiveDesign, attempted: design, failures: built.failures ?? [],
     adjustedLabels: [...shifted.keys()].map(index => design.operations[index].label), omittedLabels, dimensions: built.dimensions, origin: built.origin, volume: built.volume,
     ...mesh, previewUnavailable: built.previewUnavailable, step: built.step, asset: built.asset, exact: built.exact, reducedPreview: built.reducedPreview, solidCount: built.solidCount ?? 1,

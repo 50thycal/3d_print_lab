@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { readGuide } from '../src/import-spec.js';
+import { shapeOnly } from '../src/parts.js';
 
 const scripts = ['build-cad.py', 'edit_model.py', 'model_file.py', 'render_views.py'];
 const font = 'fonts/DejaVuSans-Bold-Latin.ttf';
@@ -57,7 +58,7 @@ async function placeUpload(sandbox, root, store, id) {
 export async function importedAsset(design) {
   const hash = createHash('sha256');
   for (const name of [...scripts, font]) hash.update(await source(name));
-  return hash.update(JSON.stringify(design)).digest('hex');
+  return hash.update(JSON.stringify(shapeOnly(design))).digest('hex');
 }
 
 /** Build a design that starts from an uploaded file. Same answers as compileCad. */
@@ -85,7 +86,8 @@ export async function compileImported(design, selected, { openCad, task, store, 
     const result = JSON.parse((await sandbox.readFileToBuffer({ path: at('result.json') })).toString('utf8'));
     if (result.status !== 200 || selected != null) return result;
     const files = [['result.stl', 'stl', 'model/stl'], ['guide.png', 'guide.png', 'image/png'], ['facts.json', 'facts.json', 'application/json'],
-      ...(result.payload.exact ? [['result.step', 'step', 'model/step']] : [])];
+      ...(result.payload.exact ? [['result.step', 'step', 'model/step']] : []),
+      ...(result.payload.parts ? [['result.mesh', 'mesh', 'application/octet-stream']] : [])];
     for (const [name, extension, type] of files) {
       const bytes = await sandbox.readFileToBuffer({ path: at(name) });
       if (!bytes) throw new Error('CAD export could not be read.');

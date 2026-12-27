@@ -122,10 +122,16 @@ test('triangles that meet share their corners', () => {
   assert.equal(indices.length / 3, 12);
 });
 
-test('an uploaded file stays one part in the color of the preview', () => {
+test('an uploaded file stays one part, in one color or in the colors it came with', () => {
   const upload = { kind: 'import', action: 'add', label: 'Uploaded model', source: 'a'.repeat(64), format: 'stl', file: 'hook.stl', scale: 1 };
   const design = validateCadDesign({ ...plain, colors: [white, red], parts: [{ name: 'Hook', color: 1 }, { name: 'Lid', color: 2 }], operations: [upload, box('Pad', { part: 2, color: 2 })] });
-  assert(!('parts' in design) && !('colors' in design));
+  assert.deepEqual([design.colors.map(({ hex }) => hex), design.parts.length], [['#ffffff', '#ff0000'], 1]);
+  const single = validateCadDesign({ ...plain, colors: [], parts: [], operations: [upload] });
+  assert(!('parts' in single) && !('colors' in single));
+  const patch = colors => ({ edits: [], colors, parts: null, layout: null, summary: 'Another shade.', needsReview: false, assumptions: [] });
+  assert.equal(applyCadPatch(design, patch([white, { name: 'Blue', hex: '#0000ff' }])).colors[1].hex, '#0000ff');
+  assert.deepEqual(applyCadPatch(design, patch([red])).colors, design.colors);
+  assert(!('colors' in applyCadPatch(single, patch([white, red]))));
   assert(design.operations.every(operation => !('part' in operation) && !('color' in operation)));
 });
 

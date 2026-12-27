@@ -11,6 +11,8 @@ import { localCad, memoryStore } from '../lab/local-cad.mjs';
 import { validateDesign } from '../src/spec.js';
 import { importDesign, partChoices, scaleChoices } from '../src/model-upload.js';
 import { uploadPath } from '../subscription/imported.js';
+import { bambuFile, readPartsFile } from '../src/bambu-file.js';
+import { readPackedMesh } from '../src/cad-preview.js';
 
 const run = promisify(execFile);
 const folder = await mkdtemp(join(tmpdir(), 'printlab-imports-'));
@@ -50,7 +52,68 @@ async function build(design, previous) {
 }
 const facts = async asset => JSON.parse(await new Response((await store.asset(`printlab/assets/${asset}.facts.json`)).stream).text()).landmarks.join('\n');
 
+/** Volume of each color in the parts file, and a check that every piece is closed. */
+function piecesOf(asset) {
+  const [part] = readPartsFile(new Uint8Array(store.assets.get(`printlab/assets/${asset}.mesh`)));
+  const volumes = {};
+  for (const { color, positions } of part.regions) {
+    const edges = new Map();
+    const key = at => [0, 1, 2].map(axis => Math.round(positions[at + axis] * 1e3)).join();
+    for (let face = 0; face < positions.length; face += 9) {
+      const [a, b, c] = [face, face + 3, face + 6].map(at => positions.slice(at, at + 3));
+      volumes[color] = (volumes[color] ?? 0) + (a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
+      for (const [from, to] of [[0, 3], [3, 6], [6, 0]]) {
+        const [one, two] = [key(face + from), key(face + to)];
+        edges.set(one + ' ' + two, (edges.get(one + ' ' + two) ?? 0) + 1);
+        edges.set(two + ' ' + one, (edges.get(two + ' ' + one) ?? 0) - 1);
+      }
+    }
+    assert.ok([...edges.values()].every(value => value === 0), `color ${color} has open edges`);
+  }
+  return { part, volumes };
+}
+
 const checks = {
+  async 'the colors of a 3MF are kept, also after a change'() {
+    const { info, design } = await open('three-colors.3mf');
+    assert.deepEqual(info.colors, ['#ffffff', '#ff0000', '#1060c0']);
+    assert.deepEqual(design.colors, [{ name: 'White', hex: '#ffffff' }, { name: 'Red', hex: '#ff0000' }, { name: 'Blue', hex: '#1060c0' }]);
+    const built = await build(design, design);
+    sizes(built.dimensions, [20, 20, 35]);
+    let { part, volumes } = piecesOf(built.asset);
+    near(volumes[1], 8000 - 500, 1);
+    near(volumes[2], 1000, 1);
+    near(volumes[3], 1000, 1);
+    const shown = readPackedMesh(built.packed);
+    assert.equal(built.regions.reduce((sum, region) => sum + region.triangles, 0), shown.triangles);
+    assert.equal(shown.positions.length, shown.triangles * 9);
+    const file = await bambuFile({ name: 'Tower', colors: design.colors, parts: [part] });
+    assert.ok(file.length > 1000);
+    // Red loses its corner, blue stays, and the new peg is white like most of the model. Then everything doubles.
+    const changed = change(design, op('box', 'Notch', v(-10, -10, 35), { size: v(10, 10, 10) }, 'cut'), op('cylinder', 'Peg', v(5, 5, 24), { radius: 2, height: 6 }), { kind: 'resize', label: 'Double', factor: v(2, 2, 2) });
+    const later = await build(changed, design);
+    ({ part, volumes } = piecesOf(later.asset));
+    near(volumes[2] / 8, 1000 - 5 * 5 * 5, 2);
+    near(volumes[3] / 8, 1000, 2);
+    near(volumes[1] / 8, 7500 + Math.PI * 4 * 5, 2);
+    near(Object.values(volumes).reduce((sum, value) => sum + value), later.volume, 2);
+    // Another shade is the same model.
+    const shade = structuredClone(design);
+    shade.colors[1].hex = '#00ff00';
+    assert.equal((await build(validateDesign(shade))).asset, built.asset);
+  },
+  async 'plain 3MF materials count as colors, and one color stays as it was'() {
+    const { info, design } = await open('materials.3mf');
+    assert.deepEqual(info.colors, ['#ffffff', '#101010']);
+    const { volumes } = piecesOf((await build(design)).asset);
+    near(volumes[1], 8000, 1);
+    near(volumes[2], 1000, 1);
+    const plain = await open('two-parts.3mf');
+    assert.equal(plain.info.colors, undefined);
+    assert.equal(plain.design.colors, undefined);
+    const built = await build(plain.design);
+    assert.ok(built.stl && !built.packed && !built.parts);
+  },
   async 'a plain STL keeps its shape and is described well enough to aim at'() {
     const { info, design } = await open('bracket.stl');
     sizes(info.size, [60, 40, 20]);

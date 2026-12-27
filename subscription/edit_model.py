@@ -24,6 +24,7 @@ from model_file import FileProblem, box_of, connected, joined, solid_from, weld
 started = time.monotonic()
 BUILD_SECONDS = 120
 PREVIEW_TRIANGLES = 36_000
+COLOR_PREVIEW_TRIANGLES = 220_000  # Sent as shared corners, so it is no larger than the plain preview.
 AXES = {"x": np.array([1.0, 0, 0]), "y": np.array([0, 1.0, 0]), "z": np.array([0, 0, 1.0])}
 WHOLE = ("resize", "turn", "mirror", "stretch", "split")
 kernel = None
@@ -59,10 +60,14 @@ def arrays(solid):
     return np.asarray(mesh.vert_properties)[:, :3], np.asarray(mesh.tri_verts).astype(np.int64), mesh
 
 
-def seated(solid):
-    """Centered on the bed, with the lowest point at z = 0."""
+def seat_of(solid):
+    """The move that centers a model on the bed, with its lowest point at z = 0."""
     low, high = box_of(solid)
-    return solid.translate((-(low[0] + high[0]) / 2, -(low[1] + high[1]) / 2, -low[2]))
+    return -(low[0] + high[0]) / 2, -(low[1] + high[1]) / 2, -low[2]
+
+
+def seated(solid):
+    return solid.translate(seat_of(solid))
 
 
 def ray(solid, start, end):
@@ -249,6 +254,31 @@ def reshape(stock, op, label):
         return joined([below, slab(stock, axis, at, amount), above.translate(tuple(direction * amount))])
     above, _ = halves(stock, axis, at - amount, label)
     above = stock.trim_by_plane(tuple(direction), at - amount - 0.002)
+    return joined([below, above.translate(tuple(direction * amount))])
+
+
+def reshape_color(piece, whole, op):
+    """What reshape did to the whole model, done to the material of one color."""
+    kind = op["kind"]
+    low, high = box_of(whole)
+    middle = (low + high) / 2
+    if kind == "resize":
+        foot = np.array([middle[0], middle[1], low[2]])
+        return piece.translate(tuple(-foot)).scale(tuple(op["factor"][axis] for axis in "xyz")).translate(tuple(foot))
+    if kind in ("turn", "mirror"):
+        def turned(solid):
+            moved = solid.translate(tuple(-middle))
+            return moved.rotate(tuple(op["rotation"][axis] for axis in "xyz")) if kind == "turn" else moved.mirror(tuple(AXES[op["axis"]]))
+        bottom, top = box_of(turned(whole))
+        return turned(piece).translate((middle[0] - (bottom[0] + top[0]) / 2, middle[1] - (bottom[1] + top[1]) / 2, low[2] - bottom[2]))
+    axis, at, amount = op["axis"], op["at"], op["amount"]
+    direction = AXES[axis]
+    above, below = piece.split_by_plane(tuple(direction), at)
+    if kind == "split":
+        return above.translate(tuple(apart(axis, at, amount, low, high))) + below
+    if amount > 0:
+        return joined([below, slab(piece, axis, at, amount), above.translate(tuple(direction * amount))])
+    above = piece.trim_by_plane(tuple(direction), at - amount - 0.002)
     return joined([below, above.translate(tuple(direction * amount))])
 
 
@@ -515,8 +545,10 @@ def same_operation(op):
     return json.dumps(op, sort_keys=True)
 
 
-def run_operations(base, operations, tolerant, selection=None):
-    """Apply every operation in order. In tolerant mode, report what failed and keep the rest."""
+def run_operations(base, operations, tolerant, selection=None, colors=None):
+    """Apply every operation in order. In tolerant mode, report what failed and keep the rest.
+
+    colors holds the material of each color and follows every change to the whole model."""
     stock = base.as_original()
     owners = {stock.original_id(): 0}
     failures, adjusted, selected = [], [], None
@@ -529,7 +561,10 @@ def run_operations(base, operations, tolerant, selection=None):
             if time.monotonic() - started > BUILD_SECONDS:
                 raise Problem(f"{label} was not reached within the build time. Use fewer or simpler operations.", "time")
             if op["kind"] in WHOLE:
-                stock = reshape(stock, op, label)
+                before = stock
+                stock = reshape(before, op, label)
+                for number in colors or ():
+                    colors[number] = reshape_color(colors[number], before, op)
                 pieces = max(pieces, len(stock.decompose())) if op["kind"] == "split" else pieces
                 selected = stock if index == selection else selected
                 continue
@@ -623,6 +658,52 @@ def write_stl(path, points, faces):
         target.write(rows.tobytes())
 
 
+def divided(stock, colors, changed):
+    """The finished model as one solid for each color. New material gets the color that most of the model has."""
+    if not changed:
+        return colors
+    main = max(colors, key=lambda number: colors[number].volume())
+    result = {}
+    for number, material in colors.items():
+        if number != main:
+            kept = [part for part in (material ^ stock).decompose() if part.volume() > 1e-3]
+            if kept:
+                result[number] = joined(kept)
+    rest = stock - joined(list(result.values())) if result else stock
+    kept = [part for part in rest.decompose() if part.volume() > 1e-3]
+    if kept:
+        result[main] = joined(kept)
+    return dict(sorted(result.items()))
+
+
+def packed(solids, origin):
+    """A preview with shared corners: counts, then points in 1/500 mm, then the corners of each triangle."""
+    points, faces, start = [], [], 0
+    for solid in solids:
+        corners, triangles, _ = arrays(solid)
+        points.append(corners - origin)
+        faces.append(triangles + start)
+        start += len(corners)
+    points, faces = np.concatenate(points), np.concatenate(faces)
+    unit = max(float(np.abs(points).max()) / 32_000, 1 / 500)
+    data = len(points).to_bytes(4, "little") + len(faces).to_bytes(4, "little") + np.array([unit], dtype="<f4").tobytes()
+    return data + np.round(points / unit).astype("<i2").tobytes() + b"\0" * (len(points) * 6 % 4) + faces.astype("<u4").tobytes()
+
+
+def write_colors(path, name, regions, origin, dimensions, hues):
+    """The parts file the Bambu Studio download is made from, in the same form as for models made here."""
+    fine = {}
+    for number, solid in regions.items():
+        points, faces, _ = arrays(solid)
+        fine[number] = (points - origin)[faces].astype("<f4")
+    plate, x, y = load_kernel().lay_out([dimensions], len(regions) > 1)[0]
+    header = json.dumps({"version": 1, "bed": load_kernel().BED, "parts": [{"name": name, "size": dimensions, "plate": plate, "bed": [x, y],
+                         "regions": [{"color": number, "triangles": len(mesh)} for number, mesh in fine.items()]}]}).encode()
+    path.write_bytes(len(header).to_bytes(4, "little") + header + b"".join(mesh.tobytes() for mesh in fine.values()))
+    part = {"name": name, "dimensions": dimensions, "origin": origin.tolist(), "place": [0.0, 0.0, 0.0], "plate": plate, "bed": [x, y], "volume": sum(solid.volume() for solid in regions.values())}
+    return part, [(fine[number].astype(np.float64), hues[number - 1]) for number in fine]
+
+
 def preview_of(solid, size):
     if solid.num_tri() <= PREVIEW_TRIANGLES:
         return solid, False
@@ -638,10 +719,14 @@ def build(design, folder, tolerant=False, selection=None, previous=None):
     """The finished model, its measurements and its pictures, as files next to the output."""
     load_kernel()
     operations = [dict(op) for op in design["operations"]]
-    base = seated(model_file.load_base(source_path("npz"), operations[0].get("objects")))
+    base = model_file.load_base(source_path("npz"), operations[0].get("objects"))
     unit = operations[0].get("scale", 1)
-    base = base.scale((unit, unit, unit)) if unit != 1 else base
-    stock, owners, failures, adjusted, selected, pieces = run_operations(base, operations, tolerant, selection)
+    seat = seat_of(base)
+    placed = lambda solid: solid.translate(seat).scale((unit, unit, unit)) if unit != 1 else solid.translate(seat)
+    base = placed(base)
+    hues = [color["hex"] for color in design.get("colors") or []]
+    colors = {number: placed(solid) for number, solid in model_file.load_colors(source_path("npz"), operations[0].get("objects")).items() if number <= len(hues)} if hues and selection is None else {}
+    stock, owners, failures, adjusted, selected, pieces = run_operations(base, operations, tolerant, selection, colors)
     stock = without_crumbs(stock, base.volume())
     if design.get("layout") != "plate":
         loose = loose_parts(stock, operations, owners, pieces)
@@ -664,13 +749,24 @@ def build(design, folder, tolerant=False, selection=None, previous=None):
     points, faces, _ = arrays(stock)
     write_stl(folder / "result.stl", points - origin, faces)
     lighter, reduced = preview_of(stock, max(dimensions))
-    if lighter is None:
+    painted = None
+    if colors:
+        regions = divided(stock, colors, any(op["kind"] not in WHOLE for op in operations[1:]))
+        part, painted = write_colors(folder / "result.mesh", str(design.get("name") or "Model")[:80], regions, origin, dimensions, hues)
+        shown = list(regions.values())
+        for share in (0, 1e-4, 2e-4, 4e-4, 8e-4, 1.6e-3, 3.2e-3, 6.4e-3):
+            shown = [solid.simplify(max(dimensions) * share) for solid in shown] if share else shown
+            if sum(solid.num_tri() for solid in shown) <= COLOR_PREVIEW_TRIANGLES:
+                break
+        payload.update(parts=[part], packed=base64.b64encode(packed(shown, origin)).decode(), reducedPreview=sum(solid.num_tri() for solid in shown) < sum(solid.num_tri() for solid in regions.values()),
+                       regions=[{"part": 1, "color": number, "triangles": solid.num_tri()} for number, solid in zip(regions, shown)])
+    elif lighter is None:
         payload["previewUnavailable"] = True
     else:
         shown, corners, _ = arrays(lighter)
         write_stl(folder / "preview.stl", shown - origin, corners)
         payload["stl"] = base64.b64encode((folder / "preview.stl").read_bytes()).decode()
-    payload["reducedPreview"] = reduced and lighter is not None
+    payload.setdefault("reducedPreview", reduced and lighter is not None)
     facts = {"landmarks": landmarks(stock)}
     if tolerant:
         payload.update(failures=failures, adjusted=adjusted)
@@ -691,7 +787,10 @@ def build(design, folder, tolerant=False, selection=None, previous=None):
         payload["keptSurface"] = min(1, kept / max(base.surface_area(), 1e-9)) if not any(op["kind"] in WHOLE for op in operations) else None
         fresh = np.array([index > 0 and same_operation(op) not in old for index, op in enumerate(operations)])
         try:
-            picture, views = render_views.contact_sheet(folder / "result.stl", tint=tint_for(stock, points, faces, owner, fresh))
+            if painted and not fresh.any():
+                picture, views = render_views.color_sheet([part["name"]], [np.concatenate([mesh for mesh, _ in painted])], [painted])
+            else:
+                picture, views = render_views.contact_sheet(folder / "result.stl", tint=tint_for(stock, points, faces, owner, fresh))
             (folder / "result.png").write_bytes(picture)
             payload["views"] = views
         except Exception as error:
@@ -820,7 +919,7 @@ def inspect(path, name, folder):
     whole = joined([item["solid"] for item in model["objects"]])
     low, high = box_of(whole)
     return {"format": model["format"], "objects": objects, "size": [float(value) for value in high - low], "triangles": whole.num_tri(), "pieces": len(whole.decompose()),
-            "exact": bool(model.get("exact")), "separate": bool(model.get("separate"))}
+            "exact": bool(model.get("exact")), "separate": bool(model.get("separate")), **({"colors": model["colors"]} if model.get("colors") else {})}
 
 
 def main(mode, *arguments):

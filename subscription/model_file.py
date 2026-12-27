@@ -3,6 +3,7 @@
 STL, OBJ and 3MF hold a surface made of triangles. STEP holds real CAD solids.
 Everything ends up as closed triangle solids, because those can be cut and joined reliably."""
 import io
+import json
 import math
 import re
 import struct
@@ -16,6 +17,8 @@ from manifold3d import Manifold, Mesh64, OpType, triangulate
 
 MAX_TRIANGLES = 4_000_000
 COMFORTABLE_TRIANGLES = 700_000
+COLOR_TRIANGLES = 1_500_000  # Above this a file opens in one color.
+MAX_COLORS = 16
 MAX_UNPACKED = 900_000_000
 UNITS = {"micron": 0.001, "millimeter": 1, "centimeter": 10, "inch": 25.4, "foot": 304.8, "meter": 1000}
 NO_INSIDE = "This file is an open surface with no inside, like a sheet with no thickness, so there is nothing solid to change or print."
@@ -105,6 +108,45 @@ def slicer_roles(archive):
     return parts, ranges, {}
 
 
+def hex_color(value):
+    """#rrggbb from a 3MF color such as #RRGGBBAA, or None."""
+    found = re.fullmatch(r"#([0-9a-fA-F]{6})(?:[0-9a-fA-F]{2})?", (value or "").strip())
+    return "#" + found[1].lower() if found else None
+
+
+def file_colors(archive):
+    """The filament of each volume, from the project Bambu Studio and OrcaSlicer save: by (object, part), then by object."""
+    names = {name.lower(): name for name in archive.namelist()}
+    filaments, chosen = [], {}
+    try:
+        settings = json.loads(archive.read(names["metadata/project_settings.config"]))
+        filaments = [hex_color(value) for value in settings.get("filament_colour") or settings.get("filament_color") or []]
+        root = ElementTree.fromstring(archive.read(names["metadata/model_settings.config"]))
+    except (KeyError, ValueError, AttributeError, TypeError, ElementTree.ParseError):
+        return {}
+
+    def filament(item):
+        number = next((entry.get("value") for entry in item.findall("metadata") if entry.get("key") == "extruder"), None)
+        return filaments[int(number) - 1] if number and number.isdigit() and 0 < int(number) <= len(filaments) else None
+
+    for item in root.iter("object"):
+        whole = filament(item) or (filaments[0] if filaments else None)
+        chosen[item.get("id")] = whole
+        for part in item.iter("part"):
+            chosen[(item.get("id"), part.get("id"))] = filament(part) or whole
+    return chosen
+
+
+def material_colors(root):
+    """The colors a plain 3MF lists, by group and position."""
+    found = {}
+    for group in root.iter():
+        if local(group.tag) in ("basematerials", "colorgroup"):
+            for index, entry in enumerate(group):
+                found[(group.get("id"), str(index))] = hex_color(entry.get("displaycolor") or entry.get("color"))
+    return found
+
+
 def read_3mf(data):
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
@@ -120,7 +162,7 @@ def read_3mf(data):
                 root = ElementTree.fromstring(archive.read(path))
             except (KeyError, ElementTree.ParseError):
                 raise FileProblem("This 3MF file is damaged. Its model could not be read.") from None
-            models[path] = root, {item.get("id"): item for item in root.iter() if local(item.tag) == "object"}, UNITS.get(root.get("unit", "millimeter"), 1)
+            models[path] = root, {item.get("id"): item for item in root.iter() if local(item.tag) == "object"}, UNITS.get(root.get("unit", "millimeter"), 1), material_colors(root)
         return models[path]
 
     main = next((name for name in archive.namelist() if name.lower() == "3d/3dmodel.model"), None) \
@@ -128,15 +170,19 @@ def read_3mf(data):
     if not main:
         raise FileProblem("This 3MF file has no 3D model in it. It may only hold print settings.")
     parts, ranges, named = slicer_roles(archive)
+    filaments = file_colors(archive)
     lattice = False
 
-    def meshes(path, key, matrix, role="add", depth=0):
-        """Every mesh below one object, placed, with its role."""
+    def meshes(path, key, matrix, role="add", depth=0, color=None):
+        """Every mesh below one object, placed, with its role and its color."""
         nonlocal lattice
-        _, objects, unit = model(path)
+        _, objects, unit, materials = model(path)
         item = objects.get(key)
         if item is None or depth > 12 or item.get("type") in ("support", "solidsupport"):
             return
+        if depth == 0:
+            color = filaments.get(key)
+        color = color or materials.get((item.get("pid"), item.get("pindex") or "0"))
         for child in item:
             if local(child.tag) == "mesh":
                 points = [(v.get("x"), v.get("y"), v.get("z")) for v in child.iter() if local(v.tag) == "vertex"]
@@ -149,14 +195,15 @@ def read_3mf(data):
                 if np.linalg.det(matrix[:3, :3]) < 0:
                     faces = faces[:, ::-1]
                 for first, last, kind in ranges.get(key) or [(0, len(faces) - 1, role)]:
-                    yield points * unit, faces[first:last + 1], kind
+                    yield points * unit, faces[first:last + 1], kind, color
             elif local(child.tag) == "components":
                 for part in child:
                     where = attribute(part, "path") or path
                     kind = parts.get((key, part.get("objectid")), role) if depth == 0 else role
-                    yield from meshes(where, part.get("objectid"), matrix @ read_transform(part.get("transform")), kind, depth + 1)
+                    shade = filaments.get((key, part.get("objectid")), color) if depth == 0 else color
+                    yield from meshes(where, part.get("objectid"), matrix @ read_transform(part.get("transform")), kind, depth + 1, shade)
 
-    root, objects, _ = model(main)
+    root, objects, _, _ = model(main)
     items = [item for item in root.iter() if local(item.tag) == "item" and item.get("printable") != "0"]
     wanted = [(attribute(item, "path") or main, item.get("objectid"), read_transform(item.get("transform"))) for item in items] \
         or [(main, key, np.eye(4)) for key in objects]
@@ -521,19 +568,54 @@ def read_model(path, name):
     if kind == "3mf":
         objects = []
         for title, meshes in read_3mf(data):
-            made = [(*make_solid(points, faces), role) for points, faces, role in meshes]
-            solid = joined([item for item, _, role in made if role == "add"] or [made[0][0]])
-            for item, _, role in made:
-                if role == "cut":
-                    solid = solid - item
+            made = [(*make_solid(points, faces), role, color) for points, faces, role, color in meshes]
+            solid = joined([item for item, _, role, _ in made if role == "add"] or [made[0][0]])
+            holes = [item for item, _, role, _ in made if role == "cut"]
+            for item in holes:
+                solid = solid - item
             repairs = {}
-            for _, found, _ in made:
+            for _, found, _, _ in made:
                 for key, value in found.items():
                     repairs[key] = max(repairs.get(key, 0), value) if key == "largest" else repairs.get(key, 0) + value
-            objects.append({"name": title, "solid": solid, "repairs": repairs})
-        return {"format": "3mf", "objects": objects}
+            objects.append({"name": title, "solid": solid, "repairs": repairs, "regions": color_regions([(item, color) for item, _, role, color in made if role == "add"], holes)})
+        return {"format": "3mf", "objects": objects, "colors": shared_palette(objects)}
     solid, repairs = make_solid(*(read_stl if kind == "stl" else read_obj)(data))
     return {"format": kind, "objects": [{"name": Path(name).stem, "solid": solid, "repairs": repairs}]}
+
+
+def color_regions(volumes, holes=()):
+    """One solid for each color, none inside another. Where volumes overlap the later one wins, as in the slicer."""
+    if not volumes or any(color is None for _, color in volumes):
+        return {}
+    if len({color for _, color in volumes}) == 1:
+        return {volumes[0][1]: joined([item for item, _ in volumes])}
+    clear = []
+    for index, (item, color) in enumerate(volumes):
+        low, high = box_of(item)
+        for other, shade in volumes[index + 1:]:
+            bottom, top = box_of(other)
+            # Pieces that only share a wall stay exactly as they are.
+            if shade != color and (bottom < high).all() and (top > low).all() and (item ^ other).volume() > 1e-6 * item.volume():
+                item = item - other
+        for hole in holes:
+            item = item - hole
+        clear.append((item, color))
+    grouped = {}
+    for item, color in clear:
+        if not item.is_empty():
+            grouped.setdefault(color, []).append(item)
+    return {color: joined(items) for color, items in grouped.items()}
+
+
+def shared_palette(objects):
+    """The colors of the whole file in order, and nothing when it has one color or too much detail."""
+    colors = list(dict.fromkeys(color for item in objects for color in item["regions"]))
+    size = sum(solid.num_tri() for item in objects for solid in item["regions"].values())
+    if 2 <= len(colors) <= MAX_COLORS and size <= COLOR_TRIANGLES and all(item["regions"] for item in objects):
+        return colors
+    for item in objects:
+        item["regions"] = {}
+    return []
 
 
 def joined(solids):
@@ -547,6 +629,10 @@ def save_base(model, path):
         mesh = item["solid"].to_mesh64()
         arrays[f"p{index}"] = np.asarray(mesh.vert_properties)[:, :3]
         arrays[f"f{index}"] = np.asarray(mesh.tri_verts).astype(np.uint32)
+        for color, solid in item.get("regions", {}).items():
+            mesh, number = solid.to_mesh64(), model["colors"].index(color) + 1
+            arrays[f"color{index}_{number}_points"] = np.asarray(mesh.vert_properties)[:, :3]
+            arrays[f"color{index}_{number}_faces"] = np.asarray(mesh.tri_verts).astype(np.uint32)
     with open(path, "wb") as target:
         np.savez_compressed(target, **arrays)
 
@@ -561,7 +647,8 @@ def lighten(objects):
 
     No point of the surface moves more than 0.01 mm, or a ten thousandth of a small model. A printer cannot show that."""
     total = sum(item["solid"].num_tri() for item in objects)
-    if total <= COMFORTABLE_TRIANGLES:
+    # The colors of a file meet along exact edges, and thinning each on its own would tear them apart.
+    if total <= COMFORTABLE_TRIANGLES or any(item.get("regions") for item in objects):
         return
     lows, highs = zip(*(box_of(item["solid"]) for item in objects))
     most = min(0.01, 1e-4 * float((np.max(highs, axis=0) - np.min(lows, axis=0)).max()))
@@ -580,12 +667,26 @@ def lighten(objects):
 
 def load_base(path, wanted=None):
     with np.load(path, allow_pickle=False) as arrays:
-        count = sum(name.startswith("p") for name in arrays.files)
+        count = sum(re.fullmatch(r"p\d+", name) is not None for name in arrays.files)
         chosen = [index for index in (wanted or range(count)) if index < count]
         solids = [solid_from(arrays[f"p{index}"], arrays[f"f{index}"].astype(np.int64)) for index in chosen]
     if not solids or any(solid is None for solid in solids):
         raise FileProblem("The saved copy of this file could not be read. Upload the file again.")
     return joined(solids)
+
+
+def load_colors(path, wanted=None):
+    """The same saved file as one solid for each color number, or nothing when it has a single color."""
+    found = {}
+    with np.load(path, allow_pickle=False) as arrays:
+        for name in arrays.files:
+            match = re.fullmatch(r"color(\d+)_(\d+)_points", name)
+            if match and (not wanted or int(match[1]) in wanted):
+                solid = solid_from(arrays[name], arrays[name[:-6] + "faces"].astype(np.int64))
+                if solid is None:
+                    return {}
+                found.setdefault(int(match[2]), []).append(solid)
+    return {number: joined(found[number]) for number in sorted(found)}
 
 
 if __name__ == "__main__":

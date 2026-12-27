@@ -1,4 +1,4 @@
-import { maxColors, maxParts, partsInstructions, readParts } from './parts.js';
+import { maxColors, maxParts, partsInstructions, readParts, readUploadColors } from './parts.js';
 import { importDefinitions, isImported, readImportOperation, wholeKinds } from './import-spec.js';
 
 const number = { type: 'number' };
@@ -141,10 +141,12 @@ export function applyCadPatch(base, patch, rejected) {
   const added = [...new Set(patch.assumptions)].slice(0, 10);
   const outdated = Array.isArray(patch.outdatedAssumptions) ? patch.outdatedAssumptions : [];
   const kept = base.assumptions.filter((note, index) => !outdated.includes(index + 1) && !added.includes(note));
+  // The colors of an uploaded file can get another shade, but which surface has which comes from the file.
+  const recolors = !isImported(base) || patch.colors?.length === base.colors?.length;
   return validateCadDesign({
     ...base, summary: patch.summary,
     layout: patch.layout ?? base.layout,
-    colors: patch.colors ?? base.colors, parts: patch.parts ?? base.parts,
+    colors: recolors && patch.colors || base.colors, parts: patch.parts ?? base.parts,
     needsReview: base.needsReview || patch.needsReview,
     assumptions: [...kept.slice(0, 10 - added.length), ...added],
     operations,
@@ -366,13 +368,13 @@ export function validateCadDesign(value, rejected) {
   }
   const operations = [];
   const imported = isImported(value);
-  // An uploaded file stays one part in the color picked in the preview.
+  // An uploaded file stays one part, in its own colors or in the one picked in the preview.
   const [partTotal, colorTotal] = [value.parts, value.colors].map(list => Array.isArray(list) && !imported ? list.length : 0);
   if (partTotal > maxParts || colorTotal > maxColors) throw new Error(`Use up to ${maxParts} parts and ${maxColors} colors.`);
   const begun = new Set();
   /** The part and color of an operation. Both are left out of a design that has neither. */
   function assigned(operation, result, index) {
-    if (result.action === 'paint' && !colorTotal) throw new Error(`Operation ${index + 1} “${result.label}” (${result.kind}): ${imported ? 'an uploaded model has one color for now, so nothing on it can be painted' : 'painting needs a list of colors'}.`);
+    if (result.action === 'paint' && !colorTotal) throw new Error(`Operation ${index + 1} “${result.label}” (${result.kind}): ${imported ? 'an uploaded model keeps the colors it came with, so nothing on it can be painted' : 'painting needs a list of colors'}.`);
     if (partTotal < 2 && !colorTotal) return result;
     const [part, color] = [operation.part ?? 1, operation.color ?? 0];
     const fault = !Number.isInteger(part) || part < 1 || part > Math.max(1, partTotal) ? `part ${part} is not in the list of parts`
@@ -393,7 +395,7 @@ export function validateCadDesign(value, rejected) {
     }
   }
   const assumptions = value.assumptions.map(item => words(item, 240));
-  const split = imported ? null : readParts(value, operations);
+  const split = imported ? readUploadColors(value) : readParts(value, operations);
   // Parts are placed by the app, so a design with several has no plate of its own.
   if (split?.parts.length > 1 && value.layout) value = { ...value, layout: 'single' };
   return {
