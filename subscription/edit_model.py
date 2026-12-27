@@ -755,7 +755,7 @@ def build(design, folder, tolerant=False, selection=None, previous=None):
         regions = divided(stock, colors, any(op["kind"] not in WHOLE for op in operations[1:]))
         part, painted = write_colors(folder / "result.mesh", str(design.get("name") or "Model")[:80], regions, origin, dimensions, hues)
         shown = list(regions.values())
-        for share in (0, 1e-4, 2e-4, 4e-4, 8e-4, 1.6e-3, 3.2e-3, 6.4e-3):
+        for share in (0, *(1e-4 * 1.4 ** step for step in range(14))):
             shown = [solid.simplify(max(dimensions) * share) for solid in shown] if share else shown
             if sum(solid.num_tri() for solid in shown) <= COLOR_PREVIEW_TRIANGLES:
                 break
