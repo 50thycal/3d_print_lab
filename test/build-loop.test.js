@@ -239,3 +239,52 @@ test('the reply names details added from the photo and keeps the unasked ones as
   assert.match(done.text, /^Cut the slots\.\n\nI also added 2 details from your photo/);
   assert.equal(done.check.unasked[0].detail, 'Two screw heads');
 });
+
+test('a finish nobody can see in the model is named for printing and never repaired', async () => {
+  const { calls, reply } = await run({
+    planning: true,
+    answers: request => {
+      if (request.stage === 'plan') return { plan: 'A tee.', requirements: ['The name is on the stem', 'The tee is printed in silk PLA'] };
+      if (request.stage === 'review') return { review: [met('The name is on the stem'), { requirement: 'The tee is printed in silk PLA', status: 'unseen', evidence: 'The model holds no material.', fix: '' }] };
+      return { reply: 'Here is the tee.', design: design('Tee', 'Name') };
+    },
+    compiles: () => solid(),
+  });
+  assert.equal(calls.filter(call => call.repair).length, 0);
+  assert.deepEqual(reply.check.missing, []);
+  assert.equal(reply.text, 'Here is the tee.\n\nNot something the model can hold, so still to set when you print: The tee is printed in silk PLA.');
+});
+
+test('a builder that explains twice why something cannot be done is believed, and its reason is kept', async () => {
+  const wrong = { requirement: 'The name glows', status: 'missing', evidence: 'It does not glow.', fix: 'Make it glow.' };
+  const { calls, reply, chat } = await run({
+    answers: request => request.stage === 'review' ? { review: [wrong] }
+      : request.repair ? { reply: 'A shape cannot glow.', design: null } : { reply: 'Here is the tee.', design: design('Tee', 'Name') },
+    compiles: () => solid(),
+  });
+  const repairs = calls.filter(call => call.repair);
+  assert.equal(repairs.length, loopLimits.declines);
+  assert.match(repairs[1].repair.issues[0], /said: “A shape cannot glow\.”/);
+  assert.ok(repairs[1].repair.issues.every(issue => issue.length <= 900));
+  assert.match(repairs[1].repair.issues[1], /The name glows/);
+  assert.equal(repairs[1].escalate, true);
+  assert.equal(reply.check.stop, 'declined');
+  assert.equal(reply.check.why, 'A shape cannot glow.');
+  assert.match(reply.text, /^“The name glows” isn’t right yet\. I stopped because I found no way/);
+  assert.equal(chat.versions.length, 1);
+});
+
+test('one answer in words does not end a repair that can still be made', async () => {
+  let turn = 0;
+  let reviews = 0;
+  const { reply } = await run({
+    answers: request => {
+      if (request.stage === 'review') return { review: [reviews++ ? met('A cup') : { requirement: 'A cup', status: 'missing', evidence: 'No cup.', fix: 'Add it.' }] };
+      return request.repair && ++turn === 1 ? { reply: 'The cup is there.', design: null } : { reply: 'Here is the board.', design: design('Base', 'Cup') };
+    },
+    compiles: () => solid(),
+  });
+  assert.equal(turn, 2);
+  assert.deepEqual(reply.check.missing, []);
+  assert.equal(reply.check.why, undefined);
+});

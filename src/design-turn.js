@@ -1,5 +1,5 @@
 import { readChatReply, readDimensionChecks, readModelId } from './spec.js';
-import { describeOutcome, findProblems, newLoop, progressLabel, recordAttempt, repairIssues, loopLimits } from './build-loop.js';
+import { declineIssue, describeOutcome, findProblems, newLoop, progressLabel, recordAttempt, repairIssues, loopLimits } from './build-loop.js';
 
 // The browser has to stay open for these builds, so they get fewer rounds than background builds.
 const browserLimits = { ...loopLimits, rounds: 6, patience: 3 };
@@ -20,6 +20,8 @@ export async function runDesignTurn(input, { generate, build, progress }) {
   let first;
   let modelId;
   let repair = null;
+  let declined = 0;
+  let said;
   let problems;
   while (true) {
     let attempted;
@@ -31,8 +33,13 @@ export async function runDesignTurn(input, { generate, build, progress }) {
       reply = readReply(payload);
       if (!reply.design && !repair) return { reply, modelId };
       if (!checks.length) checks = readDimensionChecks(payload.checks);
-      if (!reply.design) problems = findProblems({ error: 'The last response contained no geometry. Return the corrected design.' });
-      else {
+      if (!reply.design) {
+        // Words instead of a repair: ask once more, then believe it.
+        said = reply.reply;
+        if (++declined >= loopLimits.declines && best) return finish('declined');
+        problems = findProblems({ error: declineIssue(said) });
+      } else {
+        declined = 0;
         first ??= reply;
         attempted = reply.design;
         progress('Building and checking the 3D preview…', modelId);
@@ -70,7 +77,7 @@ export async function runDesignTurn(input, { generate, build, progress }) {
         }, modelId, issues: [...new Set(problems.map(problem => problem.text))],
       };
     }
-    const outcome = describeOutcome({ reply: first.reply, problems: best.problems, loop, adjusted: best.candidate.adjustedLabels, stop });
+    const outcome = describeOutcome({ reply: first.reply, problems: best.problems, loop, adjusted: best.candidate.adjustedLabels, stop, said: stop === 'declined' ? said : undefined });
     return {
       reply: { ...best.reply, reply: outcome.text },
       modelId, candidate: best.candidate, check: outcome.check, repaired: loop.round > 0,

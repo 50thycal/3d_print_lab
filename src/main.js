@@ -145,7 +145,7 @@ function photoReceiptText(receipt, count) {
   return Object.hasOwn(labels, receipt) ? labels[receipt] : '';
 }
 
-const checkMarks = { met: ['✓', 'Matches'], partly: ['~', 'Partly'], wrong: ['✕', 'Not right'], missing: ['✕', 'Missing'] };
+const checkMarks = { met: ['✓', 'Matches'], partly: ['~', 'Partly'], wrong: ['✕', 'Not right'], missing: ['✕', 'Missing'], unseen: ['•', 'Set when printing'] };
 
 // Only one password box at a time, so a password manager offers the owner code to the right one.
 $('api-key').closest('details')?.addEventListener('toggle', event => { $('api-key').type = event.target.open ? 'password' : 'text'; });
@@ -156,9 +156,10 @@ function checkDetails(check) {
   details.className = 'check-details';
   const summary = document.createElement('summary');
   const missing = check.missing ?? [];
-  const met = (check.items ?? []).filter(item => item.status === 'met').length;
+  const judged = (check.items ?? []).filter(item => item.status !== 'unseen');
+  const met = judged.filter(item => item.status === 'met').length;
   summary.textContent = missing.length ? 'See what’s missing and why'
-    : check.items?.length ? `${met} of ${check.items.length} requests checked` : 'What I checked';
+    : judged.length ? `${met} of ${judged.length} requests checked` : 'What I checked';
   details.classList.toggle('has-missing', missing.length > 0);
   const list = document.createElement('ul');
   const add = (kind, label, note) => {
@@ -184,6 +185,7 @@ function checkDetails(check) {
   for (const item of missing) add('missing', item.label, item.reason);
   for (const item of check.items ?? []) if (!missing.some(entry => entry.label === item.requirement)) add(item.status, item.requirement, item.evidence);
   const notes = [
+    check.why,
     check.about,
     check.rounds > 1 && `Took ${check.rounds} rounds.`,
     check.adjusted?.length && `Moved into contact with the surface: ${check.adjusted.join(', ')}.`,
