@@ -8,7 +8,7 @@ import { userMessage } from '../src/chat-message.js';
 import { chatFolder } from '../src/folders.js';
 import { readModelColor } from '../src/model-color.js';
 import { updateRecord } from './private-store.js';
-import { isImported } from '../src/import-spec.js';
+import { firstTryIssue, isImported } from '../src/import-spec.js';
 import { loadGuide } from './imported.js';
 
 export const isId = value => typeof value === 'string' && /^[\w-]{1,80}$/.test(value);
@@ -405,11 +405,12 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
       if (reply?.design && job.input.prototype) reply.design = { ...reply.design, concept: true, needsReview: true };
       if (reply && !reply.design) {
         // A question back is a fine answer to the request.
-        if (phase === 'build') return finish({ reply });
+        const unsure = isImported(job.input.previous) && !job.best && !repairing && job.components?.length > 0;
+        if (unsure ? loop.declined : phase === 'build') return finish({ reply });
         // During a repair, words mean the builder sees no way to do it. Ask the stronger model once more, then believe it.
         declined = (loop.declined ?? 0) + 1;
         if (job.best && declined >= loopLimits.declines) return conclude({ usage, said: reply.reply }, 'declined');
-        problem = declineIssue(reply.reply);
+        problem = unsure ? firstTryIssue(reply.reply) : declineIssue(reply.reply);
       } else if (reply && reply.design.engine !== 'cadquery') problem = 'The builder returned a design without CAD operations.';
     }
     if (problem) {

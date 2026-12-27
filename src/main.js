@@ -794,7 +794,7 @@ function showModel(preserveView = false) {
   $('preview-name').hidden = $('preview-name').textContent === $('preview-project').textContent;
   const several = model.parts?.length > 1;
   $('model-dimensions').textContent = several ? plural(model.parts.length, 'part') + ' to print' : millimeters(dimensions);
-  $('model-check').textContent = (several ? `On ${plural(Math.max(...model.parts.map(part => part.plate ?? 0)) + 1, 'plate')}` : (model.solidCount ?? 1) > 1 ? model.solidCount + ' separate solids' : 'One connected solid') + (model.previewUnavailable ? ' · Preview unavailable' : ' · ' + triangles.toLocaleString() + ' triangles');
+  $('model-check').textContent = (several ? `On ${plural(Math.max(...model.parts.map(part => part.plate ?? 0)) + 1, 'plate')}` : (model.solidCount ?? 1) > 1 ? model.solidCount + ' separate solids' : 'One connected solid') + (model.previewUnavailable ? ' · Preview unavailable' : ' · ' + triangles.toLocaleString() + (model.reducedPreview ? ' triangles shown, all of them in the download' : ' triangles'));
   $('model-summary').textContent = design.summary;
   $('model-check').title = design.summary;
   $('dimension-report-note').textContent = design.engine === 'cadquery'

@@ -35,7 +35,7 @@ jobs:
       - run: npm ci
       - run: 'pip install --only-binary :all: cadquery==2.7.0'
       - run: 'pip install --only-binary :all: manifold3d==4.0.0'
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps chromium && sudo apt-get install -yq imagemagick
       - run: npx vite build
       - run: node lab/parts.mjs pictures
       - name: Pictures in the log
