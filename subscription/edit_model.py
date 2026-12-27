@@ -388,9 +388,15 @@ def landmarks(solid):
         flat = [index for index in range(3) if abs(normal[index]) > 0.9998]
         extent = ", ".join(f"{axis} {short(bottom[index])} to {short(top[index])}" for index, axis in enumerate("xyz") if index not in flat)
         place = f"at {'xyz'[flat[0]]} = {short((bottom[flat[0]] + top[flat[0]]) / 2)}" if flat else "slanted"
+        if not flat and abs(normal[2]) > 0.5:
+            # A slope is only usable with its height at every point.
+            place += f" (z = {short(depth / normal[2])} {-normal[0] / normal[2]:+.4f} * x {-normal[1] / normal[2]:+.4f} * y)"
         full = area / max(1e-9, np.prod([top[index] - bottom[index] for index in range(3) if index not in flat])) if flat else 1
         lines.append(f"Flat face facing {name} {place}, {extent}, area {short(area)} mm2" + (f", covers {round(full * 100)}% of that rectangle" if full < 0.9 else "") + ".")
     for item in surface.rounds(solid):
+        # Rounded edges too fine to print only hide the rounds that matter.
+        if item["radius"] < 0.2:
+            continue
         axis = item["axis"]
         index = int(np.argmax(np.abs(axis)))
         upright = abs(axis[index]) > 0.9998
@@ -414,7 +420,7 @@ def heights(solid, low, high):
     """A coarse map of where the surface lies, seen from the top, the front and the right."""
     result = []
     for name, index, sign, across, up in (("top", 2, 1, 0, 1), ("front", 1, -1, 0, 2), ("right side", 0, 1, 1, 2)):
-        columns, rows = [np.linspace(low[axis], high[axis], count + 1)[:-1] + (high[axis] - low[axis]) / count / 2 for axis, count in ((across, 9), (up, 7))]
+        columns, rows = [np.linspace(low[axis], high[axis], count + 1)[:-1] + (high[axis] - low[axis]) / count / 2 for axis, count in ((across, 15), (up, 11))]
         grid = []
         for v in rows[::-1]:
             line = []

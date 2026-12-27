@@ -177,3 +177,45 @@ test('every turn about an uploaded file gets the measurements of the model it ch
   const chat = files.get('printlab/chats/chat.json').data;
   assert.equal(chat.messages.at(-1).check.kept, 0.98);
 });
+
+test('a first answer without a change is sent back once, and a question still reaches the user', async () => {
+  const run = async answers => {
+    const files = new Map();
+    const store = {
+      read: async path => structuredClone(files.get(path) ?? null),
+      remove: async path => { files.delete(path); },
+      write: async (path, data, etag) => { if (files.get(path)?.etag !== etag) return null; files.set(path, { data: structuredClone(data), etag: crypto.randomUUID() }); return true; },
+      asset: async () => null,
+    };
+    const queue = [];
+    const enqueue = async (id, phase, attempt = 0, step = 0, wait = 0) => { queue.push({ id, phase, attempt, step, wait }); };
+    const version = { design: file(), parent: -1, asset: '1'.repeat(64) };
+    await startBuild(store, enqueue, { id: 'job', chat: { id: 'chat', updated: 1, selected: 0, versions: [version], messages: [] }, input: { description: 'Add a tab', previous: file(), advanced: true }, planning: {} });
+    const builds = [];
+    const stl = Buffer.alloc(134); stl.writeUInt32LE(1, 80);
+    const [components, ...replies] = answers;
+    while (queue.length) {
+      await processBuild(queue.shift(), {
+        store, enqueue,
+        call: async (_action, request) => {
+          if (request.stage === 'review') return { status: 200, payload: { review: [{ requirement: 'A tab', status: 'met', evidence: 'Seen.', fix: '' }] } };
+          if (request.stage === 'plan') return { status: 200, payload: { reply: 'Plan', action: 'build', components, checks: [], requirements: ['A tab'] } };
+          builds.push(request);
+          const words = replies[builds.length - 1];
+          return { status: 200, payload: { reply: words ?? 'Added a tab.', choices: [], checks: [], design: words ? null : validateDesign({ ...file(), operations: [...file().operations, tab] }) } };
+        },
+        compile: async () => ({ status: 200, payload: { stl: stl.toString('base64'), dimensions: [65, 40, 20], origin: [0, 0, 0], volume: 1000, solidCount: 1, asset: '2'.repeat(64), imported: true, failures: [], adjusted: [], omittedOperations: [] } }),
+      });
+    }
+    return { builds, chat: files.get('printlab/chats/chat.json').data };
+  };
+  const pushed = await run([['Tab'], 'I could not access the mesh.']);
+  assert.equal(pushed.builds.length, 2);
+  assert.match(pushed.builds[1].repair.issues[0], /could not access the mesh.*Return the change now/s);
+  assert.equal(pushed.chat.versions.length, 2);
+  const asked = await run([['Tab'], 'Which side is the front?', 'Which side is the front?']);
+  assert.equal(asked.builds.length, 2);
+  assert.equal(asked.chat.versions.length, 1);
+  assert.match(asked.chat.messages.at(-1).text, /Which side is the front/);
+  assert.equal((await run([[], 'It is 65 mm long.'])).builds.length, 1, 'A plain question is answered at once.');
+});
