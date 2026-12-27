@@ -27,7 +27,10 @@ A colored model saves one more file, `.mesh`: a small description and the triang
 
 - `npm test` covers the design format and the contents of the 3MF.
 - `node e2e/shapes.mjs` builds the shapes whose names start with `color-` or `parts-` and checks that every piece is closed and that the pieces add up to the part.
+- `node lab/parts.mjs` opens a colored project and an older plain one in a browser, recolors, downloads, and saves pictures.
+- `node e2e/bambu.mjs` lets Bambu Studio itself open and slice sample files, and checks the objects, plates and filament colors it found.
+- `.github/workflows/checks.yml` runs all of these on every pull request.
 
 ## Still to prove
 
-The builder's new code has not run with real CadQuery yet, and no file has been opened in Bambu Studio itself. The file follows the reader and writer in its source code.
+A real print. The checks end at Bambu Studio slicing the file.

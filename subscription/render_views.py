@@ -139,6 +139,7 @@ def draw(triangles, normals, direction, size=TILE, cut=None, paint=None):
     grade = slopes.reshape(size, size, 2) / scale
     turned = np.where(hit, np.abs(facing[np.clip(owner, 0, None)]) if len(shown) else 0, 1).reshape(size, size)
     slope = np.zeros((size, size), dtype=bool)
+    tint = np.where(hit[:, None], paint[np.clip(owner, 0, None)], 0).reshape(size, size, 3) if paint is not None else None
     detail = 0
     for axis, sign in ((0, -1), (1, 1)):
         near = [slice(None)] * 2
@@ -151,7 +152,9 @@ def draw(triangles, normals, direction, size=TILE, cut=None, paint=None):
         # Facets seen almost edge-on are noise, not detail.
         ink = (step > 0.25) | (crease > 0.3) & (np.minimum(turned[near], turned[far]) > 0.2)
         slope[far] |= ink
-        detail += int((ink & (np.minimum(turned[near], turned[far]) > 0.75) & hit.reshape(size, size)[near] & hit.reshape(size, size)[far]).sum())
+        # A flush inlay has no step to draw, but its outline is detail too.
+        border = (tint[far] != tint[near]).any(2) if paint is not None else False
+        detail += int(((ink | border) & (np.minimum(turned[near], turned[far]) > 0.75) & hit.reshape(size, size)[near] & hit.reshape(size, size)[far]).sum())
     image[slope] = image[slope] * 0.25 + 10
     # In millimeters: the round end of a long thin part fills its tile, so its pixels would outweigh lettering along the side.
     return image.clip(0, 255).astype(np.uint8), detail / scale
@@ -212,9 +215,7 @@ def color_sheet(names, wholes, painted):
         look = lambda direction, size=TILE: draw(triangles, normals, direction, size, paint=hues)
         sides = {side: look(direction) for side, direction in SIDES}
         plain, plain_normals, _ = surface(whole)
-        # Color counts as detail too: an inlay has no step to draw.
-        flat = {side: len(np.unique((image.reshape(-1, 3) // 40).astype(int), axis=0)) for side, (image, _) in sides.items()}
-        best = max(SIDES, key=lambda side: sides[side[0]][1] + 40 * flat[side[0]])
+        best = max(SIDES, key=lambda side: sides[side[0]][1])
         busiest.append((best, triangles, normals, hues))
         points = plain.reshape(-1, 3)
         middle, extent = (points.min(0) + points.max(0)) / 2, np.ptp(points, axis=0)
