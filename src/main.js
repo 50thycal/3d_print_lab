@@ -13,6 +13,8 @@ import { userMessage } from './chat-message.js';
 import { defaultModelColor, readModelColor } from './model-color.js';
 import { chatFolder, folderName, foldersFrom } from './folders.js';
 import { cloudWorkspace, modelFile } from './cloud-workspace.js';
+import { describeImportStep, isImported, placedOperations } from './import-spec.js';
+import { checkFile, importDesign, introduce, partChoices, scaleChoices, uploadModel } from './model-upload.js';
 
 const $ = id => document.getElementById(id);
 const description = $('description');
@@ -185,6 +187,7 @@ function checkDetails(check) {
   const notes = [
     check.why,
     check.about,
+    check.kept > 0 && `${check.kept > 0.999 ? 'More than 99.9' : Math.floor(check.kept * 1000) / 10}% of your file’s own surface is untouched.`,
     check.rounds > 1 && `Took ${check.rounds} rounds.`,
     check.adjusted?.length && `Moved into contact with the surface: ${check.adjusted.join(', ')}.`,
     !check.pictured && 'The solid was checked, but the finished shape was not compared with your request.',
@@ -216,6 +219,19 @@ function checkDetails(check) {
   details.append(...notes.map(note => {
     const line = document.createElement('p');
     line.textContent = note;
+    return line;
+  }));
+  return details;
+}
+
+function fileDetails(lines) {
+  const details = document.createElement('details');
+  details.className = 'check-details';
+  const summary = document.createElement('summary');
+  summary.textContent = 'About this file';
+  details.append(summary, ...lines.map(text => {
+    const line = document.createElement('p');
+    line.textContent = text;
     return line;
   }));
   return details;
@@ -257,6 +273,7 @@ function renderConversation({ latest = false } = {}) {
       item.append(issues);
     }
     if (turn.role === 'assistant' && turn.check) item.append(checkDetails(turn.check));
+    if (turn.role === 'assistant' && Array.isArray(turn.about) && turn.about.length) item.append(fileDetails(turn.about));
     const receiptText = turn.role === 'assistant' && photoReceiptText(turn.photoReceipt, turn.photoCount);
     if (receiptText) {
       const receipt = document.createElement('small');
@@ -380,7 +397,7 @@ function refreshControls() {
   $('measure-tools').classList.toggle('has-value', Boolean(measurement.value.trim() || $('photo-on-grid').checked));
   for (const id of ['attach-tools', 'measure-tools']) $(id).disabled = busy || pending;
   $('load-sample').hidden = mode === 'unavailable' || revising || Boolean(conversation.length);
-  for (const id of ['generate', 'discuss', 'prototype-mode', 'apply-edits', 'load-sample', 'new-design', 'library-new-project', 'import-json', 'new-folder', 'version-select', 'compare-version', 'compare-source']) $(id).disabled = busy;
+  for (const id of ['generate', 'discuss', 'prototype-mode', 'apply-edits', 'load-sample', 'new-design', 'library-new-project', 'library-open-model', 'open-model', 'import-json', 'new-folder', 'version-select', 'compare-version', 'compare-source']) $(id).disabled = busy;
   for (const id of ['generate', 'discuss', 'prototype-mode', 'apply-edits', 'load-sample', 'import-json']) $(id).disabled ||= pending;
   for (const id of ['generate', 'discuss']) $(id).disabled ||= addingPhotos;
   for (const id of ['photo', 'camera', 'take-photo']) $(id).disabled = addingPhotos || pending || photos.length >= maxReferencePhotos;
@@ -397,7 +414,7 @@ function refreshControls() {
   $('compare-source').disabled ||= !model;
   $('apply-edits').disabled ||= !model;
   for (const control of document.querySelectorAll('[data-assembly-edit]')) control.disabled = busy || pending;
-  $('export-step').hidden = !model?.step && !model?.asset;
+  $('export-step').hidden = !model?.step && !model?.asset || model.exact === false;
   const exportNote = model?.design.concept ? 'Concept preview. Build with Prototype mode off to enable model downloads.'
     : model?.design.needsReview && !$('confirm-dimensions').checked ? 'Confirm the dimensions below to enable downloads.' : '';
   status($('model-export-note'), exportNote);
@@ -462,10 +479,11 @@ function renderFeatures() {
     change.className = 'link-button feature-change';
     change.textContent = 'Change this';
     change.addEventListener('click', () => marking.feature(feature));
-    item.append(jump, change);
+    item.append(jump, ...(isImported(model.design) && !placedOperations(model.design).includes(feature) ? [] : [change]));
     if (advanced) {
       const kind = document.createElement('p');
-      kind.textContent = feature.kind === 'text' ? `Lettering · “${feature.text}”`
+      kind.textContent = isImported(model.design) && describeImportStep(feature) ? describeImportStep(feature)
+        : feature.kind === 'text' ? `Lettering · “${feature.text}”`
         : feature.kind === 'assemblyPattern' ? `${feature.count} copies · ${feature.pitch} mm pitch · ${feature.lengthScale}× length`
         : feature.kind;
       item.append(kind);
@@ -1079,11 +1097,11 @@ async function openModel({ preserveView = false, fallback, save = false } = {}) 
     mode = 'unavailable';
     showModel();
     if (version) {
-      const missing = error.status === 404 ? 'This model version could not be loaded. Choose another version or start a new project.'
+      const missing = error.code === 'missing_upload' ? error.message : error.status === 404 ? 'This model version could not be loaded. Choose another version or start a new project.'
         : 'This model could not be loaded. Try again, or choose another version.';
       status($('version-status'), missing, true);
       status(viewerMessage, missing);
-      $('retry-model').hidden = error.status === 404;
+      $('retry-model').hidden = error.status === 404 || error.code === 'missing_upload';
     } else status(viewerMessage, 'The geometry engine could not load.');
   }
 }
@@ -1320,6 +1338,105 @@ for (const id of ['photo', 'camera']) $(id).addEventListener('change', event => 
 for (const [button, dialog] of [['attach-tools', 'attachment-dialog'], ['measure-tools', 'measurement-dialog'], ['suggestion-tools', 'suggestion-dialog']]) {
   $(button).addEventListener('click', () => $(dialog).showModal());
 }
+// --- Opening an existing 3D file ---
+
+let upload = null;
+const uploadDialog = $('upload-dialog');
+
+function chooseModel() {
+  if ($('attachment-dialog').open) $('attachment-dialog').close();
+  // Uploaded files are kept in the workspace, so this needs the owner code.
+  if (!owner || !workspaceEnabled) {
+    if (subscription.checking()) return void subscription.settled().then(chooseModel);
+    return $('open-settings').click();
+  }
+  $('model-source').value = '';
+  $('model-source').click();
+}
+
+function uploadStep(text, share) {
+  $('upload-progress').hidden = false;
+  $('upload-choices').hidden = true;
+  if (Number.isFinite(share)) $('upload-bar').value = Math.round(share * 100);
+  else $('upload-bar').removeAttribute('value');
+  $('upload-step').textContent = text;
+}
+
+function showUploadProblem(error) {
+  $('upload-progress').hidden = true;
+  $('upload-choices').hidden = true;
+  $('retry-upload').hidden = false;
+  status($('upload-status'), error.message || 'The file could not be opened.', true);
+}
+
+function askAboutUpload(job, parts, sizes) {
+  $('upload-progress').hidden = true;
+  $('upload-part-field').hidden = !parts.choices.length;
+  setOptions($('upload-part'), parts.choices.map(({ value, label }) => new Option(label, value)), parts.choices[0]?.value ?? 'all');
+  const showScales = () => {
+    const part = $('upload-part').value;
+    const known = part && part !== 'all' ? scaleChoices(job.info.objects[Number(part)].size) : sizes;
+    setOptions($('upload-scale'), known.choices.map(({ scale, label }) => new Option(label, scale)), String(known.suggested));
+    $('upload-scale-field').hidden = known.choices.length < 2 || !known.unsure;
+    $('upload-scale-note').textContent = Math.max(...job.info.size) > 500 ? 'This is larger than PrintLab can build.' : 'Surface files don’t say which unit they use, and this one would be tiny in millimetres.';
+  };
+  $('upload-part').onchange = showScales;
+  showScales();
+  $('upload-choices').hidden = false;
+}
+
+async function receiveModel(file) {
+  const job = { file, stop: new AbortController() };
+  upload?.stop.abort();
+  upload = job;
+  status($('upload-status'));
+  $('retry-upload').hidden = true;
+  $('upload-name').textContent = file.name;
+  if (!uploadDialog.open) uploadDialog.showModal();
+  try {
+    checkFile(file);
+    uploadStep('Preparing…');
+    job.info = await uploadModel(file, { signal: job.stop.signal, onProgress: share => { if (upload === job) uploadStep(share === null ? 'Reading the model…' : `Sending · ${Math.round(share * 100)}%`, share); } });
+    if (upload !== job) return;
+    const parts = partChoices(job.info);
+    const sizes = scaleChoices(job.info.size);
+    if (parts.unsure || sizes.unsure) askAboutUpload(job, parts, sizes);
+    else await openUpload(job, { part: 'all', scale: 1 });
+  } catch (error) {
+    if (upload === job) showUploadProblem(error);
+  }
+}
+
+async function openUpload(job, choice) {
+  uploadStep('Opening the model…');
+  const design = validateDesign(importDesign(job.info, job.file.name, choice));
+  const candidate = await buildPreview(design);
+  if (upload !== job) return;
+  whenFree(() => {
+    if (upload !== job) return;
+    upload = null;
+    uploadDialog.close();
+    if (chat.messages.length || chat.versions.length || chat.pending) openChat(newChat(selectedFolder ?? ''));
+    else if (selectedFolder) chat.folder = selectedFolder;
+    const version = installModel(candidate);
+    saveConversation([...conversation, { ...introduce(job.info, candidate, job.file.name), version }]);
+    goTo('preview');
+  });
+}
+
+for (const id of ['open-model', 'library-open-model', 'retry-upload']) $(id).addEventListener('click', chooseModel);
+$('model-source').addEventListener('change', event => {
+  const [file] = event.target.files;
+  if (file) void receiveModel(file);
+});
+$('confirm-upload').addEventListener('click', () => {
+  const job = upload;
+  if (!job?.info) return;
+  openUpload(job, { part: $('upload-part-field').hidden ? 'all' : $('upload-part').value, scale: $('upload-scale-field').hidden ? 1 : Number($('upload-scale').value) }).catch(error => { if (upload === job) showUploadProblem(error); });
+});
+$('cancel-upload').addEventListener('click', () => uploadDialog.close());
+uploadDialog.addEventListener('close', () => { upload?.stop.abort(); upload = null; });
+
 $('choose-model-file').addEventListener('click', () => $('model-file').click());
 $('model-file').addEventListener('change', event => {
   const file = event.target.files[0];

@@ -8,6 +8,8 @@ import { userMessage } from '../src/chat-message.js';
 import { chatFolder } from '../src/folders.js';
 import { readModelColor } from '../src/model-color.js';
 import { updateRecord } from './private-store.js';
+import { isImported } from '../src/import-spec.js';
+import { loadGuide } from './imported.js';
 
 export const isId = value => typeof value === 'string' && /^[\w-]{1,80}$/.test(value);
 export const chatPath = id => 'printlab/chats/' + id + '.json';
@@ -71,7 +73,7 @@ export async function startBuild(store, enqueue, body, legacyStore) {
         }
       }
     }
-    if (!await store.write(path, { chatId: chat.id, input: buildInput, hasPhoto: images.length > 0, photoCount: images.length, planning, phase: planning ? 'plan' : 'build' })) {
+    if (!await store.write(path, { chatId: chat.id, input: buildInput, hasPhoto: images.length > 0, photoCount: images.length, planning, phase: planning ? 'plan' : 'build', ...(isImported(previous) && version?.asset && { before: version.asset }) })) {
       const raced = await store.read(path);
       if (raced?.data.chatId !== chat.id) throw new Error('This build belongs to a different chat.');
     }
@@ -226,7 +228,7 @@ async function deliver(store, id, record, { stop, attempt, model, photoReceipt =
   return finishBuild(store, id, record, attempt, {
     reply: { ...best.reply, reply: outcome.text, choices: best.problems.length ? ['Keep working on what is missing', 'Leave those details out'] : best.reply.choices },
     // The picture check runs on the planning model. The label names the one that built the shape.
-    candidate: best.candidate, check: outcome.check, model: record.data.model ?? model, photoReceipt,
+    candidate: best.candidate, check: { ...outcome.check, ...(best.kept && { kept: best.kept }) }, model: record.data.model ?? model, photoReceipt,
   });
 }
 
@@ -328,8 +330,16 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
     return { ...input, images };
   };
   // The ticket survives this function, so a long answer is picked up by the next delivery.
+  // The AI cannot know a file it did not design, so it gets measurements and a ruled picture of the model as it is.
+  const withGuide = async input => {
+    const base = input.built?.design ?? input.repair?.candidate ?? input.previous;
+    if (!isImported(base)) return input;
+    const asset = (phase === 'review' ? null : job.current) ?? job.before;
+    const guide = await loadGuide(store, asset) ?? (job.input.previous && await loadGuide(store, (await compile(job.input.previous, null, {})).payload.asset));
+    return guide ? { ...input, guide } : input;
+  };
   const generate = async input => {
-    const result = await call('generate', await withPhoto(input), progress, { ticket: `${id}-${attempt}-${step}` });
+    const result = await call('generate', await withGuide(await withPhoto(input)), progress, { ticket: `${id}-${attempt}-${step}` });
     if (result.status === 409 || result.status === 503) throw asError(result);
     if (result.status === 202) {
       if (wait + 1 < maxWaits) return null;
@@ -368,7 +378,7 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
     const target = worse ? best.attempted : attempted;
     const targets = worse ? best.problems : problems;
     return next('repair', {
-      ...merged, loop: { ...verdict.loop, round }, label: progressLabel(targets, round),
+      ...merged, ...(isImported(attempted) && { current: (worse ? best : candidate)?.candidate.asset ?? job.current }), loop: { ...verdict.loop, round }, label: progressLabel(targets, round),
       input: { ...job.input, escalate: verdict.loop.sinceBest >= 2 || problems.some(problem => verdict.loop.tries[problem.key] >= 3), repair: { candidate: target ?? null, issues: repairIssues(targets, verdict.loop), checks: state.checks ?? job.checks ?? [] } },
     });
   };
@@ -425,7 +435,7 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
     const { design } = job.best.candidate;
     const { repair: _repair, previous: _previous, ...brief } = job.input;
     let result;
-    try { result = await generate({ ...brief, ...job.planning, model: null, effort: null, stage: 'review', render: job.render, built: { dimensions: job.dimensions, views: job.views, design } }); }
+    try { result = await generate({ ...brief, ...job.planning, model: null, effort: null, stage: 'review', render: job.render, built: { dimensions: job.dimensions, views: job.views, change: job.change, design } }); }
     catch (error) { if (error.code !== 'photo_unavailable') throw error; }
     if (result === null) return keepWaiting();
     // The solid is already complete. A picture check that cannot run is not a reason to withhold it.
@@ -454,12 +464,12 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
     const round = loop.round + 1;
     const nextLoop = { ...state.loop, tries, round, sinceBest: 0, bestScore: undefined };
     return next('repair', {
-      ...state, reviewed: leading, best: leading.best, loop: nextLoop, label: progressLabel(problems, round),
+      ...state, ...(isImported(job.best.attempted) && { current: job.best.candidate.asset }), reviewed: leading, best: leading.best, loop: nextLoop, label: progressLabel(problems, round),
       input: { ...job.input, requirements, escalate: stay > 0, repair: { candidate: job.best.attempted, issues: repairIssues(problems, nextLoop), checks: job.checks ?? [] } },
     });
   }
 
-  const compiled = await compile(job.reply.design, null, { tolerant: true, lastPass: wait + 1 >= maxPasses });
+  const compiled = await compile(job.reply.design, null, { tolerant: true, lastPass: wait + 1 >= maxPasses, ...(isImported(job.input.previous) && { previous: job.input.previous }) });
   if (compiled.status === 503) throw asError(compiled);
   if (compiled.status === 202) {
     const { done, total } = compiled.payload;
@@ -476,10 +486,11 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
   const problems = findProblems({ failures, rejected: job.rejected, dimensions: built.dimensionReport });
   const candidate = {
     reply: job.reply, attempted: built.attempted, pictured: compiled.payload.pictured === true, adjusted: adjusted.map(({ index }) => job.reply.design.operations[index].label),
+    ...(compiled.payload.imported && { kept: compiled.payload.keptSurface }),
     candidate: { design: built.design, dimensionReport: built.dimensionReport, asset: built.asset, previewUnavailable: built.previewUnavailable, omittedLabels: built.omittedLabels },
   };
   if (problems.length) return continueWith(problems, {}, { candidate, attempted: built.attempted, hasModel: true });
   const best = { ...candidate, problems: [] };
   if (!compiled.payload.render) return conclude({ best });
-  return next('review', { best, render: compiled.payload.render, views: compiled.payload.views ?? [], dimensions: built.dimensions });
+  return next('review', { best, render: compiled.payload.render, views: compiled.payload.views ?? [], change: compiled.payload.change, dimensions: built.dimensions });
 }
