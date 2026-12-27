@@ -697,7 +697,7 @@ def write_colors(path, name, regions, origin, dimensions, hues):
     for number, solid in regions.items():
         points, faces, _ = arrays(solid)
         fine[number] = (points - origin)[faces].astype("<f4")
-    plate, x, y = load_kernel().lay_out([dimensions], len(regions) > 1)[0]
+    plate, x, y = load_kernel().lay_out([dimensions], [set(regions)])[0]
     header = json.dumps({"version": 1, "bed": load_kernel().BED, "parts": [{"name": name, "size": dimensions, "plate": plate, "bed": [x, y],
                          "regions": [{"color": number, "triangles": len(mesh)} for number, mesh in fine.items()]}]}).encode()
     path.write_bytes(len(header).to_bytes(4, "little") + header + b"".join(mesh.tobytes() for mesh in fine.values()))
