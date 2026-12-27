@@ -4,6 +4,7 @@ import { inflateRawSync } from 'node:zlib';
 import { bambuFile, readPartsFile, readTriangles, singlePart, weld } from '../src/bambu-file.js';
 import { applyCadPatch, validateCadDesign } from '../src/cad-spec.js';
 import { colorOf, readPalette, shapeOnly, writePalette } from '../src/parts.js';
+import { needsSupports } from '../src/overhangs.js';
 import { placeTowers, towerSize } from '../src/plate-room.js';
 
 const at = (x, y, z) => ({ x, y, z });
@@ -153,4 +154,22 @@ test('the tower of a multi-color print never stands on the model', async () => {
   assert.equal(placeTowers([{ ...board, size: [230, 230, 8] }])[0].crowded, true);
   const piece = color => ({ color, positions: box3(230, 230, 5) });
   await assert.rejects(bambuFile({ name: 'Big', colors: [white, red], parts: [{ name: 'Big', plate: 0, bed: [128, 128], regions: [piece(1), piece(2)] }] }), /60 mm of free bed/);
+});
+
+test('the Bambu Studio file turns supports on for the parts that hang in the air', async () => {
+  const slab = (x, y, z, width, depth, height) => box3(width, depth, height).map((value, index) => value + [x, y, z][index % 3]);
+  const part = (name, ...solids) => ({ name, plate: 0, bed: [128, 128], regions: solids.map(positions => ({ color: 1, positions: Float32Array.from(positions) })) });
+  const settings = async parts => {
+    const files = unzip(await bambuFile({ name: 'Test', colors: [white], parts }));
+    return [JSON.parse(files['Metadata/project_settings.config']).enable_support, files['Metadata/model_settings.config'].match(/enable_support" value="0/g)?.length ?? 0];
+  };
+  const post = slab(0, 0, 0, 5, 20, 20);
+  const table = part('Table', post, slab(-10, 0, 20, 25, 20, 3));
+  const tile = part('Tile', slab(0, 0, 0, 40, 40, 4), slab(5, 5, 4, 10, 10, 1));
+  assert.deepEqual(await settings([table]), ['1', 0]);
+  assert.deepEqual(await settings([tile]), ['0', 0], 'Two colors on top of each other are no gap');
+  assert.deepEqual(await settings([table, tile]), ['1', 1], 'Only the tile goes without');
+  assert.equal(needsSupports(part('Doorway', post, slab(20, 0, 0, 5, 20, 20), slab(0, 0, 20, 25, 20, 3)).regions), false, 'Filament spans 15 mm between two sides');
+  assert.equal(needsSupports(part('Rim', slab(0, 0, 0, 20, 20, 20), slab(-2, -2, 20, 24, 24, 3)).regions), false, 'A small rim holds');
+  assert.equal(needsSupports(part('Loose', slab(0, 0, 0, 20, 20, 2), slab(5, 5, 10, 4, 4, 2)).regions), true);
 });
