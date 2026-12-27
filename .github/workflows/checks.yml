@@ -44,9 +44,13 @@ jobs:
           mkdir -p ~/.config/BambuStudio bambu
           echo '{"app":{"language":"en_US","region":"North America","stealth_mode":"true","sync_user_preset":"false","check_stable_update_only":"false"},"firstguide":{"finish":"true","privacyuse":"false"},"models":[{"vendor":"BBL","model":"Bambu Lab X2D","nozzle_diameter":"\"0.2\";\"0.4\""}]}' > ~/.config/BambuStudio/BambuStudio.conf
           Xvfb :77 -screen 0 1600x1000x24 & export DISPLAY=:77; sleep 2
-          "$RUNNER_TEMP/bambu/squashfs-root/AppRun" "$PWD/e2e/once/C 10.3mf" > bambu/window.log 2>&1 &
-          for shot in 1 2 3; do sleep 15; import -window root bambu/window-$shot.png; echo "PICTURE window $shot"; convert bambu/window-$shot.png -resize 1300x -quality 60 jpg:- | base64 -w 4000 | sed 's/^/ROW /'; echo END; xdotool key Return || true; done
-          xdotool key ctrl+r; sleep 40; import -window root bambu/window-4.png; echo "PICTURE window 4"; convert bambu/window-4.png -resize 1300x -quality 60 jpg:- | base64 -w 4000 | sed 's/^/ROW /'; echo END
+          shot() { import -window root "bambu/$1.png"; echo "PICTURE $1"; convert "bambu/$1.png" -resize 1300x -quality 60 jpg:- | base64 -w 4000 | sed 's/^/ROW /'; echo END; }
+          for file in "C 10" "C 40"; do
+            "$RUNNER_TEMP/bambu/squashfs-root/AppRun" "$PWD/e2e/once/$file.3mf" > "bambu/window $file.log" 2>&1 & studio=$!
+            sleep 28; xdotool mousemove 1101 732 click 1 || true; sleep 4; shot "open-$file"
+            xdotool mousemove 1195 149 click 1 || true; sleep 45; shot "sliced-$file"
+            kill $studio || true; sleep 3
+          done
       - uses: actions/upload-artifact@v4
         if: always()
         with: { name: bambu-studio, path: bambu, if-no-files-found: ignore }
