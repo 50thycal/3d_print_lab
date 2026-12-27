@@ -1,4 +1,4 @@
-import { featuresNear, maxMarks, maxNote, middleOf, noteStarters, readMarks } from './marks.js';
+import { featuresNear, maxMarks, maxNote, middleOf, noteStarters, readMarks, sizeStarter } from './marks.js';
 
 const storageKey = 'printlab-marks-v1';
 
@@ -99,6 +99,7 @@ export function createMarking({ viewer, state, send, photoSlots, preparePhoto, s
       row.append(button);
       return row;
     }));
+    $('mark-pins').hidden = !viewer;
     $('mark-pins').replaceChildren(...list.map((mark, index) => {
       const pin = document.createElement('button');
       pin.type = 'button';
@@ -137,17 +138,20 @@ export function createMarking({ viewer, state, send, photoSlots, preparePhoto, s
       const button = document.createElement('button');
       button.type = 'button';
       button.className = 'button outline compact';
-      button.textContent = starter.trim().replace(/:$/, '…').replace(/( to| this)$/, (match, word) => starter.endsWith(' ') ? word + '…' : word);
+      button.textContent = starter === sizeStarter ? 'Must fit a piece…' : starter.endsWith(' ') ? starter.replace(/:? $/, '…') : starter;
       button.addEventListener('click', () => {
-        $('mark-note').value = starter;
-        $('mark-note').focus();
-        $('mark-note').setSelectionRange(starter.length, starter.length);
+        const field = $('mark-note');
+        const written = starter === sizeStarter && field.value.trim();
+        field.value = (written ? written.replace(/([^.!?:])$/, '$1.') + ' ' : '') + starter;
+        field.focus();
+        field.setSelectionRange(field.value.length, field.value.length);
       });
       return button;
     }));
     drawPhoto();
     $('mark-dialog').showModal();
-    if (!mark.note) $('mark-note').focus();
+    // On a phone the keyboard would cover the starters, so it waits for a tap.
+    if (!mark.note && !matchMedia('(pointer: coarse)').matches) $('mark-note').focus();
   }
 
   $('mark-note').maxLength = maxNote;

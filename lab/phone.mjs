@@ -166,6 +166,9 @@ try {
     await page.locator('#mark-starters button').first().click();
     await page.keyboard.type('a slot shaped like a cup, handle on the right');
     const photo = await page.evaluate(() => { const canvas = document.createElement('canvas'); canvas.width = 400; canvas.height = 300; canvas.getContext('2d').fillRect(50, 50, 200, 200); return canvas.toDataURL('image/png').split(',')[1]; });
+    await page.getByRole('button', { name: 'Must fit a piece…' }).click();
+    await page.keyboard.type('13 x 12');
+    if (await page.locator('#mark-note').inputValue() !== 'Missing here: a slot shaped like a cup, handle on the right. It has to fit a piece of this size in mm: 13 x 12') throw new Error('The size did not join the note.');
     await page.locator('#mark-photo').setInputFiles({ name: 'close-up.png', mimeType: 'image/png', buffer: Buffer.from(photo, 'base64') });
     await page.locator('#mark-photo-preview').waitFor();
     await snap('mark-note');

@@ -36,7 +36,7 @@ export const markLines = marks => marks.map((mark, index) => `${index + 1}. ${ma
 /** Each mark is checked on the finished model like any other request. */
 export const markRequirements = marks => (marks ?? []).map((mark, index) => `Mark ${index + 1}${nameOf(mark)}: ${mark.note}`);
 
-export const markGuidance = 'The user pointed at these places on the model in currentDesign. Coordinates are in that design’s own frame, in millimeters. at is the spot, or the middle of the area they drew, and area is the box around it. facing is the direction the surface looks. near names the closest operations, nearest first. Make the change each note asks for at that place and nowhere else. Words like this, it and here mean the marked place or the nearest operation. When photo is given, that reference photo is a close-up of this spot: copy the outline, count, spelling and orientation it shows. A note about something missing means it has to be added there, so make room for it without removing other details.';
+export const markGuidance = 'The user pointed at these places on the model in currentDesign. Coordinates are in that design’s own frame, in millimeters. at is the spot, or the middle of the area they drew, and area is the box around it. facing is the direction the surface looks. near names the closest operations, nearest first. Make the change each note asks for at that place and nowhere else. Words like this, it and here mean the marked place or the nearest operation. When photo is given, that reference photo is a close-up of this spot: copy the outline, count, spelling and orientation it shows. A note about something missing means it has to be added there, so make room for it without removing other details. A slot or holder has to fit its loose piece. When the note gives the size of the piece, make the opening 0.4 mm larger each way and widen what surrounds it if needed. Without a size, scale it from the photo against neighbors whose size is known, not from the space that happens to be free, and say in reply which size you assumed. Start from currentDesign exactly as it is. The user may have gone back to an earlier version, so do not bring back a later change it does not have.';
 
 export const markPrompt = marks => marks?.length ? { guidance: markGuidance, spots: marks.map((mark, index) => ({ mark: index + 1, ...mark })) } : undefined;
 
@@ -110,10 +110,11 @@ export function middleOf(op) {
   return readPoint(plus({ x: 0, y: 0, z: 0 }, sum, 1 / Math.max(1, all.length)));
 }
 
-/** Starters that fit what was tapped. One ending in a space waits for the rest of the sentence. */
+/** Starters that fit what was tapped. One ending in a space waits for the rest of the sentence. The last one adds to a note. */
+export const sizeStarter = 'It has to fit a piece of this size in mm: ';
 export function noteStarters(nearest) {
   const starters = ['Missing here: ', 'Should look like: '];
   if (nearest?.kind === 'text') starters.push('Change the text to ');
   else if (nearest?.action === 'cut') starters.push('Make this deeper');
-  return [...starters, 'Make this bigger', 'Move this ', 'Remove this'];
+  return [...starters, 'Make this bigger', 'Move this ', 'Remove this', sizeStarter];
 }

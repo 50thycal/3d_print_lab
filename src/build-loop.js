@@ -75,7 +75,7 @@ export function shortName(text, max = 34) {
 }
 
 /** What the user reads, and the record kept one tap behind it. With something missing, that comes first. */
-export function describeOutcome({ reply = '', problems = [], loop, review, unasked = [], adjusted = [], stop, usage, picture }) {
+export function describeOutcome({ reply = '', problems = [], loop, review, unasked = [], added = 0, adjusted = [], stop, usage, picture }) {
   const missing = problems.filter((problem, index) => problems.findIndex(other => other.key === problem.key) === index)
     .map(({ key, reason }) => ({ label: key.slice(0, 160), reason: String(reason).slice(0, 260) }));
   const ending = {
@@ -88,7 +88,7 @@ export function describeOutcome({ reply = '', problems = [], loop, review, unask
     ? missing.length === 1 ? 'One thing isn’t right yet' : `${missing.length} things aren’t right yet`
     : short.length === 1 ? `“${short[0]}” isn’t right yet` : `“${short.join('” and “')}” aren’t right yet`;
   return {
-    text: missing.length ? `${subject}. ${ending} Everything else is in the model.` : [reply, ending].filter(Boolean).join('\n\n'),
+    text: missing.length ? `${subject}. ${ending} Everything else is in the model.` : [reply, added && `I also added ${plural(added, 'detail')} from your photo that the model didn’t have.`, ending].filter(Boolean).join('\n\n'),
     check: {
       rounds: loop.round + 1, pictured: Boolean(review?.length), ...(picture && { picture }),
       items: (review ?? []).map(({ requirement, status, evidence }) => ({ requirement, status, evidence })),

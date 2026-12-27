@@ -138,6 +138,8 @@ What changed:
 - Every entry under Edit features has the same thing as **Change this**, for screens without the 3D view.
 - The list can hold 40 things now, and the planner goes over each photo area by area.
 - The picture check looks over the photos once more for anything the list left out. If the request asked for it, it is built in the same run. If not, the reply offers it with one button.
+- Checked once on the real servers: four marks and one photo with close-ups on the 85-operation board. All four came out in two rounds and eight minutes. The last look at the photo found seven more details, built six and offered one.
+- That run also showed two faults. The slots for loose pieces were narrower than in the photo, and a change from a later version came back although an earlier one was open. A note can now carry the size of the piece that has to fit, and the builder starts from the version that is open.
 - `PRINTLAB_SCENE=marks node lab/phone.mjs` walks through it at phone size.
 
 ## Where it stands

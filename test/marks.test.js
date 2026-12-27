@@ -18,6 +18,7 @@ test('a mark names the feature under it, not the board around it', () => {
   assert.equal(featuresNear(design, { x: 60, y: 20, z: 3 })[0].label, 'Board');
   assert.deepEqual(middleOf(design.operations[2]), { x: 25, y: -60, z: 3 });
   assert.ok(noteStarters(design.operations[1]).includes('Change the text to '));
+  assert.ok(noteStarters().at(-1).includes('size in mm'));
 });
 
 test('marks are cleaned, limited and carried into the request', () => {

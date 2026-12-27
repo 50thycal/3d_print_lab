@@ -221,8 +221,8 @@ async function finishBuild(store, id, record, attempt, { reply, candidate, issue
 
 /** Hand over the best model this job has made, and say plainly what is still wrong with it. */
 async function deliver(store, id, record, { stop, attempt, model, photoReceipt = record.data.photoReceipt } = {}) {
-  const { best, loop, usage, summary } = record.data;
-  const outcome = describeOutcome({ reply: summary ?? best.reply.reply, problems: best.problems, loop, review: best.review, unasked: best.unasked, adjusted: best.adjusted, stop, usage, picture: best.pictured && best.candidate.asset });
+  const { best, loop, usage, summary, added } = record.data;
+  const outcome = describeOutcome({ reply: summary ?? best.reply.reply, problems: best.problems, loop, review: best.review, unasked: best.unasked, added, adjusted: best.adjusted, stop, usage, picture: best.pictured && best.candidate.asset });
   return finishBuild(store, id, record, attempt, {
     reply: { ...best.reply, reply: outcome.text, choices: best.problems.length ? ['Keep working on what is missing', 'Leave those details out'] : best.reply.choices },
     // The picture check runs on the planning model. The label names the one that built the shape.
@@ -434,7 +434,7 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
     const problems = findProblems({ review, rejected: job.rejected });
     const reviewed = { ...job.best, review, problems, unasked: unlisted.filter(item => !wanted.includes(item)) };
     const requirements = readRequirements([...(job.input.requirements ?? []), ...wanted.map(item => item.detail)]);
-    const state = { usage: usageAfter(result), loop: { ...loop, reviews: loop.reviews + 1 } };
+    const state = { usage: usageAfter(result), loop: { ...loop, reviews: loop.reviews + 1 }, ...(wanted.length && { added: wanted.length }) };
     if (!problems.length) return conclude({ ...state, best: reviewed });
     // Compare reviewed models with each other. The first review sets the mark to beat.
     const earlier = job.reviewed;
