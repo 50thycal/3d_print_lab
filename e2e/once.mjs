@@ -30,5 +30,18 @@ const slice = async name => {
     const value = key => plate.match(new RegExp(`key="${key}" value="([^"]*)"`))?.[1];
     console.log('PLATE', name, value('index'), 'seconds', value('prediction'), 'grams', value('weight'), 'supports', value('support_used'), [...plate.matchAll(/<filament [^>]*color="(#\w+)"[^>]*used_g="([\d.]+)"/g)].map(m => m[1] + '=' + m[2]).join(' '), [...plate.matchAll(/<warning [^>]*msg="([^"]*)"/g)].map(m => m[1]).join(' ; '), 'objects', [...plate.matchAll(/<object /g)].length);
   }
+  await run('unzip', ['-oq', join(folder, 'sliced.3mf'), 'Metadata/plate_1.gcode', '-d', folder]);
+  const boxes = {}; let [feature, x, y, z, layers] = ['', 0, 0, 0, 0];
+  for (const line of (await readFile(join(folder, 'Metadata/plate_1.gcode'), 'utf8')).split('\n')) {
+    if (line.startsWith('; FEATURE:')) feature = line.slice(10).trim();
+    if (line.startsWith('; CHANGE_LAYER')) layers++;
+    if (/^; (nozzle_temperature|hot_plate_temp|textured_plate_temp|brim_type|brim_width|elefant_foot_compensation|sparse_infill_density|wall_loops|enable_prime_tower|textured_plate_temp_initial_layer) =/.test(line) && name.startsWith('03')) console.log('SET', line);
+    if (!/^G[0123] /.test(line)) continue;
+    const at = Object.fromEntries([...line.matchAll(/ ([XYZE])(-?[\d.]+)/g)].map(m => [m[1], Number(m[2])]));
+    const [a, b] = [at.X ?? x, at.Y ?? y];
+    if (at.E > 0 && ('X' in at || 'Y' in at)) { const box = boxes[feature] ??= [1e9, 1e9, -1e9, -1e9, 0]; for (const [p, q] of [[x, y], [a, b]]) { box[0] = Math.min(box[0], p); box[1] = Math.min(box[1], q); box[2] = Math.max(box[2], p); box[3] = Math.max(box[3], q); } box[4] += at.E; }
+    [x, y] = [a, b];
+  }
+  console.log('BOX', name, 'layers', layers, Object.entries(boxes).filter(([n]) => /Brim|tower|Support|Outer wall/i.test(n)).map(([n, b]) => n + ' ' + b.map(v => v.toFixed(1)).join(',')).join(' | '));
 };
 for (const file of (await readdir('e2e/once')).filter(f => f.endsWith('.3mf'))) await slice(file.slice(0, -4)).catch(error => console.log('FAILED', file, error.message.slice(0, 1500)));
