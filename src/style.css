@@ -574,3 +574,10 @@ button, a, summary, label, select { touch-action: manipulation; }
 @media (prefers-reduced-motion: reduce) {
   .viewport.loading-model .viewport-message::before, .status.is-loading::before, .check-picture.is-loading::before { animation-duration: 3s; }
 }
+
+.model-upload { width: 100%; margin-bottom: 16px; font: inherit; text-align: left; cursor: pointer; }
+.model-upload:disabled { opacity: .5; }
+.upload-name { margin: 10px 0; color: var(--muted); font-size: 14px; overflow-wrap: anywhere; }
+#upload-choices { display: grid; gap: 12px; }
+#upload-choices select { width: 100%; }
+#upload-dialog .dialog-actions:empty, #upload-dialog .dialog-actions:has(> [hidden]:only-child) { display: none; }

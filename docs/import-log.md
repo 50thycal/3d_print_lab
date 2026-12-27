@@ -1,0 +1,36 @@
+# Changing uploaded 3D files: log
+
+## What success looks like
+
+1. I open a file from my phone and see it with its size.
+2. I say what to change, and only that changes.
+3. PrintLab checks the change against what I asked, and says so when it could not do it.
+4. I download something a slicer takes without repairs.
+
+## What people download
+
+STL and 3MF are nearly everything on the model sites, then OBJ and STEP. The first three are surfaces made of triangles: no holes, edges or sketches are stored, so nothing can be edited as a "feature". STEP is a real solid. PrintLab could open none of them.
+
+## How it works, and what was ruled out
+
+- **Rebuild the model with CAD operations from pictures:** ruled out. It never comes back the same, which is the opposite of "keep the rest".
+- **Turn triangles into a CAD solid:** ruled out. A 225,000 triangle boat becomes 225,000 faces, and one cut takes minutes or fails.
+- **Chosen:** CadQuery still makes each new shape, and Manifold joins it to or cuts it from the file's own triangles. Surfaces nobody touched keep their exact points. A STEP file gets the same change done a second time as an exact solid. That STEP is offered only when its volume agrees within 1%.
+- The AI cannot know a shape it did not design, so before every turn it gets a ruled picture from six sides and a list of measured faces, holes and heights.
+- After the change, new surfaces are blue in the picture the checker sees, and it gets the measured material added and removed, with where.
+
+## What was tried and found
+
+- About 130 real files (3DBenchy in several forms, Voron printer parts as STL and STEP, 3MF Consortium samples, trimesh's test set). Nearly all open. The rest are refused with a reason, such as an open sheet with no inside.
+- A Benchy file with 58 gaps and 1,743 triangles facing the wrong way is repaired and says so.
+- Lettering laid on a curved cabin wall also landed on the wall behind it. Seen in the picture, not in any number. Only surfaces that face the lettering and are not hidden take it now.
+- Joining shells that only touch left hundreds of slivers. Pieces under a millionth of the volume are dropped.
+- Splitting a model by height left the top half hanging in the air. It is now set down on the bed beside the lower half.
+- 900,000 triangles took 49 s for one change, and 3.6 million took 112 s, close to the limit. Files over 700,000 triangles are now thinned without moving any surface by more than 0.01 mm, and the file details say so.
+
+## Limits
+
+- Re-posing a figure, resculpting a face or restyling an organic surface.
+- Files over 100 MB or 4 million triangles.
+- Colours and print settings in a 3MF are not kept.
+- A backup does not hold the uploaded file itself, so a project moved to another workspace asks for it again.

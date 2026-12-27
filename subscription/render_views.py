@@ -49,8 +49,8 @@ def surroundings(z, hit, reach):
     return np.where(hit, amount / weight, z)
 
 
-def draw(triangles, normals, direction, size=TILE, cut=None):
-    """One view. With cut, everything nearer than that depth is removed and the sliced material is orange."""
+def draw(triangles, normals, direction, size=TILE, cut=None, tint=None):
+    """One view. With cut, everything nearer than that depth is removed and the sliced material is orange. Tinted triangles are blue."""
     axes = camera(direction)
     points = triangles @ axes.T
     low, high = points.reshape(-1, 3).min(0), points.reshape(-1, 3).max(0)
@@ -61,6 +61,7 @@ def draw(triangles, normals, direction, size=TILE, cut=None):
     facing = normals @ axes[2]
     keep = np.abs(facing) > 1e-4 if cut is not None else facing > 1e-4
     screen, depth, shown, facing = screen[keep], depth[keep], normals[keep], facing[keep]
+    blue = tint[keep] if tint is not None else None
     buffer = np.full(size * size, -np.inf, dtype=np.float32)
     owner = np.full(size * size, -1, dtype=np.int64)
     # Turn each triangle so its longest side is the base, then sample along the base and the height.
@@ -118,6 +119,10 @@ def draw(triangles, normals, direction, size=TILE, cut=None):
             shade *= 1 + 0.45 * relief * np.exp(-relief ** 2 / 2) * front
     image = np.full((size * size, 3), 250.0)
     image[hit] = shade[hit, None] * np.array([206, 226, 128.0])
+    if blue is not None and hit.any():
+        new = np.zeros(size * size, dtype=bool)
+        new[hit] = blue[owner[hit]]
+        image[new] = shade[new, None] * np.array([120, 190, 255.0])
     sliced = np.zeros(size * size, dtype=bool)
     if cut is not None and hit.any():
         # Looking at the inside of a wall means the slice went through solid material there.
@@ -156,20 +161,21 @@ def png(image):
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw, 7)) + chunk(b"IEND", b"")
 
 
-def contact_sheet(stl):
+def contact_sheet(stl, tint=None):
     triangles = read_stl(stl)
     normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
     length = np.linalg.norm(normals, axis=1)
+    tint = tint[length > 1e-12] if tint is not None else None
     triangles, normals = triangles[length > 1e-12], normals[length > 1e-12] / length[length > 1e-12, None]
-    small = {name: draw(triangles, normals, direction) for name, direction in CORNERS + SIDES}
+    small = {name: draw(triangles, normals, direction, tint=tint) for name, direction in CORNERS + SIDES}
     # Enlarge the side with the most drawn detail, so small lettering and lines can be judged.
     busiest = max(SIDES, key=lambda side: small[side[0]][1])
-    large, _ = draw(triangles, normals, busiest[1], TILE * 2)
+    large, _ = draw(triangles, normals, busiest[1], TILE * 2, tint=tint)
     points = triangles.reshape(-1, 3)
     middle, extent = (points.min(0) + points.max(0)) / 2, np.ptp(points, axis=0)
     across = SIDES[1] if extent[0] >= extent[1] else SIDES[2]
     # A hair off center, so the slice does not run along a seam.
-    section, _ = draw(triangles, normals, across[1], TILE, cut=float(middle @ camera(across[1])[2]) - 0.013)
+    section, _ = draw(triangles, normals, across[1], TILE, cut=float(middle @ camera(across[1])[2]) - 0.013, tint=tint)
     names = ["front right", "top", "front", "back left", "right side"]
     if busiest[0] in names[1:3] + names[4:]:
         names[names.index(busiest[0])] = "back" if busiest[0] != "back" else "left side"
