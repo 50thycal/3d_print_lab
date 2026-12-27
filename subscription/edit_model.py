@@ -24,7 +24,7 @@ from model_file import FileProblem, box_of, connected, joined, solid_from, weld
 started = time.monotonic()
 BUILD_SECONDS = 120
 PREVIEW_TRIANGLES = 36_000
-COLOR_PREVIEW_TRIANGLES = 220_000  # Sent as shared corners, so it is no larger than the plain preview.
+COLOR_PREVIEW_TRIANGLES = 180_000  # Sent as shared corners. The answer of a function may be 4.5 MB at most.
 AXES = {"x": np.array([1.0, 0, 0]), "y": np.array([0, 1.0, 0]), "z": np.array([0, 0, 1.0])}
 WHOLE = ("resize", "turn", "mirror", "stretch", "split")
 kernel = None
@@ -358,7 +358,8 @@ class Surface:
         free = np.ones(len(one), dtype=bool)
         found = []
         size = np.ptp(self.points, axis=0).max()
-        for seed in np.argsort(-weight)[:4000]:
+        # Fur or skin has hundreds of thousands of bent edges and no holes among them, so look at fewer of those.
+        for seed in np.argsort(-weight)[:max(200, min(4000, 300_000_000 // len(one)))]:
             if not free[seed]:
                 continue
             if len(found) >= limit:

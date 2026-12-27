@@ -48,7 +48,7 @@ STL and 3MF are nearly everything on the model sites, then OBJ and STEP. The fir
 - Bambu Studio and OrcaSlicer save each colour as a volume with a filament number, and plain 3MF files name a material for each object. Both are read now. A file with one colour is stored, built and shown exactly as before.
 - Every colour is kept as its own closed solid next to the whole model. Where two overlap, the later one wins, as in the slicer. After a change each colour is what is left of it inside the finished model, and the main colour takes the rest, so the pieces always add up.
 - Resizing, turning, mirroring, stretching and splitting are done to every colour with the whole model's own measurements.
-- The preview of a coloured upload has up to 220,000 triangles instead of 36,000. It is sent as shared corners, which takes no more room than the old form. A dog with fur looked like a potato at 36,000. Above 60,000 the preview leaves out the outlines, because every lock of hair has one.
+- The preview of a coloured upload has up to 180,000 triangles instead of 36,000. It is sent as shared corners, which fits in one answer of the server. A dog with fur looked like a potato at 36,000. Above 60,000 the preview leaves out the outlines, because every lock of hair has one.
 - First real one: a sculpted dog in four colours, 645,000 triangles.
 
 ## Limits
