@@ -565,7 +565,7 @@ def revolve(op):
 
 
 def flat_drawing(op, depth):
-    """The pieces of a line drawing or a word as if it stood on its own flat plane."""
+    """The pieces of a line drawing, a filled shape or a word as if it stood on its own flat plane."""
     flat = {**op, "depth": depth, "follow": False}
     return stroke_pieces(flat) if op["kind"] == "stroke" else make_shape(flat).Solids()
 
@@ -612,7 +612,7 @@ def surface_layer(face, below, above, stencil):
 
 
 def laid_on(before, op):
-    """A drawing or a word wrapped onto a curved surface with an even depth."""
+    """A drawing, a filled shape or a word wrapped onto a curved surface with an even depth."""
     faces, longest = landing(before, op)
     depth = op["depth"]
     reach = longest + depth + 1
@@ -1035,7 +1035,7 @@ def check_letters(before, shape, cut, label):
 def add_to_model(before, op, label, optional=False, moves=None):
     """Join one operation. With moves, a near miss is corrected and the shift is recorded."""
     cut = op["action"] == "cut"
-    laid = op["kind"] in ("stroke", "text") and op.get("follow") and before is not None
+    laid = op["kind"] in ("stroke", "text", "extrude") and op.get("follow") and before is not None
     if laid:
         try:
             tools = laid_on(before, op)
