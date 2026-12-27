@@ -76,13 +76,13 @@ jobs:
         run: BAMBU_RESOURCES="$RUNNER_TEMP/bambu/squashfs-root/resources" BAMBU_STUDIO="$RUNNER_TEMP/bambu/squashfs-root/AppRun" xvfb-run -a -s '-screen 0 1600x1000x24' node e2e/bambu.mjs bambu
       - name: Picture of a sample in the Bambu Studio window
         if: always()
-        env: { LC_ALL: C.UTF-8, LIBGL_ALWAYS_SOFTWARE: '1' }
+        env: { LC_ALL: C.UTF-8, LIBGL_ALWAYS_SOFTWARE: '1', SSL_CERT_FILE: /etc/ssl/certs/ca-certificates.crt }
         run: |
           mkdir -p ~/.config/BambuStudio
           echo '{"app":{"language":"en_US","region":"North America","stealth_mode":"true","sync_user_preset":"false","check_stable_update_only":"false"},"firstguide":{"finish":"true","privacyuse":"false"},"models":[{"vendor":"BBL","model":"Bambu Lab X2D","nozzle_diameter":"\"0.4\""}]}' > ~/.config/BambuStudio/BambuStudio.conf
           Xvfb :77 -screen 0 1600x1000x24 & export DISPLAY=:77; sleep 2
           "$RUNNER_TEMP/bambu/squashfs-root/AppRun" "$PWD/bambu/color-sign.3mf" > bambu/window.log 2>&1 & 
-          for shot in 1 2 3; do sleep 20; import -window root bambu/window-$shot.png; done
+          for shot in 1 2 3; do sleep 20; xdotool key Return || true; sleep 5; import -window root bambu/window-$shot.png; done
           xdotool search --onlyvisible --name '.*' getwindowname %@ || true
           echo "PICTURE window"; convert bambu/window-3.png -resize 1200x -quality 60 jpg:- | base64 -w 4000; echo "END"
       - uses: actions/upload-artifact@v4
