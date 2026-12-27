@@ -28,6 +28,7 @@ A colored model saves one more file, `.mesh`: a small description and the triang
 
 - `npm test` covers the design format and the contents of the 3MF.
 - `node e2e/shapes.mjs` builds the shapes whose names start with `color-` or `parts-` and checks that every piece is closed and that the pieces add up to the part.
+- A color that only shows on another side, such as words on the underside of a lid, gets its own picture in the check of the finished model. In the preview, Turn over shows that side.
 - `node lab/parts.mjs` opens a colored project and an older plain one in a browser, recolors, downloads, and saves pictures.
 - `node e2e/bambu.mjs` lets Bambu Studio itself open and slice sample files, and checks the objects, plates and filament colors it found.
 - `.github/workflows/checks.yml` runs all of these on every pull request.

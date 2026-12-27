@@ -109,6 +109,7 @@
           <div class="view-actions" aria-label="View controls">
             <button class="button outline compact" id="preview-build-details" type="button" hidden>Build status</button>
             <button class="button outline compact" type="button" id="undo" disabled>Undo</button>
+            <button class="button outline compact" type="button" id="turn-over" disabled>Turn over</button>
             <button class="button outline compact" type="button" id="reset-view" disabled>Reset view</button>
           </div>
         </div>
@@ -137,7 +138,7 @@
           <div class="feature-selection viewport-badge" id="feature-selection" role="status" hidden></div>
           <div class="mark-pins" id="mark-pins"></div>
           <div class="mark-box" id="mark-box" hidden></div>
-          <div class="view-instructions">Drag to orbit · Scroll or pinch to zoom</div>
+          <div class="view-instructions" id="view-instructions">Drag to orbit · Scroll or pinch to zoom</div>
         </div>
         <div class="mark-bar" id="mark-bar" hidden>
           <p id="mark-hint" role="status" hidden>Tap a spot, or drag a box around an area. Two fingers turn the model.</p>

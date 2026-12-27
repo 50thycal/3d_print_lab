@@ -77,6 +77,7 @@ async function check(name) {
   assert.equal(payload.failures.length, failures, name + ': ' + JSON.stringify(payload.failures));
   assert.equal(payload.solidCount, design.parts?.length || 1, name + ' must be one piece for each part');
   if (shapes[name].pieces) await checkPieces(name, payload);
+  for (const view of shapes[name].views ?? []) assert(payload.views.includes(view), `${name} is not shown from “${view}”, only from ${payload.views}`);
   dimensions?.forEach((size, axis) => assert(Math.abs(payload.dimensions[axis] - size) < 0.1, `${name} measures ${payload.dimensions}`));
   assert.equal(openEdges(await readFile(join(folder, name + '.stl'))), 0, name + ' has gaps in its surface');
   console.log('PASS:', name);
