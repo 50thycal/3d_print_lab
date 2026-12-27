@@ -30,11 +30,11 @@ const slice = async name => {
   const sum = {}; let [feature, tool, changes] = ['', 0, 0];
   for (const line of code) {
     if (line.startsWith('; FEATURE:')) feature = line.slice(10).trim();
-    if (/^T\d+/.test(line) && Number(line.slice(1)) < 4) { tool = parseInt(line.slice(1)); changes++; }
+    const next = /^\s*(?:T|M1020 S)(\d+)\b/.exec(line); if (next && Number(next[1]) < 4 && Number(next[1]) !== tool) { tool = Number(next[1]); changes++; }
     const push = /^G[123] .* E(\d*\.?\d+)/.exec(line); if (push) sum[tool + ' ' + feature] = (sum[tool + ' ' + feature] ?? 0) + Number(push[1]);
   }
   console.log('CODE', name, 'changes', changes, JSON.stringify(Object.fromEntries(Object.entries(sum).map(([key, value]) => [key, Math.round(value)]))));
-  console.log('SET', name, code.filter(line => /^; (nozzle_diameter|filament_map|filament_map_mode|layer_height|wall_generator|line_width|brim_type|brim_width|support_type|flush_volumes_matrix|physical_extruder_map|extruder_type|total filament change|estimated|model printing|enable_support|printer_settings_id|total layer)/i.test(line)).join(' | '));
+  console.log('SET', name, code.filter(line => /^; (nozzle_diameter|filament_map|filament_map_mode|layer_height|wall_generator|line_width|brim_type|brim_width|support_type|flush_volumes_matrix|physical_extruder_map|extruder_type|total filament change|estimated|model printing|enable_support|printer_settings_id|total layer)/i.test(line) && !/LAYER_HEIGHT|LINE_WIDTH/.test(line)).join(' | '));
   for (const [part, box] of [['logo', [-34.1, -24.1, -4.6, 4.6]], ...(name === 'C 10' ? [['all', [-39, 39, -8, 8]]] : [])]) {
     await run('python3', ['e2e/see.py', file, join(to, part + '.ppm'), ...box.map(String)], { maxBuffer: 1e8 });
     const { stdout } = await run('convert', [join(to, part + '.ppm'), '-resize', part === 'all' ? '1500x' : '520x', '-quality', '70', join(to, part + '.jpg')]);

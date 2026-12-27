@@ -8,8 +8,8 @@ W,H=int((x1-x0)*R),int((y1-y0)*R); img=np.full((H,W,3),(200,210,220),np.uint8)
 x=y=z=0;t=0;feat='';w=.22;rel=True;e0=0
 yy,xx=np.mgrid[0:H,0:W]
 for l in open(f,errors='ignore'):
-    if l[0]=='T' and l[1:].split(';')[0].strip().isdigit():
-        n=int(l[1:].split(';')[0]); t=n if n<4 else t
+    c=re.match(r'\s*(?:T|M1020 S)(\d+)\b',l)
+    if c: t=int(c[1]) if int(c[1])<4 else t
     elif l.startswith((';TYPE:','; FEATURE:')): feat=l.split(':',1)[1].strip()
     elif l.startswith((';WIDTH:','; LINE_WIDTH:')): w=float(l.split(':')[1])
     elif l.startswith('M82'): rel=False
