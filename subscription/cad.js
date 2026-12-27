@@ -24,7 +24,7 @@ export async function finishedBuild(store, asset) {
     if (!found?.stream) return null;
     const payload = await new Response(found.stream).json();
     // A build that dropped or moved something reports that itself. Repeat it instead of hiding it.
-    if (payload.failures?.length || payload.adjusted?.length || !(payload.stl || payload.previewUnavailable)) return null;
+    if (payload.failures?.length || payload.adjusted?.length || !(payload.stl || payload.packed || payload.previewUnavailable)) return null;
     return { status: 200, payload: { ...payload, asset } };
   } catch {
     return null;

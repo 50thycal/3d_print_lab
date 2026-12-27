@@ -1,4 +1,5 @@
 // Bring an existing 3D file into PrintLab: send it in parts, then describe what is in it.
+import { nameColors } from './parts.js';
 
 const partSize = 4 * 1024 * 1024;
 const largest = 100 * 1024 * 1024;
@@ -93,6 +94,7 @@ export function importDesign(info, file, { part = 'all', scale = 1 } = {}) {
   return {
     engine: 'cadquery', layout: 'single', name, summary: `Opened from ${file.slice(0, 200)}.`, needsReview: false, assumptions: [],
     operations: [{ kind: 'import', label: 'Uploaded model', source: info.id, format: info.format, file: file.slice(0, 120), scale, ...(chosen !== null && { objects: [chosen] }) }],
+    ...(info.colors?.length > 1 && { colors: nameColors(info.colors) }),
   };
 }
 
@@ -118,7 +120,8 @@ export function introduce(info, model, file) {
       mended.length && `To make it printable I ${mended.join(', ')}.`,
       repairs.lightened && 'It’s a very detailed file, so I left out triangles too fine to print. No surface moved more than 0.01 mm.',
       'I can add, cut, move holes, add lettering, resize, stretch, mirror and split. I can’t re-pose a figure or resculpt a face.',
-      info.format === '3mf' && 'Colours and print settings in the 3MF aren’t kept.',
+      info.colors?.length > 1 && `It keeps its ${info.colors.length} colors. Tap a color in Preview to change it. Anything I add gets the main color.`,
+      info.format === '3mf' && (info.colors?.length > 1 ? 'Print settings in the 3MF aren’t kept.' : 'Print settings in the 3MF aren’t kept, and its colors only when they are set for each part.'),
     ].filter(Boolean),
   };
 }

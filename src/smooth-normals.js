@@ -1,8 +1,9 @@
 /**
  * The direction each corner of each triangle faces, so round surfaces look round.
  * Faces that meet at less than the crease angle are blended. Sharper edges stay sharp.
+ * joints numbers the shared point of each corner, when that is known. Finding them is most of the work on a detailed model.
  */
-export function smoothNormals(positions, crease = 28) {
+export function smoothNormals(positions, { crease = 28, joints } = {}) {
   const corners = positions.length / 3;
   const faces = new Float32Array(positions.length);
   const shares = new Float32Array(corners);
@@ -25,7 +26,7 @@ export function smoothNormals(positions, crease = 28) {
   }
   const meeting = new Map();
   for (let corner = 0, at = 0; corner < corners; corner += 1, at += 3) {
-    const point = `${Math.round(positions[at] * 1e4)},${Math.round(positions[at + 1] * 1e4)},${Math.round(positions[at + 2] * 1e4)}`;
+    const point = joints ? joints[corner] : `${Math.round(positions[at] * 1e4)},${Math.round(positions[at + 1] * 1e4)},${Math.round(positions[at + 2] * 1e4)}`;
     const group = meeting.get(point);
     if (group) group.push(corner); else meeting.set(point, [corner]);
   }
