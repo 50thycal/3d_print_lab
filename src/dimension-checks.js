@@ -74,7 +74,7 @@ export function checkDimensions(checks, mesh, hasObstruction) {
     const expected = check.kind === 'overall' ? [check.target] : [check.width, check.height, check.depth];
     const target = expected.map(display).join(' × ') + ' mm';
     const dimensions = check.kind === 'overall'
-      ? { values: [mesh.dimensions[axes.indexOf(check.axis)]] }
+      ? { values: [(mesh.parts?.[(check.part ?? 1) - 1] ?? mesh).dimensions[axes.indexOf(check.axis)]] }
       : socketMeasurements(check, mesh, hasObstruction);
     const { values, face, error, crossSections } = dimensions;
     if (error) return { label: check.label, target, issue: error };

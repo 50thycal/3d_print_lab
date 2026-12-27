@@ -1,3 +1,5 @@
+import { maxColors, maxParts, partsInstructions, readParts } from './parts.js';
+
 const number = { type: 'number' };
 const text = { type: 'string' };
 const vector = {
@@ -40,7 +42,7 @@ function definition(kind, attributes) {
   const properties = {
     kind: { type: 'string', enum: [kind] },
     label: text, action: { type: 'string', enum: ['add', 'cut'] },
-    optional: { type: 'boolean' },
+    optional: { type: 'boolean' }, part: { type: 'integer' }, color: { type: 'integer' },
     position: vector, rotation: vector, ...attributes,
   };
   return { type: 'object', additionalProperties: false, required: Object.keys(properties), properties };
@@ -56,9 +58,12 @@ export const cadDefinitions = {
   ...Object.fromEntries(Object.entries({ ...shapes, ...containers }).map(([kind, attributes]) => [kind, definition(kind, attributes)])),
 };
 const definitions = [...memberKinds, ...Object.keys(containers)].map(ref);
+const colorList = { type: 'array', items: object({ name: text, hex: text }) };
+const partList = { type: 'array', items: object({ name: text, color: { type: 'integer' } }) };
 const properties = {
   engine: { type: 'string', enum: ['cadquery'] }, layout: { type: 'string', enum: ['single', 'plate'] }, name: text, summary: text, needsReview: { type: 'boolean' },
   assumptions: { type: 'array', items: text },
+  colors: colorList, parts: partList,
   operations: { type: 'array', items: { anyOf: definitions } },
 };
 export const cadSchema = { type: 'object', additionalProperties: false, required: Object.keys(properties), properties };
@@ -82,6 +87,7 @@ const patchProperties = {
   needsReview: { type: 'boolean' },
   assumptions: { type: 'array', items: text },
   outdatedAssumptions: { type: 'array', items: { type: 'integer' } },
+  colors: orNull(colorList), parts: orNull(partList),
   edits: { type: 'array', items: { anyOf: editTypes.map(properties => ({
     type: 'object', additionalProperties: false, required: Object.keys(properties), properties,
   })) } },
@@ -91,7 +97,7 @@ export const cadPatchSchema = {
 };
 
 export function applyCadPatch(base, patch, rejected) {
-  if (base?.engine !== 'cadquery' || !Array.isArray(patch.edits) || !patch.edits.length ||
+  if (base?.engine !== 'cadquery' || !Array.isArray(patch.edits) || !patch.edits.length && !patch.colors && !patch.parts ||
       !Array.isArray(patch.assumptions) || ![null, 'single', 'plate'].includes(patch.layout) ||
       typeof patch.needsReview !== 'boolean') throw new Error('The CAD revision did not contain usable edits.');
   const replacements = new Map();
@@ -134,6 +140,7 @@ export function applyCadPatch(base, patch, rejected) {
   return validateCadDesign({
     ...base, summary: patch.summary,
     layout: patch.layout ?? base.layout,
+    colors: patch.colors ?? base.colors, parts: patch.parts ?? base.parts,
     needsReview: base.needsReview || patch.needsReview,
     assumptions: [...kept.slice(0, 10 - added.length), ...added],
     operations,
@@ -167,7 +174,9 @@ PATHS. A path has a start and ordered segments. Each segment goes to a point. Se
 
 JOINING. Work out the height of the face before placing anything on it, from the operations that made it. Every added feature must overlap the body by at least 0.4 mm. Every cut must reach real material. A cut that should go through must pass both faces by 0.5 mm. Never let two surfaces only just touch. Build the main body first, then large features, then cuts, then surface details, then text. Keep the underside flat at one height so the part can sit on the bed. Avoid walls under 1.2 mm and raised or engraved lines under 0.8 mm wide. Model the part the way it should be printed, on its largest flat face, and say so in reply if that is not how it is used. When a revision touches an area where existing features already collide, such as a title buried in a rail, move them apart as part of the change.
 
-Use layout plate only when separate pieces are wanted, up to eight, side by side with gaps on the same plane. A slider that must move is a separate piece: make a plate, and leave 0.3 to 0.4 mm of clearance on each side between it and its slot. Otherwise layout single, where everything must connect. Give each operation a short, distinct label that names the real feature. Mark only small decorative additions nobody asked for as optional. Everything requested is optional false.`;
+A slider that must move is a separate part: leave 0.3 to 0.4 mm of clearance on each side between it and its slot. Give each operation a short, distinct label that names the real feature. Mark only small decorative additions nobody asked for as optional. Everything requested is optional false.
+
+${partsInstructions}`;
 
 const invalid = () => { throw new Error('The CAD design contains unsupported operations or dimensions.'); };
 const bounded = (value, min, max, field) => {
@@ -351,9 +360,24 @@ export function validateCadDesign(value, rejected) {
     }
   }
   const operations = [];
+  const [partTotal, colorTotal] = [value.parts, value.colors].map(list => Array.isArray(list) ? list.length : 0);
+  if (partTotal > maxParts || colorTotal > maxColors) throw new Error(`Use up to ${maxParts} parts and ${maxColors} colors.`);
+  const begun = new Set();
+  /** The part and color of an operation. Both are left out of a design that has neither. */
+  function assigned(operation, result, index) {
+    if (partTotal < 2 && !colorTotal) return result;
+    const [part, color] = [operation.part ?? 1, operation.color ?? 0];
+    const fault = !Number.isInteger(part) || part < 1 || part > Math.max(1, partTotal) ? `part ${part} is not in the list of parts`
+      : !Number.isInteger(color) || color < 0 || color > colorTotal ? `color ${color} is not in the list of colors`
+        : !begun.has(part) && result.action === 'cut' ? 'a part has to start with an added shape' : null;
+    if (fault) throw new Error(`Operation ${index + 1} “${result.label}” (${result.kind}): ${fault}.`);
+    if (!begun.has(part)) delete result.optional;
+    begun.add(part);
+    return { ...result, part, color };
+  }
   for (const [index, operation] of value.operations.entries()) {
     const counts = [characterCount, repeatedWork];
-    try { operations.push(validateOperation(operation, index, true)); }
+    try { operations.push(assigned(operation, validateOperation(operation, index, true), index)); }
     catch (error) {
       if (!rejected || !index) throw error;
       [characterCount, repeatedWork] = counts;
@@ -361,9 +385,12 @@ export function validateCadDesign(value, rejected) {
     }
   }
   const assumptions = value.assumptions.map(item => words(item, 240));
+  const split = readParts(value, operations);
+  // Parts are placed by the app, so a design with several has no plate of its own.
+  if (split?.parts.length > 1 && value.layout) value = { ...value, layout: 'single' };
   return {
-    engine: 'cadquery', ...(value.layout && { layout }), name: words(value.name, 80), summary: words(value.summary, 650),
-    needsReview: value.needsReview || assumptions.length > 0, assumptions, operations,
+    engine: 'cadquery', ...(value.layout && { layout: value.layout }), name: words(value.name, 80), summary: words(value.summary, 650),
+    needsReview: value.needsReview || assumptions.length > 0, assumptions, ...(split && { colors: split.colors, parts: split.parts }), operations: split?.operations ?? operations.map(({ part, color, ...operation }) => operation),
     ...(value.concept === true && { concept: true }),
   };
 }

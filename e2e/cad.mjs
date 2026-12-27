@@ -376,6 +376,7 @@ try {
   await third.tab.waitForFunction(() => document.getElementById('model-summary').textContent === 'Expanded patterned model.');
   if (await third.tab.locator('#confirm-dimensions').isVisible()) await third.tab.locator('#confirm-dimensions').check();
   const revisionDownload = third.tab.waitForEvent('download');
+  await third.tab.locator('.other-files summary').click();
   await third.tab.locator('#export-step').click();
   const revisionFile = await readFile(await (await revisionDownload).path());
   assert.ok(revisionFile.length > 2_650_000, 'STEP should exceed the former combined preview budget.');
@@ -395,6 +396,7 @@ try {
   await fourth.tab.getByText('This model is saved. Its mesh is too detailed for the interactive preview.').waitFor();
   if (await fourth.tab.locator('#confirm-dimensions').isVisible()) await fourth.tab.locator('#confirm-dimensions').check();
   const stlDownload = fourth.tab.waitForEvent('download');
+  await fourth.tab.locator('.other-files summary').click();
   await fourth.tab.locator('#export-stl').click();
   assert.ok((await readFile(await (await stlDownload).path())).length > 100);
   await view(fourth.tab, 'library');

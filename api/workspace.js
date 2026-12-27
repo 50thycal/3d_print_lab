@@ -6,6 +6,8 @@ import { updateRecord } from '../subscription/private-store.js';
 import { ownerSession } from '../subscription/access.js';
 import { legacyVersionStore, workspaceStore, usingSandboxStorage } from '../subscription/workspace-store.js';
 import { enqueueBuild } from '../subscription/queue.js';
+import { bambuFile, readPartsFile, readTriangles, singlePart } from '../src/bambu-file.js';
+import { readPalette } from '../src/parts.js';
 import { chatPath, isId, readWorkspaceChat, saveChat, startBuild, resumeBuild, recoverBuild, stopBuild } from '../subscription/workspace.js';
 
 export async function handleWorkspace(request, response, {
@@ -36,12 +38,29 @@ export async function handleWorkspace(request, response, {
       if (asset) {
         if (!/^[a-f0-9]{64}$/.test(asset)) return json(400, { error: 'Invalid model file.' });
         const format = params.get('format');
-        if (!['stl', 'step', 'png', 'preview.json'].includes(format)) return json(400, { error: 'Invalid file format.' });
+        if (!['3mf', 'stl', 'step', 'png', 'preview.json'].includes(format)) return json(400, { error: 'Invalid file format.' });
+        const name = params.get('name')?.match(/^[a-z0-9-]{1,120}$/)?.[0] ?? 'printlab-part';
+        if (format === '3mf') {
+          // Made on request, because its colors can change without a new shape.
+          const colors = readPalette(params.get('colors'));
+          const title = params.get('title')?.trim().slice(0, 80) || name;
+          const read = async extension => {
+            const file = await store.asset(`printlab/assets/${asset}.${extension}`);
+            return file?.stream ? new Uint8Array(await new Response(file.stream).arrayBuffer()) : null;
+          };
+          const pieces = await read('mesh');
+          const plain = pieces ? null : await read('stl');
+          // A model in several colors is never handed over with its colors missing.
+          if (!plain && !pieces || plain && colors.length > 1) return json(404, { error: 'This model file is unavailable.' });
+          const file = await bambuFile({ name: title, colors, parts: pieces ? readPartsFile(pieces) : singlePart(title, readTriangles(plain)) });
+          response.setHeader('Content-Type', 'model/3mf');
+          response.setHeader('Content-Disposition', `attachment; filename="${name}.3mf"`);
+          return await pipeline(Readable.from([Buffer.from(file.buffer)]), response);
+        }
         const found = await store.asset(`printlab/assets/${asset}.${format}`);
         if (!found?.stream) return json(404, { error: 'This model file is unavailable.' });
         response.setHeader('Content-Type', format === 'preview.json' ? 'application/json' : format === 'png' ? 'image/png' : 'application/octet-stream');
         keep();
-        const name = params.get('name')?.match(/^[a-z0-9-]{1,120}$/)?.[0] ?? 'printlab-part';
         if (!['png', 'preview.json'].includes(format)) response.setHeader('Content-Disposition', `attachment; filename="${name}.${format}"`);
         return await pipeline(Readable.fromWeb(found.stream), response);
       }

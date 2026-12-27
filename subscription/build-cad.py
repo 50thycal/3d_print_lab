@@ -1020,6 +1020,11 @@ def exploded(op):
     return None
 
 
+def lies_inside(before, shape):
+    shared = shared_volume(before, shape)
+    return shared is not None and shared >= shape.Volume() * (1 - 1e-5) - 1e-4
+
+
 def check_letters(before, shape, cut, label):
     if before is None:
         raise ValueError(f"{label} requires a base with a flat face, such as a plaque.")
@@ -1032,8 +1037,10 @@ def check_letters(before, shape, cut, label):
             raise MisplacedError(f"{label} requires every letter to overlap the flat base{'' if cut else ' and raised letters to protrude'}. {where(before, shape)}")
 
 
-def add_to_model(before, op, label, optional=False, moves=None):
-    """Join one operation. With moves, a near miss is corrected and the shift is recorded."""
+def add_to_model(before, op, label, optional=False, moves=None, inlay=False):
+    """Join one operation. With moves, a near miss is corrected and the shift is recorded.
+
+    With inlay, the operation has a color of its own, so it may lie wholly inside the part and change only the color there."""
     cut = op["action"] == "cut"
     laid = op["kind"] in ("stroke", "text") and op.get("follow") and before is not None
     if laid:
@@ -1049,6 +1056,8 @@ def add_to_model(before, op, label, optional=False, moves=None):
             raise ValueError(f"{label} could not be laid onto the surface. Simplify the drawing or make its corners rounder.") from None
     else:
         shape = place(op, label)
+        if inlay and lies_inside(before, shape):
+            return before, shape
 
     def join(tool, pieces=None, alternative=None):
         if op["kind"] == "text" and not laid:
@@ -1268,8 +1277,10 @@ def first_with_gaps(stages):
     return stages[low][0]
 
 
-def build(design, selection=None, tolerant=False, progress=None):
-    """Build every operation. In tolerant mode, report all failures and keep the rest."""
+def build(design, selection=None, tolerant=False, progress=None, tools=None):
+    """Build every operation of one part. In tolerant mode, report all failures and keep the rest.
+
+    With tools, the shape of every added operation is put in it, for telling the colors apart afterwards."""
     operations = [dict(op) for op in design["operations"]]
     state = progress.state if progress else {}
     shifts = {int(index): cq.Vector(*shift) for index, shift in state.get("shifts", {}).items()}
@@ -1282,8 +1293,15 @@ def build(design, selection=None, tolerant=False, progress=None):
     selected, shapes, fresh = None, {}, False
     stages = [(None, result, None, [])] if result is not None else []
 
+    numbers = design.get("numbers") or range(len(operations))
+    paints = design.get("paints") or [None] * len(operations)
+
+    def inlaid(index):
+        """Only an operation in another color than what came before it may leave the shape as it was."""
+        return paints[index] is not None and any(paint not in (None, paints[index]) for paint in paints[:index])
+
     def name(index):
-        return f'Operation {index + 1} “{operations[index]["label"]}” ({operations[index]["kind"]})'
+        return f'Operation {numbers[index] + 1} “{operations[index]["label"]}” ({operations[index]["kind"]})'
 
     def out_of_time():
         return time.monotonic() - started > BUILD_SECONDS
@@ -1326,7 +1344,7 @@ def build(design, selection=None, tolerant=False, progress=None):
         done.add(index)
         fresh = True
         try:
-            result, shape = add_to_model(before, op, label, optional, moves)
+            result, shape = add_to_model(before, op, label, optional, moves, inlaid(index))
         except ValueError as error:
             if optional and index != selection:
                 omitted.append(index)
@@ -1341,8 +1359,11 @@ def build(design, selection=None, tolerant=False, progress=None):
         stages.append((index, result, before, []))
         if not cut:
             shapes[index] = shape
+            if progress and tools is not None and op.get("follow"):
+                # A later pass cannot lay it on the same surface again.
+                shape.exportBrep(str(progress.file(f".tool{index}.brep")))
         if index == selection:
-            selected = (before.cut(result) if cut else shape.cut(before)) if before is not None else shape
+            selected = shape if before is None or result is before else before.cut(result) if cut else shape.cut(before)
 
     def join_waiting(entries):
         """All in one step when that works out, else in halves, so one bad operation only slows its neighbours."""
@@ -1374,6 +1395,17 @@ def build(design, selection=None, tolerant=False, progress=None):
         else:
             for index, op, _ in entries:
                 join_one(index, op)
+
+    def recall_shapes():
+        """Operations from an earlier pass are only in the solid. Make their shapes again."""
+        failed = {failure["index"] for failure in failures}
+        for index, op in enumerate(operations):
+            if index not in shapes and op["action"] != "cut" and index not in failed and index not in omitted:
+                kept = progress and progress.file(f".tool{index}.brep")
+                try:
+                    shapes[index] = cq.Shape.importBrep(str(kept)) if kept and kept.exists() else place(op, op["label"])
+                except (ValueError, OSError):
+                    pass
 
     while True:
         waiting = []
@@ -1410,14 +1442,7 @@ def build(design, selection=None, tolerant=False, progress=None):
             break
         if not tolerant:
             raise ValueError("This part has disconnected pieces. Overlap its features, or use a plate layout for separate parts.")
-        # Operations from an earlier pass are only in the solid. Make their shapes again to find the loose ones.
-        failed = {failure["index"] for failure in failures}
-        for index, op in enumerate(operations):
-            if index not in shapes and op["action"] != "cut" and index not in failed and index not in omitted:
-                try:
-                    shapes[index] = place(op, op["label"])
-                except ValueError:
-                    pass
+        recall_shapes()
         main, loose = loose_pieces(result, shapes)
         fixable = {}
         for index, gap, toward, _, solid in loose:
@@ -1444,6 +1469,11 @@ def build(design, selection=None, tolerant=False, progress=None):
         result, count = main, 1
         break
 
+    if tools is not None:
+        recall_shapes()
+        tools.update(shapes)
+        if progress and fresh:
+            save()  # The next part may need another pass.
     bounds = result.BoundingBox(tolerance=0)
     dimensions = (bounds.xlen, bounds.ylen, bounds.zlen)
     if any(value < 0.2 or value > 500 for value in dimensions):
@@ -1464,6 +1494,320 @@ def build(design, selection=None, tolerant=False, progress=None):
     return result.translate(tuple(-value for value in origin)), dimensions, origin, count, omitted, failures, moved_operations
 
 
+# --- Separate parts, and the colors of each part ------------------------------------------
+
+BED = 256  # The bed of the Bambu X2D, in millimeters each way.
+MARGIN = 6
+GAP = 8  # Between parts on the plate.
+TOWER = 52  # A strip at the back for the tower where a multi-color print changes filament.
+
+
+def boxes_touch(first, second):
+    a, b = rough_box(first), rough_box(second)
+    return all(a[axis] <= b[axis + 3] + 1e-3 and b[axis] <= a[axis + 3] + 1e-3 for axis in range(3))
+
+
+def joined_where_touching(shapes):
+    """Solids of one color that meet become one, so no wall of plastic is left between them."""
+    groups = []
+    for solid in (solid for shape in shapes for solid in shape.Solids()):
+        meeting = [group for group in groups if any(boxes_touch(solid, other) for other in group)]
+        groups = [group for group in groups if group not in meeting] + [[solid, *(other for group in meeting for other in group)]]
+    return [solid for group in groups for solid in (merged(group).Solids() if len(group) > 1 else group)]
+
+
+def split_by_color(final, tools):
+    """The final solid cut into one shape per color. tools maps a color to the solids that decide it. The rest is under None."""
+    everything = [solid for solids in tools.values() for solid in solids]
+    size = sum(solid.Volume() for solid in everything)
+    for tolerance in (None, 0.005, 0.02):
+        try:
+            regions = {}
+            rest = final.cut(*everything, tol=tolerance)
+            for color, solids in tools.items():
+                regions[color] = final.intersect(*solids, tol=tolerance)
+            if rest.Volume() > 1e-3:
+                regions[None] = rest
+            regions = {color: shape if shape.isValid() else shape.fix() for color, shape in regions.items()}
+            total = sum(shape.Volume() for shape in regions.values())
+            if all(shape.isValid() for shape in regions.values()) and abs(total - final.Volume()) <= 0.02 + 0.001 * size:
+                return {color: tidy(shape) for color, shape in regions.items()}
+        except Exception:
+            continue
+    return None
+
+
+def tidy(shape):
+    """Without specks that are smaller than a drop of filament."""
+    solids = shape.Solids()
+    kept = [solid for solid in solids if solid.Volume() > 0.01] or solids
+    return kept[0] if len(kept) == 1 else cq.Compound.makeCompound(kept)
+
+
+def color_regions(final, paints, tools, base, describe):
+    """Which piece of the finished part is printed in which color. The last operation at a place decides it."""
+    added = [(index, paints[index], tools[index]) for index in sorted(tools) if paints[index] is not None]
+    if all(paint == base for _, paint, _ in added):
+        return {base: final}, []
+    skin = cq.Compound.makeCompound(final.Faces())
+    problems, deciding, owners = [], {}, {}
+    for place_in_order, (index, paint, shape) in enumerate(added):
+        if paint == base:
+            continue
+        over = [other for _, later, other in added[place_in_order + 1:] if later != paint and boxes_touch(shape, other)]
+        try:
+            shown = shape.cut(*[solid for other in over for solid in other.Solids()]) if over else shape
+            shown = shown if shown.isValid() else shown.fix()
+            left = shared_volume(shown, final) if shown.Volume() > 1e-3 else 0
+        except Exception:
+            shown, left = shape, None
+        if left is not None and left <= 1e-3:
+            problems.append((index, f"{describe(index)} has a color of its own, but later operations cover it or cut it away, so none of it is left. Put it after them or move it."))
+            continue
+        gap, _ = closest(shown, skin)
+        if gap is not None and gap > 1e-3:
+            problems.append((index, f"{describe(index)} has a color of its own but lies {size_of(gap)} mm below the surface, so it would never show. Move it until it reaches the surface. {where(final, shape)}"))
+            continue
+        deciding.setdefault(paint, []).append(shown)
+        owners.setdefault(paint, []).append(index)
+    if not deciding:
+        return {base: final}, problems
+    tools_by_color = {paint: joined_where_touching(shapes) for paint, shapes in deciding.items()}
+    regions = split_by_color(final, tools_by_color)
+    if regions is None:
+        # Take the colors one at a time, so one difficult shape does not cost the others theirs.
+        regions, rest = {}, final
+        for paint, solids in tools_by_color.items():
+            step = split_by_color(rest, {paint: solids})
+            if step is None or paint not in step:
+                problems.extend((index, f"{describe(index)} could not be separated from the part as a color of its own. Build it from simpler shapes, or raise it above the surface instead of letting faces only touch.") for index in owners[paint])
+                continue
+            regions[paint] = step[paint]
+            if None not in step:
+                rest = None
+                break
+            rest = step[None]
+        if rest is not None:
+            regions[None] = rest
+    if None in regions:
+        regions[base] = regions.pop(None)
+    return dict(sorted(regions.items())), problems
+
+
+def lay_out(sizes, tower=False):
+    """Put parts side by side on as few plates as they need. Returns the plate and the center of each."""
+    room = BED - 2 * MARGIN
+    order = sorted(range(len(sizes)), key=lambda index: -sizes[index][1])
+
+    def pack(depth):
+        plates, found = [], {}
+        for index in order:
+            width, length = sizes[index][:2]
+            for number, rows in enumerate([*plates, None]):
+                if rows is None:
+                    rows = []
+                    plates.append(rows)
+                row = next((row for row in rows if row["used"] + width <= room and length <= row["length"] + 1e-6), None)
+                if row is None:
+                    start = sum(row["length"] + GAP for row in rows)
+                    if rows and start + length > depth:
+                        continue
+                    row = {"start": start, "used": 0, "length": length}
+                    rows.append(row)
+                found[index] = (number, row["used"] + width / 2, row["start"] + length / 2)
+                row["used"] += width + GAP
+                break
+        return found
+
+    # Keep the strip for the tower free when the parts allow it.
+    depth = room - TOWER if tower and all(size[1] <= room - TOWER for size in sizes) else room
+    found = pack(depth)
+    centers = []
+    for index in range(len(sizes)):
+        number, x, y = found[index]
+        mates = [other for other in found if found[other][0] == number]
+        low = [min(found[other][axis + 1] - sizes[other][axis] / 2 for other in mates) for axis in (0, 1)]
+        high = [max(found[other][axis + 1] + sizes[other][axis] / 2 for other in mates) for axis in (0, 1)]
+        middle = (BED / 2, MARGIN + depth / 2 if depth < room else BED / 2)
+        centers.append((number, x + middle[0] - (low[0] + high[0]) / 2, y + middle[1] - (low[1] + high[1]) / 2))
+    return centers
+
+
+def build_parts(design, selection, tolerant, progress_for):
+    """Build each part by itself, then find its colors. Operation numbers stay those of the whole design."""
+    operations = design["operations"]
+    parts = design["parts"]
+    built, omitted, failures, adjusted = [], [], [], []
+    done_before = 0
+    for number, part in enumerate(parts, 1):
+        numbers = [index for index, op in enumerate(operations) if op.get("part", 1) == number]
+        if selection is not None and selection not in numbers:
+            continue
+        paints = [None if operations[index]["action"] == "cut" else operations[index].get("color", part["color"]) for index in numbers]
+        group = {**design, "operations": [operations[index] for index in numbers], "numbers": numbers, "paints": paints}
+        if len(parts) > 1:
+            group["layout"] = "single"
+        tools = {}
+        progress = progress_for(number)
+        try:
+            solid, dimensions, origin, count, left_out, faults, moved_operations = build(
+                group, numbers.index(selection) if selection is not None else None, tolerant, progress, tools)
+        except Unfinished as pause:
+            raise Unfinished(done_before + pause.args[0], len(operations)) from None
+        except ValueError as error:
+            raise type(error)(f"Part {number} “{part['name']}”: {error}") if len(parts) > 1 and "Operation" not in str(error) else error from None
+        done_before += len(numbers)
+        if progress:
+            progress.file(".now").unlink(missing_ok=True)
+        for entry in (*faults, *moved_operations):
+            if entry["index"] is not None:
+                entry["index"] = numbers[entry["index"]]
+        omitted.extend(numbers[index] for index in left_out)
+        adjusted.extend(moved_operations)
+        shift = tuple(-value for value in origin)
+        regions = {part["color"]: solid}
+        if selection is None:
+            describe = lambda index: f'Operation {numbers[index] + 1} “{operations[numbers[index]]["label"]}” ({operations[numbers[index]]["kind"]})'
+            regions, problems = color_regions(solid, paints, {index: shape.translate(shift) for index, shape in tools.items()}, part["color"], describe)
+            # The shape is right either way, so without a repair loop to fix it the part keeps its own color there.
+            faults.extend({"index": numbers[index], "label": operations[numbers[index]]["label"], "code": "color", "error": text} for index, text in problems if tolerant)
+        failures.extend(faults)
+        built.append({"number": number, "name": part["name"], "solid": solid, "regions": regions, "dimensions": dimensions, "origin": origin, "solids": count})
+    return built, sorted(omitted), failures, adjusted
+
+
+def triangles_of(shape, path, tolerance, angle):
+    from render_views import read_stl
+    BRepTools.Clean_s(shape.wrapped)
+    shape.exportStl(str(path), tolerance=tolerance, angularTolerance=angle, relative=False)
+    return read_stl(path).astype("<f4")
+
+
+def write_stl(path, triangles):
+    import numpy as np
+    rows = np.zeros(len(triangles), dtype=np.dtype([("normal", "<f4", 3), ("points", "<f4", (3, 3)), ("extra", "<u2")]))
+    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0])
+    rows["normal"] = normals / np.maximum(np.linalg.norm(normals, axis=1), 1e-12)[:, None]
+    rows["points"] = triangles
+    path.write_bytes(b"PrintLab AI | millimeters".ljust(80, b" ") + len(triangles).to_bytes(4, "little") + rows.tobytes())
+
+
+def finish_parts(design, output, selection, tolerant, kept):
+    """Everything the app needs from a design with parts or colors: files, preview, pictures and facts."""
+    import numpy as np
+
+    def progress_for(number):
+        if not kept:
+            return None
+        opened.append(Progress(f"{kept[0]}-part{number}", kept[1]))
+        return opened[-1]
+
+    opened = []
+    built, omitted, failures, adjusted = build_parts(design, selection, tolerant, progress_for)
+    # A pass that was stopped while finishing leaves the pictures out the next time.
+    brief = any(progress.state.get("plain") for progress in opened)
+    if opened:
+        opened[0].write(".now", [Progress.FINISH])
+    scratch = output.with_suffix(".piece.stl")
+    pieces = [(part, color, shape) for part in built for color, shape in part["regions"].items()]
+    fine = [triangles_of(shape, scratch, 0.10, 0.25) for _, _, shape in pieces]
+
+    many = len(design["parts"]) > 1
+    colors_used = {color for part in built for color in part["regions"]}
+    centers = lay_out([part["dimensions"] for part in built], len(colors_used) > 1)
+    # The preview shows every plate, one next to the other, with the empty room between them left out.
+    offsets, right = {}, 0
+    for plate in sorted({center[0] for center in centers}):
+        mates = [(center, part) for center, part in zip(centers, built) if center[0] == plate]
+        low = min(center[1] - part["dimensions"][0] / 2 for center, part in mates)
+        high = max(center[1] + part["dimensions"][0] / 2 for center, part in mates)
+        front, back = (pick(center[2] + side * part["dimensions"][1] / 2 for center, part in mates) for pick, side in ((min, -1), (max, 1)))
+        offsets[plate] = (right - low, -(front + back) / 2)
+        right += high - low + 30
+    places = [(center[1] + offsets[center[0]][0], center[2] + offsets[center[0]][1]) for center in centers]
+    low = [min(place[axis] - part["dimensions"][axis] / 2 for place, part in zip(places, built)) for axis in (0, 1)]
+    high = [max(place[axis] + part["dimensions"][axis] / 2 for place, part in zip(places, built)) for axis in (0, 1)]
+    places = [(place[0] - (low[0] + high[0]) / 2, place[1] - (low[1] + high[1]) / 2, 0.0) for place in places] if many else [(0.0, 0.0, 0.0)]
+    for part, place, center in zip(built, places, centers):
+        part.update(place=place, plate=center[0], bed=center[1:])
+    placed = lambda meshes: [mesh + np.array(part["place"], dtype="<f4") for (part, _, _), mesh in zip(pieces, meshes)]
+
+    if selection is not None:
+        preview = fine
+        for tolerance, angle in ((0.20, 0.4), (0.40, 0.6), (0.80, 0.9), (1.60, 1.2)):
+            if sum(map(len, preview)) * 50 <= PREVIEW_BUDGET:
+                break
+            preview = [triangles_of(shape, scratch, tolerance, angle) for _, _, shape in pieces]
+        else:
+            if sum(map(len, preview)) * 50 > PREVIEW_BUDGET:
+                raise ValueError("This feature is too detailed to highlight in the browser.")
+        write_stl(output.with_suffix(".preview.stl"), np.concatenate(preview))
+        part = built[0]
+        return {"stl": base64.b64encode(output.with_suffix(".preview.stl").read_bytes()).decode(), "part": part["number"],
+                "dimensions": part["dimensions"], "origin": part["origin"], "volume": part["solid"].Volume(), "solidCount": part["solids"], "omittedOperations": [], "reducedPreview": False}
+
+    for (part, color, _), mesh in zip(pieces, fine):
+        if tolerant and open_edges(mesh):
+            owner = next((index for index in range(len(design["operations"]) - 1, -1, -1) if design["operations"][index].get("part", 1) == part["number"]
+                          and design["operations"][index]["action"] == "add" and design["operations"][index].get("color", design["parts"][part["number"] - 1]["color"]) == color), None)
+            label = design["operations"][owner]["label"] if owner is not None else part["name"]
+            if not any(fault["code"] in ("gaps", "color") for fault in failures):
+                failures.append({"index": owner, "label": label, "code": "color", "error": f'“{label}” leaves gaps in the surface where its color meets the rest of the part. Build it from simpler shapes, or overlap it with the body by at least 0.5 mm.'})
+
+    # The whole parts, without the walls between colors, for the plain files.
+    wholes = [fine[index] if len(built[index]["regions"]) == 1 and len(pieces) == len(built) else triangles_of(part["solid"], scratch, 0.10, 0.25) for index, part in enumerate(built)]
+    whole = [mesh + np.array(part["place"], dtype="<f4") for part, mesh in zip(built, wholes)]
+    write_stl(output.with_suffix(".stl"), np.concatenate(whole))
+    cq.Compound.makeCompound([shape.translate(part["place"]) for part, _, shape in pieces]).exportStep(str(output.with_suffix(".step")))
+    header = json.dumps({"version": 1, "bed": BED, "parts": [{
+        "name": part["name"], "size": part["dimensions"], "plate": part["plate"], "bed": part["bed"],
+        "regions": [{"color": color, "triangles": len(mesh)} for (owner, color, _), mesh in zip(pieces, fine) if owner is part],
+    } for part in built]}).encode()
+    output.with_suffix(".mesh").write_bytes(len(header).to_bytes(4, "little") + header + b"".join(mesh.tobytes() for mesh in fine))
+
+    views = []
+    if tolerant and not brief:
+        try:
+            from render_views import color_sheet
+            paint = [design["colors"][color - 1]["hex"] if design.get("colors") else None for _, color, _ in pieces]
+            picture, views = color_sheet([part["name"] for part in built], whole, [[(mesh, hue) for (owner, _, _), mesh, hue in zip(pieces, placed(fine), paint) if owner is part] for part in built])
+            output.with_suffix(".png").write_bytes(picture)
+        except Exception as error:
+            print("Preview pictures failed:", error, file=sys.stderr)
+
+    preview = fine
+    for tolerance, angle in ((0.20, 0.4), (0.40, 0.6), (0.80, 0.9), (1.60, 1.2), (None, None)):
+        if sum(map(len, preview)) * 50 <= PREVIEW_BUDGET or tolerance is None:
+            break
+        preview = [triangles_of(shape, scratch, tolerance, angle) for _, _, shape in pieces]
+    fits = sum(map(len, preview)) * 50 <= PREVIEW_BUDGET
+    if fits:
+        write_stl(output.with_suffix(".preview.stl"), np.concatenate(placed(preview)))
+    size = tuple(high[axis] - low[axis] for axis in (0, 1)) + (max(part["dimensions"][2] for part in built),)
+    for progress in opened:
+        progress.clear()
+    return {
+        **({"stl": base64.b64encode(output.with_suffix(".preview.stl").read_bytes()).decode()} if fits else {"previewUnavailable": True}),
+        "dimensions": size, "origin": (0.0, 0.0, 0.0) if many else built[0]["origin"], "volume": sum(part["solid"].Volume() for part in built),
+        "solidCount": sum(part["solids"] for part in built), "omittedOperations": omitted, "reducedPreview": fits and preview is not fine,
+        "parts": [{"name": part["name"], "dimensions": part["dimensions"], "origin": part["origin"], "place": part["place"], "plate": part["plate"], "bed": part["bed"], "volume": part["solid"].Volume()} for part in built],
+        "regions": [{"part": part["number"], "color": color, "triangles": len(mesh)} for (part, color, _), mesh in zip(pieces, preview)] if fits else [],
+        **({"failures": failures, "adjusted": adjusted, "views": views} if tolerant else {}),
+    }
+
+
+def open_edges(triangles):
+    """How many triangle edges have no neighbour. A closed surface has none."""
+    import numpy as np
+    corners = np.round(triangles.reshape(-1, 3), 4)
+    _, same = np.unique(corners, axis=0, return_inverse=True)
+    faces = same.reshape(-1, 3)
+    faces = faces[(faces[:, 0] != faces[:, 1]) & (faces[:, 1] != faces[:, 2]) & (faces[:, 0] != faces[:, 2])]
+    edges = np.sort(np.concatenate([faces[:, [0, 1]], faces[:, [1, 2]], faces[:, [2, 0]]]), axis=1)
+    _, uses = np.unique(edges, axis=0, return_counts=True)
+    return int((uses == 1).sum())
+
+
 PREVIEW_BUDGET = 1_800_000
 
 
@@ -1473,16 +1817,21 @@ def main(input_path, output_path, selected="", mode=""):
     try:
         selection = int(selected) if selected else None
         tolerant = mode == "tolerant"
-        if selection is None and os.environ.get("PRINTLAB_PROGRESS"):
-            progress = Progress(os.environ["PRINTLAB_PROGRESS"], os.environ.get("PRINTLAB_LAST_PASS") == "1")
+        design = json.loads(Path(input_path).read_text())
+        kept = (os.environ["PRINTLAB_PROGRESS"], os.environ.get("PRINTLAB_LAST_PASS") == "1") if selection is None and os.environ.get("PRINTLAB_PROGRESS") else None
+        sys.path.insert(0, str(Path(__file__).parent))
+        if design.get("parts"):
+            result = {"status": 200, "payload": finish_parts(design, output, selection, tolerant, kept)}
+            output.write_text(json.dumps(result))
+            return
+        progress = Progress(*kept) if kept else None
         views = []
-        solid, dimensions, origin, count, omitted, failures, adjusted = build(json.loads(Path(input_path).read_text()), selection, tolerant, progress)
+        solid, dimensions, origin, count, omitted, failures, adjusted = build(design, selection, tolerant, progress)
         stl, step = output.with_suffix(".stl"), output.with_suffix(".step")
         # Keep the fine export independent of the browser preview budget.
         solid.exportStl(str(stl), tolerance=0.10, angularTolerance=0.25, relative=False)
         if tolerant and not (progress and progress.state.get("plain")):
             try:
-                sys.path.insert(0, str(Path(__file__).parent))
                 from render_views import contact_sheet
                 picture, views = contact_sheet(stl)
                 output.with_suffix(".png").write_bytes(picture)

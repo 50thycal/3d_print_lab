@@ -3,6 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
 import { Sandbox } from '@vercel/sandbox';
 import { sandboxSuffix, workspaceStore } from './workspace-store.js';
+import { shapeOnly } from '../src/parts.js';
 
 const install = `set -eu
 umask 077
@@ -37,7 +38,7 @@ export async function compileCad(design, selected, { tolerant = false, lastPass 
     readFile(join(process.cwd(), 'subscription/render_views.py')),
     hasText ? readFile(join(process.cwd(), 'subscription/fonts/DejaVuSans-Bold-Latin.ttf')) : null,
   ]);
-  const assetHash = createHash('sha256').update(compiler).update(JSON.stringify(design));
+  const assetHash = createHash('sha256').update(compiler).update(JSON.stringify(shapeOnly(design)));
   if (font) assetHash.update(font);
   const asset = assetHash.digest('hex');
   if (selected == null && !tolerant) {
@@ -84,7 +85,8 @@ export async function compileCad(design, selected, { tolerant = false, lastPass 
     const result = await sandbox.readFileToBuffer({ path: output });
     const parsed = JSON.parse(result.toString('utf8'));
     if (parsed.status !== 200 || !whole) return parsed;
-    for (const [extension, type] of [['step', 'model/step'], ['stl', 'model/stl']]) {
+    // The parts file keeps parts and colors apart. The Bambu Studio file is made from it.
+    for (const [extension, type] of [['step', 'model/step'], ['stl', 'model/stl'], ...(design.parts ? [['mesh', 'application/octet-stream']] : [])]) {
       const bytes = await sandbox.readFileToBuffer({ path: posix.join(task, 'result.' + extension) });
       if (!bytes) throw new Error('CAD export could not be read.');
       if (workspaceStore) await workspaceStore.writeAsset(`printlab/assets/${asset}.${extension}`, bytes, type);

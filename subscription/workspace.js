@@ -421,7 +421,7 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
     const { design } = job.best.candidate;
     const { repair: _repair, previous: _previous, ...brief } = job.input;
     let result;
-    try { result = await generate({ ...brief, ...job.planning, model: null, effort: null, stage: 'review', render: job.render, built: { dimensions: job.dimensions, views: job.views, design } }); }
+    try { result = await generate({ ...brief, ...job.planning, model: null, effort: null, stage: 'review', render: job.render, built: { dimensions: job.dimensions, views: job.views, partDimensions: job.partDimensions, design } }); }
     catch (error) { if (error.code !== 'photo_unavailable') throw error; }
     if (result === null) return keepWaiting();
     // The solid is already complete. A picture check that cannot run is not a reason to withhold it.
@@ -477,5 +477,5 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
   if (problems.length) return continueWith(problems, {}, { candidate, attempted: built.attempted, hasModel: true });
   const best = { ...candidate, problems: [] };
   if (!compiled.payload.render) return conclude({ best });
-  return next('review', { best, render: compiled.payload.render, views: compiled.payload.views ?? [], dimensions: built.dimensions });
+  return next('review', { best, render: compiled.payload.render, views: compiled.payload.views ?? [], dimensions: built.dimensions, partDimensions: built.parts?.length > 1 ? built.parts.map(part => part.dimensions) : undefined });
 }

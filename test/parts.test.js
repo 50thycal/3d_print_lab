@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { inflateRawSync } from 'node:zlib';
+import { bambuFile, readPartsFile, readTriangles, singlePart, weld } from '../src/bambu-file.js';
+import { applyCadPatch, validateCadDesign } from '../src/cad-spec.js';
+import { colorOf, readPalette, shapeOnly, writePalette } from '../src/parts.js';
+
+const at = (x, y, z) => ({ x, y, z });
+const box = (label, extra = {}) => ({ kind: 'box', action: 'add', label, optional: false, position: at(0, 0, 5), rotation: at(0, 0, 0), size: at(20, 20, 10), cornerRadius: 0, ...extra });
+const plain = { engine: 'cadquery', layout: 'single', name: 'Block', summary: 'A block.', needsReview: false, assumptions: [], operations: [box('Body')] };
+const red = { name: 'Red', hex: '#FF0000' };
+const white = { name: 'White', hex: '#ffffff' };
+const box3 = (width, depth, height) => {
+  const corner = index => [index & 1 ? width : 0, index & 2 ? depth : 0, index & 4 ? height : 0];
+  return new Float32Array([0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5].flatMap(corner));
+};
+
+function unzip(bytes) {
+  const data = Buffer.from(bytes);
+  const files = {};
+  let at = data.readUInt32LE(data.length - 6);
+  while (data.readUInt32LE(at) === 0x02014b50) {
+    const size = data.readUInt32LE(at + 20);
+    const title = data.readUInt16LE(at + 28);
+    const start = data.readUInt32LE(at + 42) + 30 + title;
+    files[data.toString('utf8', at + 46, at + 46 + title)] = inflateRawSync(data.subarray(start, start + size)).toString();
+    at += 46 + title;
+  }
+  return files;
+}
+
+test('a design with one part and no colors is saved exactly as before', () => {
+  assert.deepEqual(validateCadDesign({ ...plain, colors: [], parts: [{ name: 'Block', color: 1 }], operations: [box('Body', { part: 1, color: 0 })] }), validateCadDesign(plain));
+  for (const key of ['colors', 'parts']) assert(!(key in validateCadDesign(plain)));
+});
+
+test('parts and colors keep only what is used, in a form that does not change again', () => {
+  const design = validateCadDesign({
+    ...plain, colors: [white, { name: 'Unused', hex: '#123456' }, red],
+    parts: [{ name: 'Box', color: 1 }, { name: 'Empty', color: 2 }, { name: 'Lid', color: 3 }],
+    operations: [box('Box', { part: 1, color: 0 }), box('Badge', { part: 1, color: 3 }), box('Lid', { part: 3, color: 3 })],
+  });
+  assert.deepEqual(design.colors, [white, { name: 'Red', hex: '#ff0000' }]);
+  assert.deepEqual(design.parts, [{ name: 'Box', color: 1 }, { name: 'Lid', color: 2 }]);
+  assert.deepEqual(design.operations.map(({ part, color }) => [part, color]), [[1, undefined], [1, 2], [2, undefined]]);
+  assert.deepEqual(design.operations.map(operation => colorOf(design, operation)), [1, 2, 2]);
+  assert.deepEqual(validateCadDesign(JSON.parse(JSON.stringify(design))), design);
+});
+
+test('an operation in a part or color that does not exist is refused', () => {
+  const colored = { ...plain, colors: [white], parts: [{ name: 'Box', color: 1 }] };
+  assert.throws(() => validateCadDesign({ ...colored, operations: [box('Body', { part: 2, color: 0 })] }));
+  assert.throws(() => validateCadDesign({ ...colored, operations: [box('Body', { part: 1, color: 2 })] }));
+  assert.throws(() => validateCadDesign({ ...colored, colors: [{ name: 'Blue', hex: 'blue' }], operations: [box('Body', { part: 1, color: 1 })] }));
+});
+
+test('a change keeps the parts and colors it does not mention, and can recolor without touching the shape', () => {
+  const design = validateCadDesign({ ...plain, colors: [white, red], parts: [{ name: 'Box', color: 1 }], operations: [box('Body', { part: 1, color: 0 }), box('Badge', { part: 1, color: 2 })] });
+  const patch = { engine: 'cad-patch', summary: 'Changed.', layout: null, colors: null, parts: null, needsReview: false, assumptions: [], edits: [] };
+  const recolored = applyCadPatch(design, { ...patch, colors: [white, { name: 'Blue', hex: '#0000ff' }] });
+  assert.equal(recolored.colors[1].hex, '#0000ff');
+  assert.deepEqual(recolored.operations, design.operations);
+  assert.deepEqual(shapeOnly({ ...recolored, summary: '' }), shapeOnly({ ...design, summary: '' }));
+});
+
+test('the colors travel in a link and bad ones fall back to one plain color', () => {
+  assert.deepEqual(readPalette(writePalette([white, { name: 'Red', hex: '#ff0000' }])), [white, { name: 'Red', hex: '#ff0000' }]);
+  assert.equal(readPalette('nonsense').length, 1);
+  assert.equal(readPalette('[["javascript:1","x"]]').length, 1);
+});
+
+test('the Bambu Studio file holds separate parts with a filament for each color', async () => {
+  const files = unzip(await bambuFile({
+    name: 'Box & lid', colors: [white, red, { name: 'Unused', hex: '#123456' }],
+    parts: [
+      { name: 'Box', plate: 0, bed: [100, 128], regions: [{ color: 1, positions: box3(20, 20, 10) }, { color: 2, positions: box3(5, 5, 1) }] },
+      { name: 'Lid', plate: 1, bed: [128, 128], regions: [{ color: 2, positions: box3(20, 20, 2) }] },
+    ],
+  }));
+  const model = files['3D/3dmodel.model'];
+  assert.match(model, /<metadata name="Application">BambuStudio-/);
+  assert.match(model, /<metadata name="Title">Box &amp; lid</);
+  assert.equal(model.match(/<mesh>/g).length, 3);
+  assert.equal(model.match(/<vertex /g).length, 24);
+  assert.equal(model.match(/<triangle /g).length, 36);
+  assert.deepEqual([...model.matchAll(/<item objectid="(\d+)" transform="1 0 0 0 1 0 0 0 1 (\S+) (\S+) 0"/g)].map(match => match.slice(1)), [['4', '100', '128'], ['5', '435.2', '128']]);
+  const settings = files['Metadata/model_settings.config'];
+  assert.deepEqual([...settings.matchAll(/<part id="(\d+)"[\s\S]*?key="extruder" value="(\d)"/g)].map(match => match.slice(1)), [['1', '1'], ['2', '2'], ['3', '2']]);
+  assert.equal(settings.match(/<plate>/g).length, 2);
+  const project = JSON.parse(files['Metadata/project_settings.config']);
+  assert.deepEqual(project.filament_colour, ['#FFFFFF', '#FF0000']);
+  for (const [key, value] of Object.entries(project)) if (/^filament_/.test(key)) assert.equal(value.length, 2, key);
+  assert.equal(project.printer_settings_id, 'Bambu Lab X2D 0.4 nozzle');
+});
+
+test('a model from before parts existed goes on the plate as one piece', async () => {
+  const triangles = box3(30, 10, 5);
+  const stl = Buffer.alloc(84 + triangles.length / 9 * 50);
+  stl.writeUInt32LE(triangles.length / 9, 80);
+  triangles.forEach((value, index) => stl.writeFloatLE(value, 96 + Math.floor(index / 9) * 50 + index % 9 * 4));
+  assert.deepEqual(readTriangles(stl), triangles);
+  const [part] = singlePart('Old', readTriangles(stl));
+  assert.deepEqual(part.size, [30, 10, 5]);
+  assert.equal(Math.min(...part.regions[0].positions.filter((_, index) => index % 3 === 2)), 0);
+  assert.throws(() => readTriangles(stl.subarray(0, 200)), /incomplete/);
+  const files = unzip(await bambuFile({ name: 'Old', parts: [part], colors: readPalette('[]') }));
+  assert.equal(files['3D/3dmodel.model'].match(/<mesh>/g).length, 1);
+});
+
+test('the parts file of the CAD worker reads back piece by piece', () => {
+  const header = Buffer.from(JSON.stringify({ version: 1, parts: [{ name: 'Box', plate: 0, bed: [128, 128], regions: [{ color: 1, triangles: 12 }, { color: 2, triangles: 12 }] }] }));
+  const length = Buffer.alloc(4);
+  length.writeUInt32LE(header.length);
+  const [first, second] = [box3(1, 2, 3), box3(4, 5, 6)];
+  const [part] = readPartsFile(new Uint8Array(Buffer.concat([length, header, Buffer.from(first.buffer), Buffer.from(second.buffer)])));
+  assert.deepEqual(part.regions, [{ color: 1, positions: first }, { color: 2, positions: second }]);
+});
+
+test('triangles that meet share their corners', () => {
+  const { grid, indices } = weld(box3(10, 10, 10));
+  assert.equal(grid.length / 3, 8);
+  assert.equal(indices.length / 3, 12);
+});

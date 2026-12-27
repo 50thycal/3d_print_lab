@@ -26,6 +26,7 @@ export function readMarks(input, photoCount = 0) {
       note, at, near,
       ...(min && max && { area: { min, max } }),
       ...(facings.includes(mark.facing) && { facing: mark.facing }),
+      ...(Number.isInteger(mark.part) && mark.part >= 1 && mark.part <= 12 && { part: mark.part }),
       ...(Number.isInteger(mark.photo) && mark.photo >= 1 && mark.photo <= photoCount && { photo: mark.photo }),
     }];
   });
@@ -36,7 +37,7 @@ export const markLines = marks => marks.map((mark, index) => `${index + 1}. ${ma
 /** Each mark is checked on the finished model like any other request. */
 export const markRequirements = marks => (marks ?? []).map((mark, index) => `Mark ${index + 1}${nameOf(mark)}: ${mark.note}`);
 
-export const markGuidance = 'The user pointed at these places on the model in currentDesign. Coordinates are in that design’s own frame, in millimeters. at is the spot, or the middle of the area they drew, and area is the box around it. facing is the direction the surface looks. near names the closest operations, nearest first. Make the change each note asks for at that place and nowhere else. Words like this, it and here mean the marked place or the nearest operation. When photo is given, that reference photo is a close-up of this spot: copy the outline, count, spelling and orientation it shows. A note about something missing means it has to be added there, so make room for it without removing other details. A slot or holder has to fit its loose piece. When the note gives the size of the piece, make the opening 0.4 mm larger each way and widen what surrounds it if needed. Without a size, scale it from the photo against neighbors whose size is known, not from the space that happens to be free, and say in reply which size you assumed. Start from currentDesign exactly as it is. The user may have gone back to an earlier version, so do not bring back a later change it does not have.';
+export const markGuidance = 'The user pointed at these places on the model in currentDesign. Coordinates are in that design’s own frame, in millimeters. at is the spot, or the middle of the area they drew, and area is the box around it. part is the number of the separately printed part it is on, and the coordinates are that part’s own. facing is the direction the surface looks. near names the closest operations, nearest first. Make the change each note asks for at that place and nowhere else. Words like this, it and here mean the marked place or the nearest operation. When photo is given, that reference photo is a close-up of this spot: copy the outline, count, spelling and orientation it shows. A note about something missing means it has to be added there, so make room for it without removing other details. A slot or holder has to fit its loose piece. When the note gives the size of the piece, make the opening 0.4 mm larger each way and widen what surrounds it if needed. Without a size, scale it from the photo against neighbors whose size is known, not from the space that happens to be free, and say in reply which size you assumed. Start from currentDesign exactly as it is. The user may have gone back to an earlier version, so do not bring back a later change it does not have.';
 
 export const markPrompt = marks => marks?.length ? { guidance: markGuidance, spots: marks.map((mark, index) => ({ mark: index + 1, ...mark })) } : undefined;
 
@@ -84,10 +85,11 @@ function balls(op) {
 }
 
 /** Names of the closest features, nearest first. A small one beats the body it sits on. */
-export function featuresNear(design, at, area) {
+export function featuresNear(design, at, area, part = 1) {
   const operations = design?.operations ?? design?.features ?? [];
   const reach = area ? Math.hypot(...axes.map(axis => area.max[axis] - area.min[axis])) / 2 : 0;
   const ranked = operations.flatMap((op, index) => {
+    if ((op.part ?? 1) !== part) return [];
     let score = Infinity;
     try {
       for (const { x, y, z, r } of balls(op)) {

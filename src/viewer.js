@@ -42,6 +42,8 @@ export function createViewer(container) {
   const otherOutline = new LineBasicMaterial({ color: '#67dcff', depthTest: false, transparent: true, opacity: 0.82 });
   const selectionFill = new MeshStandardMaterial({ color: '#ff962e', emissive: '#692505', transparent: true, opacity: 0.52, depthTest: false, depthWrite: false });
   const selectionEdge = new LineBasicMaterial({ color: '#ffd19a', depthTest: false, transparent: true, opacity: 0.92 });
+  // One surface for each color of the design. A plain model has the single color picked in the preview.
+  let palette = [];
   let activeModel;
   let activeHighlight;
   let highlightObjects = [];
@@ -79,10 +81,28 @@ export function createViewer(container) {
   observer.observe(container);
   controls.addEventListener('change', render);
 
+  /** Where a part stands in the preview, against the coordinates it was designed in. */
+  function shiftOf(part = 1) {
+    const { origin = [0, 0, 0], place = [0, 0, 0] } = activeModel?.parts?.[part - 1] ?? { origin: activeModel?.origin };
+    return new Vector3(...origin).sub(new Vector3(...place));
+  }
+  function partAt(face) {
+    let end = 0;
+    for (const { part, triangles } of activeModel?.regions ?? []) if (face < (end += triangles)) return part;
+    return 1;
+  }
+
   function addMesh(model, surface, outline, offset = [0, 0, 0], order = 0) {
     const geometry = new BufferGeometry();
     geometry.setAttribute('position', new BufferAttribute(model.positions, 3));
     geometry.computeVertexNormals();
+    if (Array.isArray(surface)) {
+      let start = 0;
+      for (const { color, triangles } of model.regions) {
+        geometry.addGroup(start, triangles * 3, Math.min(color, surface.length) - 1);
+        start += triangles * 3;
+      }
+    }
     const mesh = new Mesh(geometry, surface);
     const edges = new LineSegments(new EdgesGeometry(geometry, 25), outline);
     mesh.position.fromArray(offset);
@@ -99,7 +119,8 @@ export function createViewer(container) {
       world.remove(item);
     }
     activeHighlight = feature;
-    highlightObjects = feature?.positions.length ? addMesh(feature, selectionFill, selectionEdge, undefined, 10) : [];
+    // A feature is measured from the middle of its own part.
+    highlightObjects = feature?.positions.length ? addMesh(feature, selectionFill, selectionEdge, activeModel?.parts?.[(feature.part ?? 1) - 1]?.place, 10) : [];
     render();
   }
 
@@ -113,7 +134,7 @@ export function createViewer(container) {
       world.remove(item);
     }
     modelMesh = null;
-    if (model.positions.length) [modelMesh] = addMesh(model, comparison ? activeOverlay : material, comparison ? activeOutline : wireMaterial);
+    if (model.positions.length) [modelMesh] = addMesh(model, comparison ? activeOverlay : palette.length && model.regions?.length ? palette : material, comparison ? activeOutline : wireMaterial);
     const min = model.dimensions.map((value, axis) => axis === 2 ? 0 : -value / 2);
     const max = model.dimensions.map((value, axis) => axis === 2 ? value : value / 2);
     if (comparison?.positions.length) {
@@ -137,6 +158,16 @@ export function createViewer(container) {
     frame(viewDirection);
   }
 
+  /** The filament colors of the design, in order. Call it before setModel when their number changes. */
+  function setPalette(colors) {
+    while (palette.length > colors.length) palette.pop().dispose();
+    colors.forEach((color, index) => {
+      palette[index] ??= new MeshStandardMaterial({ roughness: 0.52 });
+      palette[index].color.set(color);
+    });
+    render();
+  }
+
   function setColors(current, comparison) {
     material.color.set(current);
     activeOverlay.color.set(current);
@@ -152,7 +183,6 @@ export function createViewer(container) {
   const markLines = new Group();
   const markEdge = new LineBasicMaterial({ color: '#ffb35c', depthTest: false, transparent: true });
   scene.add(markLines);
-  const origin = () => new Vector3(...(activeModel?.origin ?? [0, 0, 0]));
   let modelMesh;
 
   function hit(x, y) {
@@ -163,33 +193,40 @@ export function createViewer(container) {
     if (!found) return null;
     const normal = found.face.normal;
     const axis = ['x', 'y', 'z'].reduce((best, name) => Math.abs(normal[name]) > Math.abs(normal[best]) ? name : best);
-    return { at: found.point.clone().add(origin()), facing: (normal[axis] < 0 ? '-' : '+') + axis };
+    const part = partAt(found.faceIndex);
+    return { part, at: found.point.clone().add(shiftOf(part)), facing: (normal[axis] < 0 ? '-' : '+') + axis };
   }
   const plain = ({ x, y, z }) => ({ x, y, z });
+  const named = part => activeModel?.parts?.length > 1 ? { part } : {};
 
   function pickPoint(x, y) {
     const found = hit(x, y);
-    return found && { at: plain(found.at), facing: found.facing };
+    return found && { at: plain(found.at), facing: found.facing, ...named(found.part) };
   }
 
   /** The part of the surface inside a box drawn on the screen. */
   function pickArea(left, top, right, bottom) {
     const steps = 8;
-    const hits = [];
+    let hits = [];
     for (let row = 0; row <= steps; row++) for (let column = 0; column <= steps; column++) {
       const found = hit(left + (right - left) * column / steps, top + (bottom - top) * row / steps);
       if (found) hits.push(found);
     }
     if (!hits.length) return null;
+    // A box over several parts belongs to the one it covers most.
+    const share = {};
+    for (const { part } of hits) share[part] = (share[part] ?? 0) + 1;
+    const part = Number(Object.keys(share).reduce((a, b) => share[b] > share[a] ? b : a));
+    hits = hits.filter(found => found.part === part);
     const min = hits.reduce((low, { at }) => low.min(at), hits[0].at.clone());
     const max = hits.reduce((high, { at }) => high.max(at), hits[0].at.clone());
     const count = {};
     for (const { facing } of hits) count[facing] = (count[facing] ?? 0) + 1;
-    return { at: plain(min.clone().add(max).multiplyScalar(0.5)), area: { min: plain(min), max: plain(max) }, facing: Object.keys(count).reduce((a, b) => count[b] > count[a] ? b : a) };
+    return { at: plain(min.clone().add(max).multiplyScalar(0.5)), area: { min: plain(min), max: plain(max) }, facing: Object.keys(count).reduce((a, b) => count[b] > count[a] ? b : a), ...named(part) };
   }
 
-  function project(point) {
-    const place = new Vector3(point.x, point.y, point.z).sub(origin()).project(camera);
+  function project(point, part) {
+    const place = new Vector3(point.x, point.y, point.z).sub(shiftOf(part)).project(camera);
     return { x: (place.x + 1) / 2 * container.clientWidth, y: (1 - place.y) / 2 * container.clientHeight };
   }
 
@@ -209,17 +246,17 @@ export function createViewer(container) {
 
   function showAreas(areas) {
     for (const item of [...markLines.children]) { item.geometry.dispose(); markLines.remove(item); }
-    for (const { min, max } of areas) {
+    for (const { min, max, part } of areas) {
       const size = ['x', 'y', 'z'].map(axis => Math.max(max[axis] - min[axis], 0.2) + 0.4);
       const solid = new BoxGeometry(...size);
       const outline = new LineSegments(new EdgesGeometry(solid), markEdge);
       solid.dispose();
-      outline.position.set((min.x + max.x) / 2, (min.y + max.y) / 2, (min.z + max.z) / 2).sub(origin());
+      outline.position.set((min.x + max.x) / 2, (min.y + max.y) / 2, (min.z + max.z) / 2).sub(shiftOf(part));
       outline.renderOrder = 20;
       markLines.add(outline);
     }
     render();
   }
 
-  return { setModel, setHighlight, setColors, reset, canvas: renderer.domElement, pickPoint, pickArea, project, setMarking, showAreas, onRender: callback => { onRender = callback; } };
+  return { setModel, setHighlight, setColors, setPalette, reset, canvas: renderer.domElement, pickPoint, pickArea, project, setMarking, showAreas, onRender: callback => { onRender = callback; } };
 }

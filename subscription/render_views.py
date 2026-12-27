@@ -49,8 +49,10 @@ def surroundings(z, hit, reach):
     return np.where(hit, amount / weight, z)
 
 
-def draw(triangles, normals, direction, size=TILE, cut=None):
-    """One view. With cut, everything nearer than that depth is removed and the sliced material is orange."""
+def draw(triangles, normals, direction, size=TILE, cut=None, paint=None):
+    """One view. With cut, everything nearer than that depth is removed and the sliced material is orange.
+
+    paint holds the color of each triangle. Without it everything is the same green."""
     axes = camera(direction)
     points = triangles @ axes.T
     low, high = points.reshape(-1, 3).min(0), points.reshape(-1, 3).max(0)
@@ -61,6 +63,7 @@ def draw(triangles, normals, direction, size=TILE, cut=None):
     facing = normals @ axes[2]
     keep = np.abs(facing) > 1e-4 if cut is not None else facing > 1e-4
     screen, depth, shown, facing = screen[keep], depth[keep], normals[keep], facing[keep]
+    paint = paint[keep] if paint is not None else None
     buffer = np.full(size * size, -np.inf, dtype=np.float32)
     owner = np.full(size * size, -1, dtype=np.int64)
     # Turn each triangle so its longest side is the base, then sample along the base and the height.
@@ -117,7 +120,11 @@ def draw(triangles, normals, direction, size=TILE, cut=None):
             relief = np.where(level, flat - surroundings(flat, level, size // 14), 0).ravel() / 1.1
             shade *= 1 + 0.45 * relief * np.exp(-relief ** 2 / 2) * front
     image = np.full((size * size, 3), 250.0)
-    image[hit] = shade[hit, None] * np.array([206, 226, 128.0])
+    if paint is None:
+        image[hit] = shade[hit, None] * np.array([206, 226, 128.0])
+    else:
+        # Black still needs some light on it, or its shape would not show.
+        image[hit] = (0.4 + 0.6 * shade[hit, None]) * (24 + paint[owner[hit]] * 0.95)
     sliced = np.zeros(size * size, dtype=bool)
     if cut is not None and hit.any():
         # Looking at the inside of a wall means the slice went through solid material there.
@@ -178,6 +185,64 @@ def contact_sheet(stl):
         tile[:2], tile[-2:], tile[:, :2], tile[:, -2:] = 190, 190, 190, 190
     sheet = np.hstack([tiles[0], np.vstack([np.hstack(tiles[1:4]), np.hstack(tiles[4:7])])])
     return png(sheet), [f"large: {busiest[0]}", *names, f"cut through the middle, seen from the {across[0]}"]
+
+
+def surface(triangles):
+    normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]).astype(np.float64)
+    length = np.linalg.norm(normals, axis=1)
+    keep = length > 1e-12
+    return triangles[keep].astype(np.float64), normals[keep] / length[keep, None], keep
+
+
+def color_sheet(names, wholes, painted):
+    """All parts together in their real colors, then each part from its best sides.
+
+    wholes holds the triangles of each part, painted its pieces with their colors."""
+    def dressed(pieces):
+        triangles, normals, keep = surface(np.concatenate([mesh for mesh, _ in pieces]))
+        hues = np.concatenate([np.tile([int((hue or "#cee280")[at:at + 2], 16) for at in (1, 3, 5)], (len(mesh), 1)) for mesh, hue in pieces])
+        return triangles, normals, hues[keep].astype(np.float64)
+
+    everything = dressed([piece for pieces in painted for piece in pieces])
+    single = len(names) == 1
+    tiles, views, busiest = [], [], []
+    for name, whole, pieces in zip(names, wholes, painted):
+        triangles, normals, hues = dressed(pieces)
+        look = lambda direction, size=TILE: draw(triangles, normals, direction, size, paint=hues)
+        sides = {side: look(direction) for side, direction in SIDES}
+        plain, plain_normals, _ = surface(whole)
+        # Color counts as detail too: an inlay has no step to draw.
+        flat = {side: len(np.unique((image.reshape(-1, 3) // 40).astype(int), axis=0)) for side, (image, _) in sides.items()}
+        best = max(SIDES, key=lambda side: sides[side[0]][1] + 40 * flat[side[0]])
+        busiest.append((best, triangles, normals, hues))
+        points = plain.reshape(-1, 3)
+        middle, extent = (points.min(0) + points.max(0)) / 2, np.ptp(points, axis=0)
+        across = SIDES[1] if extent[0] >= extent[1] else SIDES[2]
+        section = draw(plain, plain_normals, across[1], TILE, cut=float(middle @ camera(across[1])[2]) - 0.013)[0]
+        corner = look(CORNERS[0][1])[0]
+        if single:
+            others = [side for side in ("top", "front", "right side", "back", "bottom") if side != best[0]][:3]
+            tiles += [corner, *(sides[side][0] for side in others), look(CORNERS[1][1])[0], section]
+            views += ["front right", *others, "back left", f"cut through the middle, seen from the {across[0]}"]
+        else:
+            tiles += [corner, sides[best[0]][0], *([section] if len(names) <= 4 else [])]
+            views += [f"{name}: front right", f"{name}: {best[0]}", *([f"{name}: cut through the middle"] if len(names) <= 4 else [])]
+    if single:
+        best, triangles, normals, hues = busiest[0]
+        large, _ = draw(triangles, normals, best[1], TILE * 2, paint=hues)
+        views.insert(0, f"large: {best[0]}")
+    else:
+        large, _ = draw(everything[0], everything[1], CORNERS[0][1], TILE * 2, paint=everything[2])
+        views.insert(0, "large: all parts next to each other, front right")
+    for tile in (large, *tiles):
+        tile[:2], tile[-2:], tile[:, :2], tile[:, -2:] = 190, 190, 190, 190
+    columns = 3
+    blank = np.full((TILE, TILE, 3), 250, dtype=np.uint8)
+    tiles += [blank] * (-len(tiles) % columns)
+    rows = [np.hstack(tiles[start:start + columns]) for start in range(0, len(tiles), columns)]
+    rows += [np.hstack([blank] * columns)] * (2 - len(rows))
+    left = np.vstack([large, *[np.full((TILE, TILE * 2, 3), 250, dtype=np.uint8)] * (len(rows) - 2)])
+    return png(np.hstack([left, np.vstack(rows)])), views
 
 
 if __name__ == "__main__":
