@@ -28,6 +28,9 @@ STL and 3MF are nearly everything on the model sites, then OBJ and STEP. The fir
 - Splitting a model by height left the top half hanging in the air. It is now set down on the bed beside the lower half.
 - 900,000 triangles took 49 s for one change, and 3.6 million took 112 s, close to the limit. Files over 700,000 triangles are now thinned without moving any surface by more than 0.01 mm, and the file details say so.
 
+- Three requests worked out by a stand-in for the AI on real files (Voron display plate, 3MF gear heart, Benchy). Two first tries missed: one had read the picture from below upside down, one had set a word too low. Both got an error with measurements that was enough to fix them, and the instructions now explain the picture from below.
+- The checker's large picture showed the side with the most detail, not the side that changed, so new lettering under the plate was not in any picture. The changed side is now the large one, and carved lettering that follows a surface is blue too. A badly removed chimney that all the numbers passed is now plain to see.
+
 ## Limits
 
 - Re-posing a figure, resculpting a face or restyling an organic surface.

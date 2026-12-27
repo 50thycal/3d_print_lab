@@ -119,10 +119,12 @@ def draw(triangles, normals, direction, size=TILE, cut=None, tint=None):
             shade *= 1 + 0.45 * relief * np.exp(-relief ** 2 / 2) * front
     image = np.full((size * size, 3), 250.0)
     image[hit] = shade[hit, None] * np.array([206, 226, 128.0])
+    fresh = 0
     if blue is not None and hit.any():
         new = np.zeros(size * size, dtype=bool)
         new[hit] = blue[owner[hit]]
         image[new] = shade[new, None] * np.array([120, 190, 255.0])
+        fresh = int(new.sum())
     sliced = np.zeros(size * size, dtype=bool)
     if cut is not None and hit.any():
         # Looking at the inside of a wall means the slice went through solid material there.
@@ -151,7 +153,7 @@ def draw(triangles, normals, direction, size=TILE, cut=None, tint=None):
         slope[far] |= ink
         detail += int((ink & (np.minimum(turned[near], turned[far]) > 0.75) & hit.reshape(size, size)[near] & hit.reshape(size, size)[far]).sum())
     image[slope] = image[slope] * 0.25 + 10
-    return image.clip(0, 255).astype(np.uint8), detail
+    return image.clip(0, 255).astype(np.uint8), detail, fresh
 
 
 def png(image):
@@ -168,17 +170,23 @@ def contact_sheet(stl, tint=None):
     tint = tint[length > 1e-12] if tint is not None else None
     triangles, normals = triangles[length > 1e-12], normals[length > 1e-12] / length[length > 1e-12, None]
     small = {name: draw(triangles, normals, direction, tint=tint) for name, direction in CORNERS + SIDES}
-    # Enlarge the side with the most drawn detail, so small lettering and lines can be judged.
-    busiest = max(SIDES, key=lambda side: small[side[0]][1])
-    large, _ = draw(triangles, normals, busiest[1], TILE * 2, tint=tint)
+    # Enlarge the side with the most drawn detail, so small lettering and lines can be judged. After a change, that is the side where it shows most.
+    order = sorted(SIDES, key=lambda side: (small[side[0]][2] if small[side[0]][2] > 40 else 0, small[side[0]][1]), reverse=True)
+    busiest = order[0]
+    large = draw(triangles, normals, busiest[1], TILE * 2, tint=tint)[0]
     points = triangles.reshape(-1, 3)
     middle, extent = (points.min(0) + points.max(0)) / 2, np.ptp(points, axis=0)
     across = SIDES[1] if extent[0] >= extent[1] else SIDES[2]
     # A hair off center, so the slice does not run along a seam.
-    section, _ = draw(triangles, normals, across[1], TILE, cut=float(middle @ camera(across[1])[2]) - 0.013, tint=tint)
+    section = draw(triangles, normals, across[1], TILE, cut=float(middle @ camera(across[1])[2]) - 0.013, tint=tint)[0]
     names = ["front right", "top", "front", "back left", "right side"]
     if busiest[0] in names[1:3] + names[4:]:
         names[names.index(busiest[0])] = "back" if busiest[0] != "back" else "left side"
+    # A change on a side that is not in the sheet takes the place of a side where nothing changed.
+    for name, _ in order[1:4]:
+        unchanged = [index for index in (4, 2, 1) if not small[names[index]][2]]
+        if small[name][2] > 40 and name not in names and unchanged:
+            names[unchanged[0]] = name
     tiles = [large, *(small[name][0] for name in names), section]
     for tile in tiles:
         tile[:2], tile[-2:], tile[:, :2], tile[:, -2:] = 190, 190, 190, 190

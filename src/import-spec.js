@@ -65,7 +65,7 @@ export function readGuide(value) {
 }
 
 export const importInstructions = `This model starts from a 3D file the user uploaded. Operation 1, kind import, is that file. You cannot see how it was made, and you must not redraw, replace or remove it. Change it with further operations, and leave everything the user did not mention exactly as it is.
-measuredModel lists what was measured on the model as it is now: its size, its flat faces, its round holes and posts, and a coarse map of its surface. The first image is that same model from the top, front and right side, then the bottom, the back and one corner. The rulers and dotted lines show the design's own coordinates in millimetres. Read positions from the measurements first, and from the rulers for anything not listed. Note that the view from the back has X running the other way.
+measuredModel lists what was measured on the model as it is now: its size, its flat faces, its round holes and posts, and a coarse map of its surface. The first image is that same model from the top, front and right side, then the bottom, the back and one corner. The rulers and dotted lines show the design's own coordinates in millimetres. Read positions from the measurements first, and from the rulers for anything not listed. Note that the view from the back has X running the other way, and that the view from the bottom has -Y at its top edge.
 Name in the plan which measured face, hole or edge each change refers to. "Front" is the side facing -Y and "right" is +X, unless the picture clearly shows that the object faces another way.
 To change part of the shape:
 - Add material with any add operation. Sink it at least 0.6 mm into the model, more on a sloped or curved surface.

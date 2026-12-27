@@ -157,8 +157,9 @@ def laid_on(stock, op, label):
     marks = joined(seen)
     if op["action"] == "cut":
         # Reach a little out of the surface, so that nothing thin is left standing.
-        return [joined([marks, marks.translate(tuple(out * 0.02))])]
-    return [joined([marks, marks.translate(tuple(-out * min(0.2, op["depth"] / 2)))])]
+        return [joined([marks, marks.translate(tuple(out * 0.02))]).as_original()]
+    # It follows the file's own surface, but it is a new shape.
+    return [joined([marks, marks.translate(tuple(-out * min(0.2, op["depth"] / 2)))]).as_original()]
 
 
 def make_tools(stock, op, label):
@@ -456,7 +457,7 @@ def nice_step(length, wanted=8):
 
 def ruled(triangles, normals, direction, size=430):
     """One straight-on view with a ruler along two sides, in the design's own coordinates."""
-    image, _ = render_views.draw(triangles, normals, direction, size)
+    image = render_views.draw(triangles, normals, direction, size)[0]
     axes = render_views.camera(direction)
     points = triangles.reshape(-1, 3) @ axes.T
     low, high = points.min(0), points.max(0)
@@ -495,7 +496,7 @@ def guide_sheet(solid):
     triangles, normals = triangles[length > 1e-12], normals[length > 1e-12] / length[length > 1e-12, None]
     views = [("top", (0, 0, 1)), ("front", (0, -1, 0)), ("right side", (1, 0, 0)), ("bottom", (0, 0, -1)), ("back", (0, 1, 0))]
     tiles = [ruled(triangles, normals, direction) for _, direction in views]
-    corner, _ = render_views.draw(triangles, normals, (0.75, -1.0, 0.8), tiles[0].shape[0])
+    corner = render_views.draw(triangles, normals, (0.75, -1.0, 0.8), tiles[0].shape[0])[0]
     tiles.append(corner)
     for tile in tiles:
         tile[:2], tile[-2:], tile[:, :2], tile[:, -2:] = 190, 190, 190, 190
