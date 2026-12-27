@@ -1686,6 +1686,11 @@ def build_parts(design, selection, tolerant, progress_for):
     return built, sorted(omitted), failures, adjusted
 
 
+def fineness(dimensions):
+    """How closely triangles follow curves. On a small part 0.1 mm already shows as a bump."""
+    return (0.05, 0.2) if max(dimensions) <= 100 else (0.10, 0.25)
+
+
 def triangles_of(shape, path, tolerance, angle):
     from render_views import read_stl
     BRepTools.Clean_s(shape.wrapped)
@@ -1720,7 +1725,7 @@ def finish_parts(design, output, selection, tolerant, kept):
         opened[0].write(".now", [Progress.FINISH])
     scratch = output.with_suffix(".piece.stl")
     pieces = [(part, color, shape) for part in built for color, shape in part["regions"].items()]
-    fine = [triangles_of(shape, scratch, 0.10, 0.25) for _, _, shape in pieces]
+    fine = [triangles_of(shape, scratch, *fineness(part["dimensions"])) for part, _, shape in pieces]
 
     many = len(design["parts"]) > 1
     colors_used = {color for part in built for color in part["regions"]}
@@ -1765,7 +1770,7 @@ def finish_parts(design, output, selection, tolerant, kept):
                 failures.append({"index": owner, "label": label, "code": "color", "error": f'“{label}” leaves gaps in the surface where its color meets the rest of the part. Build it from simpler shapes, or overlap it with the body by at least 0.5 mm.'})
 
     # The whole parts, without the walls between colors, for the plain files.
-    wholes = [fine[index] if len(built[index]["regions"]) == 1 and len(pieces) == len(built) else triangles_of(part["solid"], scratch, 0.10, 0.25) for index, part in enumerate(built)]
+    wholes = [fine[index] if len(built[index]["regions"]) == 1 and len(pieces) == len(built) else triangles_of(part["solid"], scratch, *fineness(part["dimensions"])) for index, part in enumerate(built)]
     whole = [mesh + np.array(part["place"], dtype="<f4") for part, mesh in zip(built, wholes)]
     write_stl(output.with_suffix(".stl"), np.concatenate(whole))
     cq.Compound.makeCompound([shape.translate(part["place"]) for part, _, shape in pieces]).exportStep(str(output.with_suffix(".step")))
@@ -1839,7 +1844,8 @@ def main(input_path, output_path, selected="", mode=""):
         solid, dimensions, origin, count, omitted, failures, adjusted = build(design, selection, tolerant, progress)
         stl, step = output.with_suffix(".stl"), output.with_suffix(".step")
         # Keep the fine export independent of the browser preview budget.
-        solid.exportStl(str(stl), tolerance=0.10, angularTolerance=0.25, relative=False)
+        tolerance, angle = fineness(dimensions)
+        solid.exportStl(str(stl), tolerance=tolerance, angularTolerance=angle, relative=False)
         if tolerant and not (progress and progress.state.get("plain")):
             try:
                 from render_views import contact_sheet
