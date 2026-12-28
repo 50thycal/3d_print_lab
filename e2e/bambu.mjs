@@ -11,6 +11,7 @@ import { validateCadDesign } from '../src/cad-spec.js';
 import { readPalette } from '../src/parts.js';
 import { needsSupports } from '../src/overhangs.js';
 import { placeTowers, towerSize } from '../src/plate-room.js';
+import { purgeTable } from '../src/purge.js';
 
 const run = promisify(execFile);
 
@@ -118,7 +119,32 @@ async function check(name) {
   console.log('PASS:', name, tower && 'Tower on ' + tower, JSON.stringify(Object.fromEntries(used)), [...info.matchAll(/key="(printer_model_id|nozzle_diameters|prediction|weight)" value="([^"]*)"/g)].map(match => match[1] + '=' + match[2]).join(' '));
 }
 
+/** Bambu Studio works out the flushing itself when a file leaves it out on the command line. The app must come to the same numbers. */
+async function checkPurge() {
+  const folder = join(out, 'purge');
+  await mkdir(join(folder, 'Metadata'), { recursive: true });
+  const hexes = ['#000000', '#FFFFFF', '#1B1B1B', '#935E3C', '#FF0000', '#F4EE2A', '#123456', '#C8A27A', '#00AE42', '#808080', '#0000FF', '#F7E6DE'];
+  const corner = index => [index & 1 ? 8 : -8, index & 2 ? 8 : -8, index & 4 ? 4 : 0];
+  const positions = new Float32Array([0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5].flatMap(corner));
+  const parts = hexes.map((_, index) => ({ name: `Block ${index}`, plate: 0, bed: [40 + index % 6 * 30, 40 + Math.floor(index / 6) * 30], regions: [{ color: index + 1, positions }] }));
+  const file = join(folder, 'purge.3mf');
+  await writeFile(file, await bambuFile({ name: 'Purge', colors: hexes.map(hex => ({ name: hex, hex })), parts }));
+  if (!process.env.BAMBU_STUDIO) return console.log('WROTE:', file);
+  const settings = 'Metadata/project_settings.config';
+  const { flush_volumes_matrix: ours, flush_multiplier, ...rest } = JSON.parse((await run('unzip', ['-p', file, settings])).stdout);
+  await writeFile(join(folder, settings), JSON.stringify(rest));
+  await run('zip', ['-q', 'purge.3mf', settings], { cwd: folder });
+  await run(process.env.BAMBU_STUDIO, ['--debug', '1', '--uptodate', '--slice', '0', '--outputdir', folder, '--export-3mf', 'sliced.3mf', file], { maxBuffer: 1e8, timeout: 240_000 });
+  const theirs = JSON.parse((await run('unzip', ['-p', join(folder, 'sliced.3mf'), settings], { maxBuffer: 1e8 })).stdout).flush_volumes_matrix.map(Number);
+  const apart = theirs.map((value, index) => [index, value, Number(ours[index])]).filter(([, value, own]) => value !== own);
+  assert.equal(theirs.length, 2 * hexes.length ** 2);
+  assert.deepEqual(purgeTable(hexes).map(String), ours.slice(0, hexes.length ** 2));
+  assert.equal(apart.length, 0, 'flushing differs from Bambu Studio: ' + apart.slice(0, 12).map(([index, value, own]) => `${hexes[Math.floor(index % hexes.length ** 2 / hexes.length)]} to ${hexes[index % hexes.length]}: ${value}, not ${own}`).join('; '));
+  console.log('PASS: flushing between', hexes.length, 'colors is what Bambu Studio works out itself');
+}
+
 if (process.env.BAMBU_RESOURCES) await finishPresets(process.env.BAMBU_RESOURCES);
 const problems = [];
+await checkPurge().catch(error => { problems.push(error.message); console.error('FAIL: flushing,', error.message, error.stderr?.slice?.(-1500) ?? ''); });
 for (const name of names) await check(name).catch(error => { problems.push(error.message); console.error('FAIL:', error.message); });
 process.exitCode = problems.length ? 1 : 0;

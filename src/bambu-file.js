@@ -4,6 +4,7 @@
 
 import { needsSupports } from './overhangs.js';
 import { crowdedNote, placeTowers } from './plate-room.js';
+import { purgeTable } from './purge.js';
 
 /** The printer the file is set up for. Everything else comes from the presets inside Bambu Studio, found by these names. */
 export const printer = {
@@ -113,6 +114,7 @@ export function singlePart(name, positions) {
 // --- The files inside --------------------------------------------------------------------
 
 function projectSettings(filaments, towers, supports) {
+  const purge = purgeTable(filaments.map(({ hex }) => hex.toUpperCase())).map(String);
   const each = value => filaments.map(() => value);
   return JSON.stringify({
     from: 'project', name: 'project_settings', version: appVersion,
@@ -127,6 +129,8 @@ function projectSettings(filaments, towers, supports) {
     inherits_group: ['', ...each(''), ''], different_settings_to_system: [supports ? 'enable_support' : '', ...each(''), ''],
     // Automatic tree supports, the kind that this process uses. Parts that stand without them are left out, see modelSettings.
     enable_support: supports ? '1' : '0',
+    // What is flushed out at a change of color, once for each nozzle.
+    flush_volumes_matrix: printer.nozzles.flatMap(() => purge), flush_multiplier: printer.nozzles.map(() => '1'),
     // Where the tower stands on each plate, for changing filament.
     wipe_tower_x: towers.map(({ x }) => short(x)), wipe_tower_y: towers.map(({ y }) => short(y)),
   }, null, 1);
