@@ -44,7 +44,12 @@ const slice = async name => {
   }
   const seen = new Set(), islands = [];
   for (const start of cells.keys()) if (!seen.has(start)) { const todo = [start], box = [1e9, 1e9, -1e9, -1e9]; let brim = 0, piece = 0; seen.add(start); while (todo.length) { const at = todo.pop(), [i, j] = at.split(',').map(Number); if (cells.get(at) & 1) brim++; if (cells.get(at) & 2) piece++; box[0] = Math.min(box[0], i / 2); box[1] = Math.min(box[1], j / 2); box[2] = Math.max(box[2], i / 2); box[3] = Math.max(box[3], j / 2); for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) { const k = (i + a) + ',' + (j + b); if (cells.has(k) && !seen.has(k)) { seen.add(k); todo.push(k); } } } islands.push(box.join(' ') + ' brim ' + brim + ' piece ' + piece); }
+  const code = (await readFile(join(folder, 'Metadata/plate_1.gcode'), 'utf8')).split('\n');
+  console.log('FLUSH', name, code.filter(line => /^; (flush_volumes_matrix|flush_multiplier|filament_map|filament_map_mode|nozzle_diameter|total filament change|filament used|flush_into)/i.test(line) || /total filament|model printing time/.test(line)).join(' | '), 'changes', code.filter(line => /^\s*(T\d+|M1020 S\d+)\b/.test(line)).length);
+  console.log('USED', name, info.split('\n').filter(line => /<filament |warning/.test(line)).map(line => line.trim()).join(' '));
   console.log('ISLANDS', name, islands.length, islands.slice(0, 16).join(' | '));
   console.log('BOX', name, 'layers', layers, Object.entries(boxes).filter(([n]) => /Brim|tower|Support|Outer wall/i.test(n)).map(([n, b]) => n + ' ' + b.map(v => v.toFixed(1)).join(',')).join(' | '));
 };
-for (const file of (await readdir('e2e/once')).filter(f => f.endsWith('.3mf'))) await slice(file.slice(0, -4)).catch(error => console.log('FAILED', file, error.message.slice(0, 1500)));
+const files = (await readdir('e2e/once')).filter(f => f.endsWith('.3mf')).map(f => f.slice(0, -4));
+const worker = async () => { while (files.length) { const file = files.shift(); await slice(file).catch(error => console.log('FAILED', file, error.message.slice(0, 1500))); } };
+await Promise.all([worker(), worker(), worker(), worker()]);
