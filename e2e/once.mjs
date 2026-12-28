@@ -12,7 +12,7 @@ async function finishPresets(resources) {
     for (const parent of [inherits, ...[include].flat()].filter(Boolean)) base.push(await whole(kind, parent));
     return Object.assign({}, ...base, own);
   };
-  for (const [kind, name] of [['machine', printer.machine], ['machine', printer.name], ['process', printer.process], ['filament', printer.filament]]) {
+  for (const [kind, name] of [['machine', printer.machine], ['machine', printer.name], ['process', '0.20mm Standard @BBL X2D'], ['process', '0.24mm Standard @BBL X2D'], ['filament', printer.filament]]) {
     await mkdir(join(folder, kind + '_full'), { recursive: true });
     await writeFile(join(folder, kind + '_full', name + '.json'), JSON.stringify({ ...await whole(kind, name), inherits: '', from: 'system' }));
   }
@@ -30,25 +30,24 @@ const slice = async name => {
     const value = key => plate.match(new RegExp(`key="${key}" value="([^"]*)"`))?.[1];
     console.log('PLATE', name, value('index'), 'seconds', value('prediction'), 'grams', value('weight'), 'supports', value('support_used'), [...plate.matchAll(/<filament [^>]*color="(#\w+)"[^>]*used_g="([\d.]+)"/g)].map(m => m[1] + '=' + m[2]).join(' '), [...plate.matchAll(/<warning [^>]*msg="([^"]*)"/g)].map(m => m[1]).join(' ; '), 'objects', [...plate.matchAll(/<object /g)].length);
   }
-  await run('unzip', ['-oq', join(folder, 'sliced.3mf'), 'Metadata/plate_1.gcode', '-d', folder]);
-  const boxes = {}; const cells = new Map(); let [feature, x, y, z, layers] = ['', 0, 0, 0, 0];
-  for (const line of (await readFile(join(folder, 'Metadata/plate_1.gcode'), 'utf8')).split('\n')) {
-    if (line.startsWith('; FEATURE:')) feature = line.slice(10).trim();
-    if (line.startsWith('; CHANGE_LAYER')) layers++;
-    if (/^; (nozzle_temperature|hot_plate_temp|textured_plate_temp|brim_type|brim_width|elefant_foot_compensation|sparse_infill_density|wall_loops|enable_prime_tower|textured_plate_temp_initial_layer) =/.test(line) && name.startsWith('03')) console.log('SET', line);
-    if (!/^G[0123] /.test(line)) continue;
-    const at = Object.fromEntries([...line.matchAll(/ ([XYZE])(-?[\d.]+)/g)].map(m => [m[1], Number(m[2])]));
-    const [a, b] = [at.X ?? x, at.Y ?? y];
-    if (at.E > 0 && ('X' in at || 'Y' in at)) { const box = boxes[feature] ??= [1e9, 1e9, -1e9, -1e9, 0]; for (const [p, q] of [[x, y], [a, b]]) { box[0] = Math.min(box[0], p); box[1] = Math.min(box[1], q); box[2] = Math.max(box[2], p); box[3] = Math.max(box[3], q); } box[4] += at.E; if (layers <= 1) for (let i = 0, n = Math.ceil(Math.hypot(a - x, b - y) / .4) || 1; i <= n; i++) { const k = Math.round((x + (a - x) * i / n) * 2) + ',' + Math.round((y + (b - y) * i / n) * 2); cells.set(k, (cells.get(k) || 0) | (feature === 'Brim' ? 1 : 2)); } }
-    [x, y] = [a, b];
+  const plates = info.split('<plate>').length - 1;
+  for (let plate = 1; plate <= plates; plate++) {
+    await run('unzip', ['-oq', join(folder, 'sliced.3mf'), `Metadata/plate_${plate}.gcode`, '-d', folder]);
+    const kinds = {}; let [feature, x, y, layers, width] = ['', 0, 0, 0, '']; const widths = {};
+    for (const line of (await readFile(join(folder, `Metadata/plate_${plate}.gcode`), 'utf8')).split('\n')) {
+      if (line.startsWith('; FEATURE:')) feature = line.slice(10).trim();
+      if (line.startsWith('; LINE_WIDTH:')) width = Number(line.slice(13)).toFixed(1);
+      if (line.startsWith('; CHANGE_LAYER')) layers++;
+      if (/^; (wall_generator|brim_type|layer_height|bottom_shell_layers|top_shell_layers|wall_loops|enable_prime_tower|filament_map|enable_support|sparse_infill_density|total filament change) [=:]/.test(line) && plate === 1) console.log('SET', name, line);
+      if (!/^G[0123] /.test(line)) continue;
+      const at = Object.fromEntries([...line.matchAll(/ ([XYZE])(-?[\d.]+)/g)].map(m => [m[1], Number(m[2])]));
+      const [a, b] = [at.X ?? x, at.Y ?? y];
+      if (at.E > 0 && ('X' in at || 'Y' in at)) { const box = kinds[feature] ??= [1e9, 1e9, -1e9, -1e9, 0]; box[0] = Math.min(box[0], x, a); box[1] = Math.min(box[1], y, b); box[2] = Math.max(box[2], x, a); box[3] = Math.max(box[3], y, b); box[4] += at.E; const k = feature + ' ' + width; widths[k] = (widths[k] || 0) + at.E; }
+      [x, y] = [a, b];
+    }
+    console.log('BOX', name, 'plate', plate, 'layers', layers, Object.entries(kinds).map(([n, b]) => n + ' ' + b.map(v => v.toFixed(0)).join(',')).join(' | '));
+    console.log('WIDTHS', name, plate, Object.entries(widths).filter(([, v]) => v > 80).map(([n, v]) => n + ':' + v.toFixed(0)).join(' | '));
   }
-  const seen = new Set(), islands = [];
-  for (const start of cells.keys()) if (!seen.has(start)) { const todo = [start], box = [1e9, 1e9, -1e9, -1e9]; let brim = 0, piece = 0; seen.add(start); while (todo.length) { const at = todo.pop(), [i, j] = at.split(',').map(Number); if (cells.get(at) & 1) brim++; if (cells.get(at) & 2) piece++; box[0] = Math.min(box[0], i / 2); box[1] = Math.min(box[1], j / 2); box[2] = Math.max(box[2], i / 2); box[3] = Math.max(box[3], j / 2); for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) { const k = (i + a) + ',' + (j + b); if (cells.has(k) && !seen.has(k)) { seen.add(k); todo.push(k); } } } islands.push(box.join(' ') + ' brim ' + brim + ' piece ' + piece); }
-  const code = (await readFile(join(folder, 'Metadata/plate_1.gcode'), 'utf8')).split('\n');
-  console.log('FLUSH', name, code.filter(line => /^; (flush_volumes_matrix|flush_multiplier|filament_map|filament_map_mode|nozzle_diameter|total filament change|filament used|flush_into)/i.test(line) || /total filament|model printing time/.test(line)).join(' | '), 'changes', code.filter(line => /^\s*(T\d+|M1020 S\d+)\b/.test(line)).length);
-  console.log('USED', name, info.split('\n').filter(line => /<filament |warning/.test(line)).map(line => line.trim()).join(' '));
-  console.log('ISLANDS', name, islands.length, islands.slice(0, 16).join(' | '));
-  console.log('BOX', name, 'layers', layers, Object.entries(boxes).filter(([n]) => /Brim|tower|Support|Outer wall/i.test(n)).map(([n, b]) => n + ' ' + b.map(v => v.toFixed(1)).join(',')).join(' | '));
 };
 const files = (await readdir('e2e/once')).filter(f => f.endsWith('.3mf')).map(f => f.slice(0, -4));
 const worker = async () => { while (files.length) { const file = files.shift(); await slice(file).catch(error => console.log('FAILED', file, error.message.slice(0, 1500))); } };
