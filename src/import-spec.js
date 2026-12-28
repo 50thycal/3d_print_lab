@@ -16,6 +16,20 @@ export const wholeKinds = Object.keys(whole);
 export const modelFormats = ['stl', '3mf', 'obj', 'step', 'zip'];
 export const isImported = design => design?.engine === 'cadquery' && design.operations?.[0]?.kind === 'import';
 
+/** Which file a design starts from, and whether it is still exactly that file. */
+export function uploadOf(design) {
+  if (!isImported(design)) return null;
+  const [{ source, objects = null, scale = 1 }] = design.operations;
+  return { source, objects, unchanged: design.operations.length === 1 && scale === 1 };
+}
+
+/** The part of a download link that lets an upload keep its print settings. painted: somebody chose the colors in PrintLab. */
+export function uploadQuery(design, painted) {
+  const upload = uploadOf(design);
+  if (!upload) return '';
+  return `&source=${upload.source}${upload.objects ? '&objects=' + upload.objects.join() : ''}${upload.unchanged ? '&unchanged=1' : ''}${painted ? '&painted=1' : ''}`;
+}
+
 export const importDefinitions = Object.fromEntries(Object.entries(whole).map(([kind, fields]) => {
   const properties = { kind: { type: 'string', enum: [kind] }, label: text, ...fields };
   return [kind, { type: 'object', additionalProperties: false, required: Object.keys(properties), properties }];

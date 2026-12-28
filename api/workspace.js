@@ -6,7 +6,8 @@ import { updateRecord } from '../subscription/private-store.js';
 import { ownerSession } from '../subscription/access.js';
 import { legacyVersionStore, workspaceStore, usingSandboxStorage } from '../subscription/workspace-store.js';
 import { enqueueBuild } from '../subscription/queue.js';
-import { bambuFile, readPartsFile, readTriangles, singlePart } from '../src/bambu-file.js';
+import { readPartsFile, readTriangles, singlePart } from '../src/bambu-file.js';
+import { printLikeUpload } from '../subscription/print-copy.js';
 import { readPalette } from '../src/parts.js';
 import { chatPath, isId, readWorkspaceChat, saveChat, startBuild, resumeBuild, recoverBuild, stopBuild } from '../subscription/workspace.js';
 
@@ -52,7 +53,8 @@ export async function handleWorkspace(request, response, {
           const plain = pieces ? null : await read('stl');
           // A model in several colors is never handed over with its colors missing.
           if (!plain && !pieces || plain && colors.length > 1) return json(404, { error: 'This model file is unavailable.' });
-          const file = await bambuFile({ name: title, colors, parts: pieces ? readPartsFile(pieces) : singlePart(title, readTriangles(plain)) });
+          const parts = pieces ? readPartsFile(pieces) : singlePart(title, readTriangles(plain));
+          const file = await printLikeUpload(store, params, { name: title, colors, parts });
           response.setHeader('Content-Type', 'model/3mf');
           response.setHeader('Content-Disposition', `attachment; filename="${name}.3mf"`);
           return await pipeline(Readable.from([Buffer.from(file.buffer)]), response);

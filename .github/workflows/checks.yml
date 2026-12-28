@@ -62,6 +62,7 @@ jobs:
       - run: npm ci
         env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1' }
       - run: 'pip install --only-binary :all: cadquery==2.7.0'
+      - run: 'pip install --only-binary :all: manifold3d==4.0.0'
       - name: Get Bambu Studio from its own releases
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |

@@ -14,12 +14,12 @@ export const printer = {
   nozzles: ['0.4', '0.4'], extruders: ['Direct Drive', 'Bowden'], variant: 'Direct Drive Standard',
   plate: 'Textured PEI Plate', printableHeight: '261',
 };
-const plateStep = printer.bed * 1.2; // Bambu Studio leaves a fifth of a plate between two plates.
-const appVersion = '02.05.00.00'; // The project format this follows. Newer versions of Bambu Studio open it without a warning.
+export const plateStep = printer.bed * 1.2; // Bambu Studio leaves a fifth of a plate between two plates.
+export const appVersion = '02.05.00.00'; // The project format this follows. Newer versions of Bambu Studio open it without a warning.
 const encoder = new TextEncoder();
 
-const xml = text => String(text).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[character]).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
-const short = value => String(Math.round(value * 1e4) / 1e4);
+export const xml = text => String(text).replace(/[&<>"']/g, character => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' })[character]).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '');
+export const short = value => String(Math.round(value * 1e4) / 1e4);
 
 // --- Meshes ------------------------------------------------------------------------------
 
@@ -113,7 +113,33 @@ export function singlePart(name, positions) {
 
 // --- The files inside --------------------------------------------------------------------
 
-function projectSettings(filaments, towers, supports) {
+/** The settings an uploaded project came with, for a model that was changed since: everything that does not depend on its shape. */
+function fromUpload(print, used, colors) {
+  if (!print) return {};
+  const process = { ...print.process };
+  // Decided again for the new shape: supports, the tower and what is flushed.
+  delete process.enable_support;
+  if (!print.ours) return { ...process, altered: [Object.keys(process).join(';')] };
+  // The filament of the upload that each color comes from.
+  const rows = used.map(number => Math.max(0, print.colors.findIndex(color => color.slice(0, 7).toLowerCase() === colors[number - 1]?.toLowerCase())));
+  const owners = print.filament.filament_self_index ?? print.colors.map((_, index) => String(index + 1));
+  const filament = {};
+  for (const [key, value] of Object.entries(print.filament)) {
+    if (key === 'filament_self_index' || !Array.isArray(value)) continue;
+    if (value.length === owners.length) filament[key] = rows.flatMap(row => value.filter((_, index) => owners[index] === String(row + 1)));
+    else if (value.length === print.colors.length) filament[key] = rows.map(row => value[row]);
+  }
+  filament.filament_self_index = rows.flatMap((row, index) => owners.filter(owner => owner === String(row + 1)).map(() => String(index + 1)));
+  const { curr_bed_type, filament_map: map, filament_map_mode: mode, nozzle_volume_type } = print.project;
+  return {
+    ...process, ...filament, printer_settings_id: print.printer, printer_variant: print.nozzle, nozzle_diameter: print.nozzles, print_settings_id: print.preset,
+    filament_settings_id: rows.map(row => print.filaments[row]), ...(curr_bed_type && { curr_bed_type }), ...(nozzle_volume_type && { nozzle_volume_type }),
+    ...(mode === 'Manual' && map?.length === print.colors.length && { filament_map_mode: mode, filament_map: rows.map(row => map[row]) }),
+    altered: [print.altered[0], ...rows.map(row => print.altered[row + 1])],
+  };
+}
+
+function projectSettings(filaments, towers, supports, { altered = [], ...upload } = {}) {
   const purge = purgeTable(filaments.map(({ hex }) => hex.toUpperCase())).map(String);
   const each = value => filaments.map(() => value);
   return JSON.stringify({
@@ -126,7 +152,8 @@ function projectSettings(filaments, towers, supports) {
     nozzle_diameter: printer.nozzles, extruder_type: printer.extruders,
     printable_area: [`0x0`, `${printer.bed}x0`, `${printer.bed}x${printer.bed}`, `0x${printer.bed}`], printable_height: printer.printableHeight,
     curr_bed_type: printer.plate,
-    inherits_group: ['', ...each(''), ''], different_settings_to_system: [supports ? 'enable_support' : '', ...each(''), ''],
+    inherits_group: ['', ...each(''), ''], different_settings_to_system: [[...new Set([...(altered[0] ?? '').split(';').filter(key => key && key !== 'enable_support'), ...(supports ? ['enable_support'] : [])])].join(';'), ...filaments.map((_, index) => altered[index + 1] ?? ''), ''],
+    ...upload,
     // Automatic tree supports, the kind that this process uses. Parts that stand without them are left out, see modelSettings.
     enable_support: supports ? '1' : '0',
     // What is flushed out at a change of color, once for each nozzle.
@@ -136,12 +163,12 @@ function projectSettings(filaments, towers, supports) {
   }, null, 1);
 }
 
-function modelSettings(objects, plateCount) {
+function modelSettings(objects, plateCount, upload) {
   const meta = (key, value) => `<metadata key="${key}" value="${xml(value)}"/>`;
   const object = ({ id, name, pieces, supports }, _, all) => `  <object id="${id}">
     ${meta('name', name)}
     ${meta('extruder', pieces[0].filament)}
-${!supports && all.some(other => other.supports) ? `    ${meta('enable_support', 0)}\n` : ''}${pieces.map(piece => `    <part id="${piece.id}" subtype="normal_part">
+${Object.entries(upload).map(([key, value]) => `    ${meta(key, value)}\n`).join('')}${!supports && all.some(other => other.supports) ? `    ${meta('enable_support', 0)}\n` : ''}${pieces.map(piece => `    <part id="${piece.id}" subtype="normal_part">
       ${meta('name', piece.name)}
       ${meta('matrix', '1 0 0 0 0 1 0 0 0 0 1 0 0 0 0 1')}
       ${meta('extruder', piece.filament)}
@@ -163,13 +190,13 @@ ${objects.filter(item => item.plate === index).map(item => `    <model_instance>
   return `<?xml version="1.0" encoding="UTF-8"?>\n<config>\n${objects.map(object).join('')}${Array.from({ length: plateCount }, plate).join('')}</config>\n`;
 }
 
-const contentTypes = `<?xml version="1.0" encoding="UTF-8"?>
+export const contentTypes = `<?xml version="1.0" encoding="UTF-8"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
  <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>
  <Default Extension="config" ContentType="application/octet-stream"/>
 </Types>`;
-const relationships = `<?xml version="1.0" encoding="UTF-8"?>
+export const relationships = `<?xml version="1.0" encoding="UTF-8"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
  <Relationship Target="/3D/3dmodel.model" Id="rel-1" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>
 </Relationships>`;
@@ -177,8 +204,9 @@ const relationships = `<?xml version="1.0" encoding="UTF-8"?>
 /**
  * parts: [{ name, plate, bed: [x, y], regions: [{ color, positions }] }], with positions around the middle of the part.
  * colors: [{ name, hex }], where a region's color counts from 1.
+ * print: the settings of the upload that this model was made from, see subscription/print-settings.js. original: the colors it had there.
  */
-export async function bambuFile({ name, parts: given, colors }) {
+export async function bambuFile({ name, parts: given, colors, print, original = colors, about = {} }) {
   const plates = placeTowers(given.map(part => ({ plate: part.plate, bed: part.bed, size: part.size ?? sizeOf(part), colors: part.regions.map(region => region.color) })));
   if (plates.some(plate => plate.crowded)) throw Object.assign(new Error(crowdedNote), { code: 'no_room_for_tower' });
   const parts = given.map(part => ({ ...part, supports: needsSupports(part.regions), bed: part.bed.map((value, axis) => value + plates[part.plate].move[axis]) }));
@@ -226,8 +254,8 @@ ${filaments.map(({ name: label, hex }) => `   <base name="${xml(label)}" display
     ['[Content_Types].xml', [contentTypes]],
     ['_rels/.rels', [relationships]],
     ['3D/3dmodel.model', model()],
-    ['Metadata/model_settings.config', [modelSettings(objects, plateCount)]],
-    ['Metadata/project_settings.config', [projectSettings(filaments, plates.map(plate => plate.tower), parts.some(part => part.supports))]],
+    ['Metadata/model_settings.config', [modelSettings(objects, plateCount, about)]],
+    ['Metadata/project_settings.config', [projectSettings(filaments, plates.map(plate => plate.tower), parts.some(part => part.supports), fromUpload(print, used, original.map(color => color?.hex ?? color)))]],
   ]);
 }
 
@@ -258,7 +286,8 @@ async function packed(texts) {
   return { data, size, crc: (crc ^ 0xffffffff) >>> 0 };
 }
 
-async function zip(files) {
+/** files: [name, texts], or [name, { data, size, crc }] for content that is compressed already. */
+export async function zip(files) {
   const pieces = [];
   const directory = [];
   let offset = 0;
@@ -269,7 +298,7 @@ async function zip(files) {
   };
   for (const [name, texts] of files) {
     const title = encoder.encode(name);
-    const { data, size, crc } = await packed(texts);
+    const { data, size, crc } = texts.data ? texts : await packed(texts);
     if (size > 0xffffffff) throw new Error('This model is too large for one file.');
     const common = at => [[at, 2, 20], [at + 2, 2, 0x800], [at + 4, 2, 8], [at + 6, 2, 0], [at + 8, 2, 0x5a21], [at + 10, 4, crc], [at + 14, 4, data.length], [at + 18, 4, size], [at + 22, 2, title.length]];
     pieces.push(fields(30, [[0, 4, 0x04034b50], ...common(4)]), title, data);

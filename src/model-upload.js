@@ -79,21 +79,32 @@ export function scaleChoices(size) {
 }
 
 /** The parts of a file that can be opened. A zip holds alternatives, so it opens one at a time. */
-export function partChoices({ objects, separate, size }) {
+export function partChoices({ objects, separate, size, printing }) {
   if (objects.length < 2) return { choices: [], unsure: false };
+  const plates = printing?.plates ?? [];
   const each = objects.map((item, index) => ({ value: String(index), label: `${item.name}: ${sizeText(item.size)}` }));
   const together = Math.max(...size) <= 500;
+  // A project with several plates opens one plate at a time, because the plates lie far apart.
+  if (plates.length > 1) {
+    return { unsure: true, choices: [
+      ...plates.map((plate, index) => ({ value: `plate-${index}`, label: `Plate ${index + 1}${plate.name ? ` · ${plate.name}` : ''}: ${plural(plate.objects.length, 'part')}, ${sizeText(plate.size)}` })),
+      ...(together ? [{ value: 'all', label: `All ${objects.length} parts together` }] : []), ...each] };
+  }
   return { choices: separate ? each : [{ value: 'all', label: `All ${objects.length} parts together` }, ...each], unsure: separate || !together };
 }
+
+/** The size of what was chosen from partChoices. */
+export const chosenSize = (info, part) => part.startsWith('plate-') ? info.printing.plates[Number(part.slice(6))].size : info.objects[Number(part)].size;
 
 const cleanName = file => file.replace(/\.[^.]+$/, '').replace(/[_+]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || 'Uploaded model';
 
 export function importDesign(info, file, { part = 'all', scale = 1 } = {}) {
-  const chosen = part === 'all' ? null : Number(part);
-  const name = chosen === null || !info.separate ? cleanName(file) : info.objects[chosen].name;
+  const plate = part.startsWith('plate-') ? Number(part.slice(6)) : null;
+  const chosen = part === 'all' ? null : plate === null ? [Number(part)] : info.printing.plates[plate].objects;
+  const name = plate !== null ? `${cleanName(file).slice(0, 50)} plate ${plate + 1}` : chosen === null || !info.separate ? cleanName(file) : info.objects[chosen[0]].name;
   return {
     engine: 'cadquery', layout: 'single', name, summary: `Opened from ${file.slice(0, 200)}.`, needsReview: false, assumptions: [],
-    operations: [{ kind: 'import', label: 'Uploaded model', source: info.id, format: info.format, file: file.slice(0, 120), scale, ...(chosen !== null && { objects: [chosen] }) }],
+    operations: [{ kind: 'import', label: 'Uploaded model', source: info.id, format: info.format, file: file.slice(0, 120), scale, ...(chosen !== null && { objects: chosen }) }],
     ...(info.colors?.length > 1 && { colors: nameColors(info.colors) }),
   };
 }
@@ -117,6 +128,7 @@ export function introduce(info, model, file) {
     choices: ['Add my name to the front', 'Make it 20% bigger', 'Add a 4 mm screw hole'],
     about: [
       solid ? 'This is a CAD file (STEP), so you can download the result as STEP or STL.' : `This is a surface file (${info.format.toUpperCase()}) with ${plural(info.triangles, 'triangle')}. You can download the result as STL.`,
+      info.printing && 'The print settings in this file are kept. While you change nothing, the Bambu Studio file you download prints like the original. After a change, supports and the color tower are worked out again.',
       mended.length && `To make it printable I ${mended.join(', ')}.`,
       repairs.lightened && 'It’s a very detailed file, so I left out triangles too fine to print. No surface moved more than 0.01 mm.',
       'I can add, cut, move holes, add lettering, resize, stretch, mirror and split. I can’t re-pose a figure or resculpt a face.',

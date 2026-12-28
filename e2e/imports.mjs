@@ -3,14 +3,17 @@
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { inflateRawSync } from 'node:zlib';
 import { localCad, memoryStore } from '../lab/local-cad.mjs';
 import { validateDesign } from '../src/spec.js';
 import { importDesign, partChoices, scaleChoices } from '../src/model-upload.js';
-import { uploadPath } from '../subscription/imported.js';
+import { printingOf, uploadPath } from '../subscription/imported.js';
+import { printLikeUpload, zipEntries } from '../subscription/print-copy.js';
+import { uploadQuery } from '../src/import-spec.js';
 import { bambuFile, readPartsFile } from '../src/bambu-file.js';
 import { readPackedMesh } from '../src/cad-preview.js';
 
@@ -74,6 +77,33 @@ function piecesOf(asset) {
 }
 
 const checks = {
+  async 'a Bambu Studio project keeps its print settings, and an older upload is read once more'() {
+    const cube = [0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5].flatMap(corner => [corner & 1 ? 20 : 0, corner & 2 ? 20 : 0, corner & 4 ? 20 : 0]);
+    const part = (name, plate, x) => ({ name, plate, bed: [x, 100], regions: [{ color: 1, positions: Float32Array.from(cube) }] });
+    await writeFile(join(folder, 'project.3mf'), await bambuFile({ name: 'Project', colors: [{ name: 'Grey', hex: '#b9c2c9' }], parts: [part('One', 0, 60), part('Two', 0, 120), part('Three', 1, 100)] }));
+    const { info } = await open('project.3mf');
+    assert.equal(info.print, undefined, 'The settings themselves stay on the server.');
+    assert.deepEqual(info.printing.plates.map(plate => plate.objects), [[0, 1], [2]]);
+    sizes(info.printing.plates[0].size, [80, 20, 20]);
+    const plate = validateDesign(importDesign(info, 'project.3mf', { part: 'plate-0' }));
+    assert.equal(await printingOf(store, plate), 'same');
+    assert.equal(await printingOf(store, change(plate, { kind: 'mirror', label: 'Mirror', axis: 'x' })), 'settings');
+    assert.equal(await printingOf(store, (await open('bracket.stl')).design), null);
+    const built = await build(plate);
+    assert.equal(built.solidCount, 2);
+    const copy = await printLikeUpload(store, new URLSearchParams(uploadQuery(plate, false)), { name: 'Plate', colors: [{ name: 'Color', hex: '#bedb59' }], parts: [] });
+    const files = Object.fromEntries([...zipEntries(copy)].map(([name, { data }]) => [name, inflateRawSync(data).toString()]));
+    assert.equal(files['3D/3dmodel.model'].match(/<item /g).length, 2);
+    assert.match(files['3D/3dmodel.model'], /1 60 100 0" printable/);
+    assert.deepEqual(JSON.parse(files['Metadata/project_settings.config']).filament_colour, ['#B9C2C9'], 'Nobody chose another color.');
+    // As it was stored before print settings were kept.
+    const path = uploadPath(info.id, 'json');
+    delete store.records.get(path).data.print;
+    assert.equal((await cad.inspect({ id: info.id, name: 'project.3mf', parts: 0 })).status, 404);
+    await store.writeAsset(uploadPath(info.id, 'part-0'), await readFile(join(folder, 'project.3mf')));
+    assert.deepEqual((await cad.inspect({ id: info.id, name: 'project.3mf', parts: 1 })).payload.printing, info.printing);
+    assert.ok(store.records.get(path).data.print.items);
+  },
   async 'the colors of a 3MF are kept, also after a change'() {
     const { info, design } = await open('three-colors.3mf');
     assert.deepEqual(info.colors, ['#ffffff', '#ff0000', '#1060c0']);

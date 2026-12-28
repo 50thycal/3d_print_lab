@@ -51,10 +51,20 @@ STL and 3MF are nearly everything on the model sites, then OBJ and STEP. The fir
 - The preview of a coloured upload has up to 180,000 triangles instead of 36,000. It is sent as shared corners, which fits in one answer of the server. A dog with fur looked like a potato at 36,000. Above 60,000 the preview leaves out the outlines, because every lock of hair has one.
 - First real one: a sculpted dog in four colours, 645,000 triangles.
 
+## Print settings of an uploaded 3MF
+
+- A Bambu Studio project is set aside as it arrives (`subscription/print_copy.py`): every object, plate, position, helper shape and painted triangle, next to the repaired model PrintLab works on. Shapes are written again from checked numbers.
+- Settings pass `subscription/print-settings.js`. It knows every setting of Bambu Studio that is a number, a switch or a choice, with its limits (`print-options.js`, made by `tools/print-options.py`). Machine code, scripts, paths, links and notes have no rule and stay behind. A preset somebody made becomes the Bambu preset it is based on, plus what was changed in it.
+- While nothing is changed, `subscription/print-copy.js` writes the project again, so it prints like the original. Its own supports, tower and flushing win. Another color changes the filament and the flushing only.
+- After a change it is one new model. It keeps the presets, layers, walls, infill, brim, nozzle choice and filament settings. Supports, tower and flushing are worked out again. Settings of single parts are kept when all chosen parts share them.
+- A project for another printer only passes on what was changed on purpose. The rest is set up for the X2D.
+- A project with several plates opens one plate at a time.
+- A file that was uploaded before this has to be sent once more. PrintLab notices and reads it again.
+
 ## Limits
 
 - Re-posing a figure, resculpting a face or restyling an organic surface.
 - Files over 100 MB or 4 million triangles.
-- Print settings in a 3MF are not kept, and neither are colours painted on with the brush in the slicer. Files over 1.5 million triangles open in one colour.
+- Colours painted on with the brush in the slicer are not shown and are lost when the model is changed. An unchanged download keeps them. Files over 1.5 million triangles open in one colour.
 - Material added to a coloured upload gets its main colour, and nothing on it can be painted.
 - A backup does not hold the uploaded file itself, so a project moved to another workspace asks for it again.
