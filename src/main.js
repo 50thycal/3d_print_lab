@@ -17,8 +17,8 @@ import { crowdedNote, placeTowers } from './plate-room.js';
 import { isColored, writePalette } from './parts.js';
 import { chatFolder, folderName, foldersFrom } from './folders.js';
 import { cloudWorkspace, modelFile } from './cloud-workspace.js';
-import { describeImportStep, isImported, placedOperations } from './import-spec.js';
-import { checkFile, importDesign, introduce, partChoices, scaleChoices, uploadModel } from './model-upload.js';
+import { describeImportStep, isImported, placedOperations, uploadQuery } from './import-spec.js';
+import { checkFile, importDesign, introduce, partChoices, chosenSize, scaleChoices, uploadModel } from './model-upload.js';
 
 const $ = id => document.getElementById(id);
 const description = $('description');
@@ -412,7 +412,7 @@ function refreshControls() {
   $('undo').disabled = busy || (chat?.versions[chat.selected]?.parent ?? -1) < 0;
   for (const id of ['turn-over', 'reset-view']) $(id).disabled = !model || !viewer;
   const mayExport = !busy && model && !model.design.concept && (!model.design.needsReview || $('confirm-dimensions').checked);
-  const crowded = Boolean(model) && noRoomForTower(model);
+  const crowded = Boolean(model) && model.printing !== 'same' && noRoomForTower(model);
   $('export-3mf').disabled = !mayExport || crowded || Boolean(model?.previewUnavailable && !model?.asset);
   for (const field of document.querySelectorAll('#color-list input')) field.disabled = busy || pending;
   $('export-stl').disabled = !mayExport || Boolean(model?.previewUnavailable && !model?.asset);
@@ -424,7 +424,7 @@ function refreshControls() {
   $('export-step').hidden = !model?.step && !model?.asset || model.exact === false;
   const exportNote = model?.design.concept ? 'Concept preview. Build with Prototype mode off to enable model downloads.'
     : model?.design.needsReview && !$('confirm-dimensions').checked ? 'Confirm the dimensions below to enable downloads.'
-      : model && piecesOf(model).some(tooBig) ? `${piecesOf(model).length > 1 ? 'A part' : 'This model'} is bigger than the ${printer.bed} mm bed. Ask me to split it into parts that fit.` : crowded ? crowdedNote : '';
+      : model && model.printing !== 'same' && piecesOf(model).some(tooBig) ? `${piecesOf(model).length > 1 ? 'A part' : 'This model'} is bigger than the ${printer.bed} mm bed. Ask me to split it into parts that fit.` : crowded ? crowdedNote : '';
   status($('model-export-note'), exportNote);
   marking?.draw();
 }
@@ -1454,10 +1454,10 @@ function askAboutUpload(job, parts, sizes) {
   setOptions($('upload-part'), parts.choices.map(({ value, label }) => new Option(label, value)), parts.choices[0]?.value ?? 'all');
   const showScales = () => {
     const part = $('upload-part').value;
-    const known = part && part !== 'all' ? scaleChoices(job.info.objects[Number(part)].size) : sizes;
+    const known = part && part !== 'all' ? scaleChoices(chosenSize(job.info, part)) : sizes;
     setOptions($('upload-scale'), known.choices.map(({ scale, label }) => new Option(label, scale)), String(known.suggested));
     $('upload-scale-field').hidden = known.choices.length < 2 || !known.unsure;
-    $('upload-scale-note').textContent = Math.max(...job.info.size) > 500 ? 'This is larger than PrintLab can build.' : 'Surface files don’t say which unit they use, and this one would be tiny in millimetres.';
+    $('upload-scale-note').textContent = Math.max(...(part && part !== 'all' ? chosenSize(job.info, part) : job.info.size)) > 500 ? 'This is larger than PrintLab can build.' : 'Surface files don’t say which unit they use, and this one would be tiny in millimetres.';
   };
   $('upload-part').onchange = showScales;
   showScales();
@@ -1989,7 +1989,8 @@ function previewParts() {
 }
 
 async function download(format) {
-  const colors = model.design.colors?.length ? model.design.colors : [{ name: 'Color', hex: readModelColor(chat?.modelColor) ?? defaultModelColor }];
+  const chosenColor = readModelColor(chat?.modelColor);
+  const colors = model.design.colors?.length ? model.design.colors : [{ name: 'Color', hex: chosenColor ?? defaultModelColor }];
   if (!model.asset && format === '3mf') {
     saveFile(await bambuFile({ name: model.design.name, colors, parts: previewParts() }), exportName() + '.3mf', 'model/3mf');
     return;
@@ -2001,7 +2002,7 @@ async function download(format) {
   const name = exportName().slice(0, 120);
   const link = document.createElement('a');
   link.href = modelFile(model.asset, format) + '&name=' + encodeURIComponent(name)
-    + (format === '3mf' ? '&title=' + encodeURIComponent(model.design.name) + '&colors=' + encodeURIComponent(writePalette(colors)) : '');
+    + (format === '3mf' ? '&title=' + encodeURIComponent(model.design.name) + '&colors=' + encodeURIComponent(writePalette(colors)) + uploadQuery(model.design, Boolean(model.design.colors?.length || chosenColor)) : '');
   link.download = name + '.' + format;
   document.body.append(link);
   link.click();

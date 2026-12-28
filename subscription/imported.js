@@ -1,10 +1,14 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
 import { join, posix } from 'node:path';
-import { readGuide } from '../src/import-spec.js';
+import { readGuide, uploadOf } from '../src/import-spec.js';
 import { shapeOnly } from '../src/parts.js';
+import { printer } from '../src/bambu-file.js';
+import { describePrinting, readPrinting } from './print-settings.js';
 
 const scripts = ['build-cad.py', 'edit_model.py', 'model_file.py', 'render_views.py'];
+// Only used when a file arrives, so a change to it does not make every model again.
+const arrival = 'print_copy.py';
 const font = 'fonts/DejaVuSans-Bold-Latin.ttf';
 const source = name => readFile(join(process.cwd(), 'subscription', name));
 const assetPath = (asset, extension) => `printlab/assets/${asset}.${extension}`;
@@ -32,7 +36,7 @@ async function bytesOf(store, path) {
 async function prepare(sandbox, root, folder) {
   const made = await sandbox.runCommand('mkdir', ['-p', folder]);
   if (made.exitCode !== 0) throw new Error('Could not prepare the CAD worker.');
-  await sandbox.writeFiles(await Promise.all(scripts.map(async name => ({ path: posix.join(folder, name), content: await source(name) }))));
+  await sandbox.writeFiles(await Promise.all([...scripts, arrival].map(async name => ({ path: posix.join(folder, name), content: await source(name) }))));
   const ready = await sandbox.runCommand('flock', [posix.join(root, 'setup.lock'), 'bash', '-c', install, 'printlab', root]);
   if (ready.exitCode !== 0) throw new Error('Could not install the CAD worker.');
 }
@@ -116,10 +120,29 @@ export async function loadGuide(store, asset) {
   return readGuide({ picture: 'data:image/png;base64,' + picture.toString('base64'), facts: JSON.parse(facts.toString('utf8')).landmarks });
 }
 
+/** What the browser is told about an upload. The print settings stay here. */
+const facts = ({ print, ...data }) => ({ ...data, ...(print && { printing: describePrinting(print) }) });
+
+/** The print settings and shapes an upload came with, or null. */
+export async function uploadedProject(store, id) {
+  const { print, colors } = (await store.read(uploadPath(id, 'json')).catch(() => null))?.data ?? {};
+  return print ? { print, colors, shapes: () => bytesOf(store, uploadPath(id, 'shapes')) } : null;
+}
+
+/** How a model that starts from an upload is printed: 'same' as the file, with its 'settings', or as PrintLab sees fit. */
+export async function printingOf(store, design) {
+  const upload = uploadOf(design);
+  const found = upload && await uploadedProject(store, upload.source);
+  if (!found) return null;
+  return upload.unchanged && found.print.items ? 'same' : 'settings';
+}
+
 /** Read and repair an uploaded file once. Later calls for the same file answer from the saved result. */
 export async function inspectUpload({ id, name, parts }, { openCad, task, store }) {
   const saved = await store.read(uploadPath(id, 'json')).catch(() => null);
-  if (saved?.data) return { status: 200, payload: saved.data };
+  // A project that was uploaded before its print settings were kept is read once more when it is sent again.
+  const complete = saved?.data && (saved.data.format !== '3mf' || 'print' in saved.data);
+  if (complete) return { status: 200, payload: facts(saved.data) };
   if (!parts) return { status: 404, payload: { code: 'missing_upload', error: 'Upload the file first.' } };
   const { sandbox, root } = await openCad();
   const folder = posix.join(root, task);
@@ -145,13 +168,22 @@ export async function inspectUpload({ id, name, parts }, { openCad, task, store 
     if (result.status === 200) {
       await store.writeAsset(uploadPath(id, 'npz'), await sandbox.readFileToBuffer({ path: posix.join(folder, 'base.npz') }), 'application/octet-stream');
       if (result.payload.exact) await store.writeAsset(uploadPath(id, 'step'), await sandbox.readFileToBuffer({ path: posix.join(folder, 'base.step') }), 'model/step');
-      await store.write(uploadPath(id, 'json'), result.payload);
+      if (result.payload.format === '3mf') {
+        result.payload.print = null;
+        // Without this the model still opens. It is then printed with PrintLab's own settings.
+        const copied = await sandbox.runCommand({ cmd: 'timeout', args: ['80', 'python', posix.join(folder, arrival), upload, folder], env: { PYTHONPATH: posix.join(root, 'packages') } });
+        const raw = copied.exitCode === 0 && await sandbox.readFileToBuffer({ path: posix.join(folder, 'print.json') }).catch(() => null);
+        const print = raw && readPrinting(JSON.parse(raw.toString('utf8')), printer);
+        if (print?.items) await store.writeAsset(uploadPath(id, 'shapes'), await sandbox.readFileToBuffer({ path: posix.join(folder, 'shapes.zip') }), 'application/zip');
+        if (print) result.payload.print = print;
+      }
+      await store.write(uploadPath(id, 'json'), result.payload, saved?.etag);
     }
     // The original is only needed to make the repaired copy.
     if (result.status === 200 || result.payload.code === 'unreadable_model') {
       for (let part = 0; part < parts; part++) await store.remove?.(uploadPath(id, 'part-' + part)).catch(() => {});
     }
-    return result;
+    return result.status === 200 ? { ...result, payload: facts(result.payload) } : result;
   } finally {
     await sandbox.runCommand('rm', ['-rf', folder]).catch(() => {});
   }

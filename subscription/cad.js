@@ -5,7 +5,7 @@ import { Sandbox } from '@vercel/sandbox';
 import { sandboxSuffix, workspaceStore } from './workspace-store.js';
 import { shapeOnly } from '../src/parts.js';
 import { isImported } from '../src/import-spec.js';
-import { compileImported, importedAsset } from './imported.js';
+import { compileImported, importedAsset, printingOf } from './imported.js';
 
 const install = `set -eu
 umask 077
@@ -54,7 +54,9 @@ export async function compileCad(design, selected, { tolerant = false, lastPass 
   if (isImported(design)) {
     if (!workspaceStore) return { status: 503, payload: { error: 'Uploaded models need the PrintLab workspace, which is unavailable here.' } };
     const saved = selected == null && !tolerant && await finishedBuild(workspaceStore, await importedAsset(design));
-    return saved || compileImported(design, selected, { openCad, task: randomUUID(), store: workspaceStore, tolerant, previous });
+    const result = saved || await compileImported(design, selected, { openCad, task: randomUUID(), store: workspaceStore, tolerant, previous });
+    if (result.status !== 200 || selected != null) return result;
+    return { ...result, payload: { ...result.payload, printing: await printingOf(workspaceStore, design) } };
   }
   const hasText = design.operations.some(operation => operation.kind === 'text' || operation.members?.some(member => member.kind === 'text'));
   const [compiler, renderer, font] = await Promise.all([

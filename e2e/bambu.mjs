@@ -6,7 +6,10 @@ import { execFile } from 'node:child_process';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { bambuFile, printer, readPartsFile, readTriangles, singlePart } from '../src/bambu-file.js';
+import { inflateRawSync } from 'node:zlib';
+import { bambuFile, printer, readPartsFile, readTriangles, singlePart, zip } from '../src/bambu-file.js';
+import { copyProject, zipEntries } from '../subscription/print-copy.js';
+import { readPrinting } from '../subscription/print-settings.js';
 import { validateCadDesign } from '../src/cad-spec.js';
 import { readPalette } from '../src/parts.js';
 import { needsSupports } from '../src/overhangs.js';
@@ -27,7 +30,7 @@ async function finishPresets(resources) {
     for (const parent of [inherits, ...[include].flat()].filter(Boolean)) base.push(await whole(kind, parent));
     return Object.assign({}, ...base, own);
   };
-  for (const [kind, name] of [['machine', printer.machine], ['machine', printer.name], ['process', printer.process], ['filament', printer.filament]]) {
+  for (const [kind, name] of [['machine', printer.machine], ['machine', printer.name], ['process', printer.process], ['process', '0.24mm Standard @BBL X2D'], ['filament', printer.filament]]) {
     await mkdir(join(folder, kind + '_full'), { recursive: true });
     await writeFile(join(folder, kind + '_full', name + '.json'), JSON.stringify({ ...await whole(kind, name), inherits: '', from: 'system' }));
   }
@@ -143,8 +146,62 @@ async function checkPurge() {
   console.log('PASS: flushing between', hexes.length, 'colors is what Bambu Studio works out itself');
 }
 
+/** An uploaded project that is downloaded unchanged has to print like the file that came in. */
+async function checkUpload() {
+  const folder = join(out, 'upload');
+  await mkdir(folder, { recursive: true });
+  const box = (width, depth, height, x = 0, y = 0, z = 0) => [0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5]
+    .flatMap(corner => [x + (corner & 1 ? width : 0) - width / 2, y + (corner & 2 ? depth : 0) - depth / 2, z + (corner & 4 ? height : 0)]);
+  const piece = (color, ...solids) => ({ color, positions: Float32Array.from(solids.flat()) });
+  const made = zipEntries(await bambuFile({ name: 'Upload', colors: [{ name: 'White', hex: '#ffffff' }, { name: 'Red', hex: '#d02020' }], parts: [
+    { name: 'Table', plate: 0, bed: [90, 90], regions: [piece(1, box(10, 10, 15), box(40, 40, 3, 0, 0, 15))] },
+    { name: 'Tile', plate: 1, bed: [128, 100], regions: [piece(1, box(50, 50, 2)), piece(2, box(30, 30, 1, 0, 0, 2))] },
+  ] }));
+  const texts = Object.fromEntries([...made].map(([name, { data }]) => [name, inflateRawSync(data).toString()]));
+  // What somebody could have set in Bambu Studio, and machine code that must not come back.
+  Object.assign(texts, {
+    'Metadata/project_settings.config': JSON.stringify({ ...JSON.parse(texts['Metadata/project_settings.config']), print_settings_id: '0.24mm Standard @BBL X2D', enable_support: '0', brim_type: 'outer_only', brim_width: '4',
+      sparse_infill_density: '30%', different_settings_to_system: ['brim_type;brim_width;sparse_infill_density', '', '', ''], machine_start_gcode: 'M112 ; not from here' }),
+    'Metadata/model_settings.config': texts['Metadata/model_settings.config'].replace('<metadata key="name" value="Tile"/>', '$&\n    <metadata key="wall_loops" value="6"/>').replace(/ *<metadata key="enable_support"[^>]*>\n/g, ''),
+    '3D/3dmodel.model': texts['3D/3dmodel.model'].replace(/(<triangle v1="\d+" v2="\d+" v3="\d+")\/>/, '$1 paint_color="8"/>'),
+  });
+  const original = join(out, 'upload-original.3mf');
+  await writeFile(original, await zip(Object.entries(texts).map(([name, text]) => [name, [text]])));
+  await run(process.env.PRINTLAB_PYTHON || 'python3', [new URL('../subscription/print_copy.py', import.meta.url).pathname, original, folder], { maxBuffer: 1e8 });
+  const record = readPrinting(JSON.parse(await readFile(join(folder, 'print.json'))), printer);
+  const copy = join(out, 'upload-copy.3mf');
+  const file = await copyProject({ record, shapes: new Uint8Array(await readFile(join(folder, 'shapes.zip'))), chosen: null, name: 'Upload' });
+  await writeFile(copy, file);
+  const inside = [...zipEntries(file)].map(([, { data }]) => inflateRawSync(data).toString()).join('\n');
+  assert.doesNotMatch(inside, /M112/);
+  assert.match(inside, /paint_color="8"/);
+  if (!process.env.BAMBU_STUDIO) return console.log('WROTE:', copy);
+  const results = [];
+  for (const [name, path] of [['original', original], ['copy', copy]]) {
+    const place = join(folder, name);
+    await mkdir(place, { recursive: true });
+    await run(process.env.BAMBU_STUDIO, ['--debug', '2', '--uptodate', '--slice', '0', '--outputdir', place, '--export-3mf', 'sliced.3mf', path], { maxBuffer: 1e8, timeout: 240_000 });
+    const read = async entry => (await run('unzip', ['-p', join(place, 'sliced.3mf'), entry], { maxBuffer: 1e9 })).stdout;
+    const info = await read('Metadata/slice_info.config');
+    const codes = await Promise.all([1, 2].map(plate => read(`Metadata/plate_${plate}.gcode`)));
+    results.push({
+      seconds: [...info.matchAll(/key="prediction" value="(\d+)"/g)].map(match => Number(match[1])), grams: [...info.matchAll(/used_g="([\d.]+)"/g)].map(match => Number(match[1])),
+      kinds: codes.map(code => [...new Set(code.match(/^; FEATURE: .*$/gm))].sort()), layers: codes.map(code => code.match(/^; CHANGE_LAYER$/gm).length),
+      settings: codes.map(code => ['layer_height', 'brim_type', 'brim_width', 'enable_support', 'sparse_infill_density', 'wall_loops'].map(key => code.match(new RegExp(`^; ${key} = (.*)$`, 'm'))?.[1])),
+    });
+  }
+  const [before, after] = results;
+  assert.deepEqual({ ...after, seconds: 0, grams: 0 }, { ...before, seconds: 0, grams: 0 }, 'The copy is sliced in another way');
+  assert.deepEqual(before.settings[0], ['0.24', 'outer_only', '4', '0', '30%', '2'], 'The test itself has other settings than meant');
+  // Bambu Studio itself differs by a few seconds from run to run.
+  before.seconds.forEach((value, plate) => assert(Math.abs(value - after.seconds[plate]) <= Math.max(20, value * 0.01), `Plate ${plate + 1} takes ${after.seconds[plate]} s instead of ${value} s`));
+  before.grams.forEach((value, index) => assert(Math.abs(value - after.grams[index]) <= 0.05, 'Another amount of filament'));
+  console.log('PASS: upload', JSON.stringify(after));
+}
+
 if (process.env.BAMBU_RESOURCES) await finishPresets(process.env.BAMBU_RESOURCES);
 const problems = [];
 await checkPurge().catch(error => { problems.push(error.message); console.error('FAIL: flushing,', error.message, error.stderr?.slice?.(-1500) ?? ''); });
 for (const name of names) await check(name).catch(error => { problems.push(error.message); console.error('FAIL:', error.message); });
+await checkUpload().catch(error => { problems.push(error.message); console.error('FAIL: upload:', error.message); });
 process.exitCode = problems.length ? 1 : 0;
