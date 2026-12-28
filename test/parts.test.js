@@ -6,6 +6,7 @@ import { applyCadPatch, validateCadDesign } from '../src/cad-spec.js';
 import { colorOf, readPalette, shapeOnly, writePalette } from '../src/parts.js';
 import { needsSupports } from '../src/overhangs.js';
 import { placeTowers, towerSize } from '../src/plate-room.js';
+import { colorDistance, purgeTable, purgeVolume } from '../src/purge.js';
 
 const at = (x, y, z) => ({ x, y, z });
 const box = (label, extra = {}) => ({ kind: 'box', action: 'add', label, optional: false, position: at(0, 0, 5), rotation: at(0, 0, 0), size: at(20, 20, 10), cornerRadius: 0, ...extra });
@@ -172,4 +173,20 @@ test('the Bambu Studio file turns supports on for the parts that hang in the air
   assert.equal(needsSupports(part('Doorway', post, slab(20, 0, 0, 5, 20, 20), slab(0, 0, 20, 25, 20, 3)).regions), false, 'Filament spans 15 mm between two sides');
   assert.equal(needsSupports(part('Rim', slab(0, 0, 0, 20, 20, 20), slab(-2, -2, 20, 24, 24, 3)).regions), false, 'A small rim holds');
   assert.equal(needsSupports(part('Loose', slab(0, 0, 0, 20, 20, 2), slab(5, 5, 10, 4, 4, 2)).regions), true);
+});
+
+test('the Bambu Studio file says how much to flush between colors', async () => {
+  // What Bambu Studio 2.9.2 worked out itself for these three colors.
+  assert.deepEqual(purgeTable(['#FFFFFF', '#1B1B1B', '#935E3C']), [0, 163, 201, 609, 0, 386, 520, 167, 0]);
+  assert.equal(purgeVolume('#000000', '#FFFFFF'), 900); // measured by Bambu Lab
+  assert.equal(purgeVolume('#010101', '#fffffe'), 900); // looks the same
+  assert(Math.abs(colorDistance('#FFFFFF', '#000000') - 100) < 0.1);
+  const spots = ['#FFFFFF', '#000000', '#FF0000', '#00FF00', '#0000FF', '#808080', '#FFFF00', '#123456', '#C8A27A'];
+  const table = purgeTable(spots);
+  for (const [index, volume] of table.entries()) assert(index % (spots.length + 1) === 0 ? volume === 0 : volume >= 60 && volume <= 900, `${index}: ${volume}`);
+  const colors = [{ name: 'White', hex: '#ffffff' }, { name: 'Black', hex: '#1b1b1b' }, { name: 'Brown', hex: '#935e3c' }];
+  const parts = colors.map((_, index) => ({ name: `Block ${index}`, plate: 0, bed: [60 + index * 40, 100], regions: [{ color: index + 1, positions: box3(20, 20, 10) }] }));
+  const project = JSON.parse(unzip(await bambuFile({ name: 'Test', colors, parts }))['Metadata/project_settings.config']);
+  assert.deepEqual(project.flush_volumes_matrix, ['0', '163', '201', '609', '0', '386', '520', '167', '0', '0', '163', '201', '609', '0', '386', '520', '167', '0']);
+  assert.deepEqual(project.flush_multiplier, ['1', '1']);
 });

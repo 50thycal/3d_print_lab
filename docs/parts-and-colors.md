@@ -23,6 +23,7 @@ A colored model saves one more file, `.mesh`: a small description and the triang
 - The file is set up for a **Bambu Lab X2D with a 0.4 mm nozzle and AMS**, 0.20 mm layers and PLA Basic. It names Bambu Studio's own presets, which supply every other setting.
 - A plate with several filaments needs a tower of 29 to 55 mm, 15 mm from the edge. `src/plate-room.js` works out its size and place, and `lay_out` in `build-cad.py` leaves room at the back or beside a long part. A model that leaves no room gets a note instead of a file.
 - `src/overhangs.js` looks at every part before the file is written. When a surface sticks out more than 3 mm, or spans more than 20 mm, with nothing below it, the file turns on automatic tree supports. Parts on the same plates that stand without them stay free.
+- `src/purge.js` works out how much filament is flushed between two colors, with Bambu Lab's own measurements and formula. A file without these numbers opens with "Partial purging volume set to 0", and colors can mix.
 - Several plates follow Bambu Studio's grid: 1.2 plate widths apart, as many columns as the square root of the count, rounded up.
 - To support another printer, change `printer` at the top of that file and `BED` in `build-cad.py`, and read the names from `resources/profiles/BBL` in the Bambu Studio source.
 
