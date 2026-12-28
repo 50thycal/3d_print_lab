@@ -136,7 +136,7 @@ async function checkPurge() {
   await run('zip', ['-q', 'purge.3mf', settings], { cwd: folder });
   await run(process.env.BAMBU_STUDIO, ['--debug', '1', '--uptodate', '--slice', '0', '--outputdir', folder, '--export-3mf', 'sliced.3mf', file], { maxBuffer: 1e8, timeout: 240_000 });
   const theirs = JSON.parse((await run('unzip', ['-p', join(folder, 'sliced.3mf'), settings], { maxBuffer: 1e8 })).stdout).flush_volumes_matrix.map(Number);
-  const apart = theirs.map((value, index) => [index, value, Number(ours[index])]).filter(([, value, own]) => Math.abs(value - own) > 1);
+  const apart = theirs.map((value, index) => [index, value, Number(ours[index])]).filter(([, value, own]) => value !== own);
   assert.equal(theirs.length, 2 * hexes.length ** 2);
   assert.deepEqual(purgeTable(hexes).map(String), ours.slice(0, hexes.length ** 2));
   assert.equal(apart.length, 0, 'flushing differs from Bambu Studio: ' + apart.slice(0, 12).map(([index, value, own]) => `${hexes[Math.floor(index % hexes.length ** 2 / hexes.length)]} to ${hexes[index % hexes.length]}: ${value}, not ${own}`).join('; '));

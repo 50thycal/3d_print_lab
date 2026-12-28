@@ -87,7 +87,7 @@ export function purgeVolume(from, to) {
   if (step < 0) tint = min(0.67 * v2 + 0.33 * v1, tint);
   const byLight = step >= 0 ? step ** 0.7 * 560 : -step * 80;
   const byTint = tint * 230;
-  const volume = max(60, sqrt(byTint ** 2 + byLight ** 2 + byTint * byLight));
+  const volume = Math.floor(max(60, sqrt(byTint ** 2 + byLight ** 2 + byTint * byLight)));
   const toBlack = brightness(target) * 255 < 75 / 255 && brightness(source) * 255 > 180 / 255;
   return min(most, Math.floor(volume * (toBlack ? 1.3 : 1) + inNozzle));
 }

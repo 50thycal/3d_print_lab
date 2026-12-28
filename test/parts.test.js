@@ -180,6 +180,7 @@ test('the Bambu Studio file says how much to flush between colors', async () => 
   assert.deepEqual(purgeTable(['#FFFFFF', '#1B1B1B', '#935E3C']), [0, 163, 201, 609, 0, 386, 520, 167, 0]);
   assert.equal(purgeVolume('#000000', '#FFFFFF'), 900); // measured by Bambu Lab
   assert.equal(purgeVolume('#010101', '#fffffe'), 900); // looks the same
+  assert.equal(purgeVolume('#935E3C', '#000000'), 177);
   assert(Math.abs(colorDistance('#FFFFFF', '#000000') - 100) < 0.1);
   const spots = ['#FFFFFF', '#000000', '#FF0000', '#00FF00', '#0000FF', '#808080', '#FFFF00', '#123456', '#C8A27A'];
   const table = purgeTable(spots);
