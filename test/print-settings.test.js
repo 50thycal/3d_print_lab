@@ -108,6 +108,11 @@ test('a changed upload keeps its settings, but gets supports and a tower for its
   assert.deepEqual([changed.enable_support, changed.brim_type, changed.print_settings_id, changed.sparse_infill_density], ['0', 'outer_only', '0.24mm Standard @BBL X2D', '25%']);
   assert.deepEqual([changed.filament_settings_id, changed.filament_type, changed.nozzle_temperature, changed.filament_map, changed.filament_self_index], [['Bambu PETG HF @BBL X2D 0.4 nozzle'], ['PETG'], ['250'], ['2'], ['1']], 'Only the second filament is used.');
   assert.deepEqual(changed.different_settings_to_system, ['brim_type;brim_width', 'nozzle_temperature', '']);
+  const plain = { ...model, colors: [{ name: 'Color', hex: '#bedb59' }], parts: [{ ...model.parts[0], regions: [{ color: 1, positions: cube }] }] };
+  const alone = { ...store, read: async path => path.endsWith(id + '.json') ? { data: { print: { ...print, objects: [print.objects[1]], items: [{ ...print.items[1], object: 0 }] } } } : null };
+  const shown = async query => JSON.parse(text(await printLikeUpload(alone, new URLSearchParams(query), plain))['Metadata/project_settings.config']);
+  assert.deepEqual([(await shown(`source=${id}`)).filament_colour, (await shown(`source=${id}`)).filament_type], [['#D93A3F'], ['PETG']], 'It stays in the color and filament of the file.');
+  assert.deepEqual((await shown(`source=${id}&painted=1`)).filament_colour, ['#BEDB59']);
   const same = await project(`source=${id}&unchanged=1`);
   assert.deepEqual([same.enable_support, same.filament_colour], ['1', ['#FFFFFF', '#D93A3F']], 'What the file says about supports wins while nothing changed.');
   assert.deepEqual(await project('source=nonsense&unchanged=1'), JSON.parse(text(await bambuFile(model))['Metadata/project_settings.config']));

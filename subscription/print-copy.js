@@ -172,17 +172,19 @@ export async function printLikeUpload(store, params, model) {
   const { print, colors: original = [] } = found;
   const list = params.get('objects');
   const chosen = /^\d{1,4}(,\d{1,4}){0,499}$/.test(list ?? '') ? list.split(',').map(Number) : null;
-  if (params.has('unchanged') && print.items && (!list || chosen?.every(index => print.items[index]))) {
+  const there = print.items && (!list || chosen?.every(index => print.items[index]));
+  const used = there ? [...new Set((chosen ?? [...print.items.keys()]).flatMap(index => { const object = print.objects[print.items[index].object]; return object.parts.map(part => part.filament ?? object.filament ?? 1); }))] : [];
+  // A model shown in one color only takes a new one when the file has no others to lose.
+  const before = original.length ? original : used.length === 1 ? [print.settings.colors[used[0] - 1]?.slice(0, 7).toLowerCase()].filter(Boolean) : [];
+  const painted = params.has('painted');
+  if (params.has('unchanged') && there) {
     const recolor = new Map();
-    if (params.has('painted')) {
-      const used = [...new Set((chosen ?? print.items.keys().toArray()).flatMap(index => { const object = print.objects[print.items[index].object]; return object.parts.map(part => part.filament ?? object.filament ?? 1); }))];
-      // A model shown in one color only takes a new one when the file has no others to lose.
-      const before = original.length ? original : used.length === 1 ? [print.settings.colors[used[0] - 1]?.slice(0, 7).toLowerCase()] : [];
-      if (before.length === model.colors.length) before.forEach((color, index) => recolor.set(color, model.colors[index].hex.toLowerCase()));
-    }
+    if (painted && before.length === model.colors.length) before.forEach((color, index) => recolor.set(color, model.colors[index].hex.toLowerCase()));
     const shapes = await found.shapes();
     const file = shapes && await copyProject({ record: print, shapes, chosen, name: model.name, recolor });
     if (file) return file;
   }
-  return bambuFile({ ...model, print: print.settings, ...(original.length === model.colors.length && { original }), about: sharedSettings(print, chosen) });
+  // Nobody chose a color for it, so it stays in the one of the file.
+  const colors = !painted && before.length === 1 && model.colors.length === 1 ? [{ ...model.colors[0], hex: before[0] }] : model.colors;
+  return bambuFile({ ...model, colors, print: print.settings, ...(before.length === colors.length && { original: before }), about: sharedSettings(print, chosen) });
 }
