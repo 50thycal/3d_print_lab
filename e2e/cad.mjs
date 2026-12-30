@@ -340,6 +340,8 @@ try {
   }
   async function queueAndClose(installation, prompt) {
     await view(installation.tab, 'chat');
+    // These checks are about the build itself. e2e/guided.mjs goes through the steps before it.
+    if (await installation.tab.locator('#ideas-toggle').isVisible()) await installation.tab.locator('#ideas-first').uncheck();
     await installation.tab.locator('#description').fill(prompt);
     await installation.tab.locator('#generate').click();
     const sent = installation.tab.locator('#chat-messages .user p').filter({ hasText: prompt });
