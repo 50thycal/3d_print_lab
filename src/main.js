@@ -567,6 +567,7 @@ function renderFeatures() {
         : feature.kind === 'code' ? 'A shape of its own, made for this part'
         : feature.kind === 'assemblyPattern' ? `${feature.count} copies · ${feature.pitch} mm pitch · ${feature.lengthScale}× length`
         : feature.kind;
+      if (feature.kind === 'code') kind.className = 'feature-code';
       item.append(kind);
       if (feature.kind === 'assemblyPattern') {
         const controls = document.createElement('div');

@@ -641,6 +641,7 @@ button, a, summary, label, select { touch-action: manipulation; }
 
 /* Ideas to choose from */
 .ideas { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 10px; list-style: none; margin: 12px 0 0; padding: 0; }
+.chat-thread .ideas { margin: 12px 0 0; padding: 0; gap: 10px; }
 .chat-message:has(.ideas) { max-width: 100%; }
 .idea { display: block; width: 100%; padding: 0; overflow: hidden; text-align: left; color: var(--text); background: #fff; border: 1px solid var(--line); border-radius: 11px; }
 .idea:hover { border-color: #9fb274; }
@@ -696,7 +697,10 @@ button, a, summary, label, select { touch-action: manipulation; }
 .fit-dialog form .button { width: 100%; min-height: 48px; }
 .fit-dialog textarea { margin-bottom: 12px; }
 
+.chat-version-link.primary { display: block; margin-top: 10px; text-decoration: none; }
+
 /* Sizes of a shape written as code */
+.feature-code { margin: 4px 0 10px; color: var(--muted); font-size: 13px; }
 .feature-sizes { display: grid; gap: 8px; margin-bottom: 11px; }
 .feature-sizes label { display: grid; grid-template-columns: 1fr 92px 74px; align-items: center; gap: 8px; margin: 0; font-size: 13px; font-weight: 500; }
 .feature-sizes small { color: var(--muted); }
