@@ -20,6 +20,10 @@ import { cloudWorkspace, modelFile } from './cloud-workspace.js';
 import { describeImportStep, isImported, placedOperations, uploadQuery } from './import-spec.js';
 import { account, accountOf, workspaceKey, rememberAccount } from './account.js';
 import { peopleUI } from './people.js';
+import { createIdeas } from './ideas.js';
+import { createMeasuring } from './measure.js';
+import { createFitting } from './fit.js';
+import { describeTime } from './guided.js';
 import { checkFile, importDesign, introduce, partChoices, chosenSize, scaleChoices, uploadModel } from './model-upload.js';
 
 const $ = id => document.getElementById(id);
@@ -278,9 +282,11 @@ function renderConversation({ latest = false } = {}) {
       }
       item.append(issues);
     }
+    if (turn.role === 'assistant' && turn.options?.length) item.append(ideas.cards(turn.options));
+    if (turn.role === 'assistant' && turn.measuring) item.append(measuring.card());
     if (turn.role === 'assistant' && turn.check) item.append(checkDetails(turn.check));
     if (turn.role === 'assistant' && Array.isArray(turn.about) && turn.about.length) item.append(fileDetails(turn.about));
-    const receiptText = turn.role === 'assistant' && photoReceiptText(turn.photoReceipt, turn.photoCount);
+    const receiptText = turn.role === 'assistant' && !turn.options && !turn.measuring && photoReceiptText(turn.photoReceipt, turn.photoCount);
     if (receiptText) {
       const receipt = document.createElement('small');
       receipt.className = 'chat-model';
@@ -296,11 +302,18 @@ function renderConversation({ latest = false } = {}) {
     if (turn.role === 'assistant' && Number.isInteger(turn.version) && chat?.versions[turn.version]) {
       const link = document.createElement('button');
       link.type = 'button';
-      link.className = 'link-button chat-version-link';
+      link.className = (turn.print ? 'button primary' : 'link-button') + ' chat-version-link';
       link.dataset.version = turn.version;
       link.setAttribute('aria-controls', 'viewport');
-      link.textContent = 'Open ' + versionLabel(turn.version);
+      link.textContent = turn.fit ? 'Open the test print' : 'Open ' + versionLabel(turn.version);
+      if (turn.print) {
+        const cost = document.createElement('small');
+        cost.className = 'print-cost';
+        cost.textContent = `Prints in about ${describeTime(turn.print.minutes)}, ${turn.print.grams} g. Bambu Studio shows the exact time.`;
+        item.append(cost);
+      }
       item.append(link);
+      if (turn.fit) item.append(fitting.card());
     }
     return item;
   });
@@ -411,12 +424,17 @@ function refreshControls() {
   const atEnd = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 40;
   status($('pending-reply'), building ? pendingSummary(chat.pending) : pending ? 'Sending…' : '');
   if (pending && atEnd) thread.scrollTop = thread.scrollHeight;
-  const action = $('prototype-mode').checked ? 'Build concept' : 'Build model';
+  $('ideas-toggle').hidden = !ideas.possible();
+  $('ideas-first').disabled = busy || pending;
+  const action = ideas.wanted() ? 'Show me ideas' : $('prototype-mode').checked ? 'Build concept' : 'Build model';
   $('generate').setAttribute('aria-label', action);
   $('generate').title = action;
   $('copy-conversation').disabled = !conversation.length;
   $('model-color').disabled = !model || busy || pending;
-  $('attach-tools').classList.toggle('has-value', Boolean(photos.length));
+  const kept = chat?.brief?.photos?.length ?? 0;
+  $('kept-photos').hidden = !kept;
+  $('kept-photos-count').textContent = `${plural(kept, 'photo')} kept with this project`;
+  $('attach-tools').classList.toggle('has-value', Boolean(photos.length || kept));
   $('measure-tools').classList.toggle('has-value', Boolean(measurement.value.trim() || $('photo-on-grid').checked));
   for (const id of ['attach-tools', 'measure-tools']) $(id).disabled = busy || pending;
   $('load-sample').hidden = mode === 'unavailable' || revising || Boolean(conversation.length);
@@ -446,6 +464,9 @@ function refreshControls() {
       : model && model.printing !== 'same' && piecesOf(model).some(tooBig) ? `${piecesOf(model).length > 1 ? 'A part' : 'This model'} is bigger than the ${printer.bed} mm bed. Ask me to split it into parts that fit.` : crowded ? crowdedNote : '';
   status($('model-export-note'), exportNote);
   marking?.draw();
+  ideas.refresh();
+  measuring.refresh();
+  fitting.refresh();
 }
 
 let highlightTurn = 0;
@@ -925,6 +946,7 @@ async function acceptCloudChat(next) {
     } else {
       chat.pending = next.pending;
       if (next.updated === chat.updated) chat.versions = next.versions;
+      if (next.brief) chat.brief = next.brief;
       if (next.pending) {
         description.value = '';
         chat.messages = next.messages;
@@ -954,15 +976,18 @@ function showKeepGoing() {
   $('add-unasked').textContent = `Add ${extra} more ${extra === 1 ? 'detail' : 'details'} from the photo`;
 }
 
-function pendingSummary({ phase, label, round }) {
+function pendingSummary({ phase, label, round, testing }) {
   if (round && phase === 'repair' && label) return label.replace(/…?$/, '…');
-  return { plan: 'Planning the shape…', compile: 'Checking the solid…', recompile: 'Checking the fixes…', review: 'Comparing the model with your request…' }[phase] ?? 'Building model…';
+  return { measure: 'Looking at what has to fit…', options: 'Thinking up three ideas…', sketch: 'Drawing the ideas…', plan: 'Planning the shape…', compile: 'Checking the solid…', recompile: 'Checking the fixes…', review: 'Comparing the model with your request…', ...(testing && { build: 'Making a small test print…' }) }[phase] ?? 'Building model…';
 }
 
 function showBuildStatus() {
   const pending = chat?.pending;
   const count = workspace.chats.filter(item => item.pending).length;
   const phases = {
+    measure: 'Looking at what has to fit',
+    options: 'Thinking up three ideas',
+    sketch: 'Drawing the ideas',
     plan: 'Planning the shape',
     build: 'Building the CAD model',
     compile: 'Checking the solid',
@@ -983,7 +1008,7 @@ function showBuildStatus() {
   $('build-background').hidden = !pending;
   $('build-progress').hidden = !pending;
   if (pending) {
-    const steps = pending.planned === false ? ['build', 'compile', 'review'] :
+    const steps = pending.phase === 'measure' ? [] : ['options', 'sketch'].includes(pending.phase) ? ['options', 'sketch'] : pending.planned === false ? ['build', 'compile', 'review'] :
       pending.planned || pending.phase === 'plan' ? ['plan', 'build', 'compile', 'review'] : [];
     // Later rounds have no fixed length, so the bar shows activity instead of a percentage.
     const step = pending.round ? -1 : steps.indexOf(pending.phase);
@@ -1222,6 +1247,7 @@ function openChat(next) {
   description.value = chat.pending ? '' : chat.draft || '';
   measurement.value = chat.measurement || '';
   $('prototype-mode').checked = Boolean(chat.prototype);
+  $('ideas-first').checked = true;
   clearPhoto();
   status(formStatus);
   void openModel();
@@ -1594,9 +1620,47 @@ $('discuss').addEventListener('click', () => {
   submitDesign('discuss');
 });
 
+// Ideas come before a new part. The choice is made from pictures, and only then something is built.
+const ideas = createIdeas({
+  state: () => ({ chat, conversation, busy, submitting, signedIn: signedIn && workspaceEnabled }),
+  picture: asset => modelFile(asset, 'png'),
+  choose(idea, change) {
+    chat.brief = { ...chat.brief, approved: { ...idea, ...(change && { change }) } };
+    description.value = `Build “${idea.title}”.${change ? ' ' + change : ''}`;
+    submitDesign('build', { approved: chat.brief.approved, step: 'fit' });
+  },
+  another() {
+    description.placeholder = 'What should be different?';
+    description.focus();
+  },
+});
+
+const measuring = createMeasuring({
+  state: () => ({ chat, conversation, busy, submitting, signedIn: signedIn && workspaceEnabled }),
+  photo: name => '/api/workspace?photo=' + encodeURIComponent(name),
+  save() {
+    chat.updated = Date.now();
+    persist(false, true);
+  },
+  send(words) {
+    $('ideas-first').checked = true;
+    description.value = words;
+    submitDesign('build');
+  },
+});
+
+const fitting = createFitting({
+  state: () => ({ chat, busy, submitting, signedIn: signedIn && workspaceEnabled }),
+  send(words, how) {
+    description.value = words;
+    submitDesign('build', how);
+  },
+});
+
 let waitingToSend = null;
-function submitDesign(stage) {
+function submitDesign(stage, { approved, step: chosen, fit } = {}) {
   if (addingPhotos) return;
+  if (stage === 'build' && !chosen && fitting.waiting() && fitting.ask(description.value.trim())) return;
   const input = currentInput();
   if (input.photoGridMm !== null && !(input.photoGridMm >= 0.1 && input.photoGridMm <= 500)) {
     status(formStatus, 'Enter the width of one grid square and choose its unit.', true);
@@ -1625,7 +1689,7 @@ function submitDesign(stage) {
       const same = waitingToSend === chat?.id;
       waitingToSend = null;
       status(formStatus);
-      if (same) submitDesign(stage);
+      if (same) submitDesign(stage, { approved, step: chosen, fit });
     });
     return;
   }
@@ -1634,18 +1698,23 @@ function submitDesign(stage) {
     void runAction(formStatus, async () => {
       persist();
       const id = crypto.randomUUID();
-      const job = { id, chatId: chat.id, turn: userMessage(input, id) };
+      const step = chosen ?? (ideas.wanted() ? 'options' : undefined);
+      if (approved) input.images = [];
+      const job = { id, chatId: chat.id, turn: userMessage({ ...input, approved }, id) };
       submitting = job;
       marking.sent();
       description.value = '';
       refreshControls();
       renderConversation({ latest: true });
       try {
+        if (step === 'options' && !chat.brief && input.images.length) input.ruled = await measuring.ruled(input.images);
         await cloudWrites;
         if (chat.pending) return;
         const next = await cloudWorkspace.start(job.id, chat, { ...input, ...subscription.preferences('build') },
-          subscription.planningEnabled() ? subscription.preferences('plan') : null);
+          subscription.planningEnabled() ? subscription.preferences('plan') : null, step, fit);
         await acceptCloudChat(next);
+        // They are kept with the project now.
+        if (next.brief?.photos) clearPhoto();
       } catch (error) {
         const cached = await cloudWorkspace.status(job.chatId).catch(() => null);
         if (cached?.pending?.id) {
@@ -1968,6 +2037,12 @@ $('chat-messages').addEventListener('click', event => {
 });
 $('reset-view').addEventListener('click', () => viewer?.reset());
 $('turn-over').addEventListener('click', () => viewer?.turnOver());
+$('ideas-first').addEventListener('change', refreshControls);
+$('forget-photos').addEventListener('click', () => runAction($('attachment-status'), async () => {
+  await cloudWrites;
+  await acceptCloudChat(await cloudWorkspace.forgetPhotos(chat.id));
+  status($('attachment-status'), 'The photos are gone from this project.');
+}));
 $('prototype-mode').addEventListener('change', () => { persist(); refreshControls(); });
 $('model-color').addEventListener('input', event => showModelColor(event.target.value));
 $('model-color').addEventListener('change', event => {

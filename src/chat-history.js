@@ -20,7 +20,9 @@ export function newChat(folder = '') {
 
 export function chatTitle(chat) {
   if (typeof chat.title === 'string' && chat.title.trim()) return chat.title.trim().slice(0, 80);
-  const firstModel = chat.versions.find(version => version.design?.name || version.name);
+  const named = chat.versions.filter(version => version.design?.name || version.name);
+  // A test print is named after the part, so it only lends its name until there is one.
+  const firstModel = named.find(version => !version.test);
   const firstMessage = chat.messages.find(message => message.role === 'user')?.text;
   const subject = (firstModel?.design?.name || firstModel?.name || firstMessage?.split('\n')[0] || '').trim()
     .replace(/^(?:(?:please|alright|all right|okay|ok)[, ]+)*(?:(?:can|could|would) you )?(?:(?:make|create|build|design|model|generate|print|give)(?: me)? |I (?:want|need)(?: to (?:make|create|build|design|model|print))? )/i, '')

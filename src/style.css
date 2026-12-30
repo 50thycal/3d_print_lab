@@ -503,7 +503,8 @@ body {
 }
 #design-form .status { margin: 0; max-height: 3.5em; overflow: auto; }
 .composer-actions { justify-content: flex-start; align-items: center; gap: 3px; margin: 0; }
-.composer-actions #generate { margin-inline-start: 4px; }
+.composer-actions #generate { margin-inline-start: auto; }
+.concept-toggle:not([hidden]) + #generate { margin-inline-start: 4px; }
 .concept-toggle {
   display: inline-flex; align-items: center; gap: 5px; min-height: 44px; margin-inline-start: auto;
   font-size: 12px; font-weight: 700; white-space: nowrap; cursor: pointer;
@@ -563,9 +564,9 @@ body {
 /* What was checked, one tap below the reply. */
 .check-details { margin-top: 10px; border-top: 1px solid var(--line); }
 .check-details > summary { display: flex; align-items: center; min-height: 44px; color: var(--focus); font-size: 14px; font-weight: 650; cursor: pointer; list-style: none; }
-.check-details > summary::-webkit-details-marker { display: none; }
-.check-details > summary::after { content: '›'; margin-left: 6px; font-size: 18px; line-height: 1; transition: transform .15s; }
-.check-details[open] > summary::after { transform: rotate(90deg); }
+:is(.check-details, .model-settings, .api-settings, .idea-guesses) > summary::-webkit-details-marker { display: none; }
+:is(.check-details, .model-settings, .api-settings, .idea-guesses) > summary::after { content: '›'; margin-left: 6px; font-size: 18px; line-height: 1; transition: transform .15s; }
+:is(.check-details, .model-settings, .api-settings, .idea-guesses)[open] > summary::after { transform: rotate(90deg); }
 .check-details.has-missing > summary { color: #8f3d17; }
 .check-details ul { display: grid; gap: 8px; margin: 0 0 10px; padding: 0; list-style: none; }
 .check-details li { display: grid; grid-template-columns: 20px 1fr; font-size: 14px; line-height: 1.4; }
@@ -637,3 +638,60 @@ button, a, summary, label, select { touch-action: manipulation; }
 .invite-ready { margin-top: 13px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #f8faf4; }
 .invite-ready textarea { margin: 8px 0 0; font-size: 13px; resize: none; }
 #join-form label { margin-top: 12px; }
+
+/* Ideas to choose from */
+.ideas { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 10px; list-style: none; margin: 12px 0 0; padding: 0; }
+.chat-message:has(.ideas) { max-width: 100%; }
+.idea { display: block; width: 100%; padding: 0; overflow: hidden; text-align: left; color: var(--text); background: #fff; border: 1px solid var(--line); border-radius: 11px; }
+.idea:hover { border-color: #9fb274; }
+.idea img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: #fafafa; }
+.idea span { display: block; padding: 9px 12px 11px; }
+.idea strong { display: block; font-size: 15px; color: var(--text); }
+.idea small { display: block; margin-top: 2px; color: var(--muted); font-size: 13px; }
+.ideas-none { min-height: 44px; margin-top: 4px; }
+.idea-dialog img { display: block; width: 100%; max-height: 46vh; object-fit: contain; background: #fafafa; border-radius: 9px; margin-top: 12px; }
+.idea-points { list-style: none; padding: 0; margin: 0 0 10px; display: grid; gap: 7px; font-size: 14px; line-height: 1.45; }
+.idea-points li { display: grid; grid-template-columns: 1.4em 1fr; }
+.idea-dialog .field-note { margin: 0 0 8px; }
+.idea-guesses { font-size: 13px; color: var(--muted); margin-bottom: 12px; }
+.idea-guesses summary { cursor: pointer; min-height: 36px; display: flex; align-items: center; color: var(--text); }
+.idea-guesses ul { margin: 0; padding-left: 19px; line-height: 1.45; }
+.idea-dialog form .button { width: 100%; min-height: 48px; }
+.idea-dialog textarea { margin-bottom: 12px; }
+.kept-photos { font-size: 13px; margin: 8px 0 0; }
+
+/* What to measure */
+.measure-card { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 12px; }
+.measure-card .button { min-height: 46px; }
+.measure-card .link-button { min-height: 44px; }
+.size-dialog figure { position: relative; margin: 12px 0 4px; }
+.size-dialog canvas { display: block; width: 100%; max-height: 44vh; object-fit: contain; background: #eceee8; border-radius: 9px; }
+.size-dialog figure .button { position: absolute; right: 8px; bottom: 8px; background: #fff; min-height: 38px; }
+.size-dialog label { margin: 14px 0 0; font-size: 18px; letter-spacing: -.02em; }
+.size-dialog #size-how { margin: 4px 0 10px; }
+.size-entry { display: flex; gap: 8px; }
+.size-entry input[type="text"] { flex: 1; min-width: 0; min-height: 48px; font-size: 18px; }
+.size-units { display: flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.size-units button { min-width: 48px; border: 0; background: #fff; color: var(--muted); font-size: 15px; font-weight: 650; }
+.size-units button[aria-pressed="true"] { background: var(--dark); color: #fff; }
+.size-dialog .size-hint { min-height: 1.45em; margin: 6px 0 10px; font-size: 14px; }
+.size-dialog .size-hint.warn { color: #8f3d17; }
+.size-dialog .button.primary { width: 100%; min-height: 48px; }
+.size-dialog .link-button { min-height: 44px; margin-top: 4px; display: block; }
+.size-list { list-style: none; margin: 14px 0 6px; padding: 0; }
+.size-list li + li { border-top: 1px solid var(--line); }
+.size-list button { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 6px 0; border: 0; background: transparent; color: var(--text); font-size: 15px; text-align: left; }
+.size-list .guess strong { color: var(--muted); font-weight: 500; }
+
+/* The test print */
+.print-cost { display: block; margin-top: 10px; color: var(--muted); font-size: 13px; }
+.fit-card { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; }
+.fit-card .button { min-height: 46px; }
+.fit-card .link-button { min-height: 44px; }
+.fit-answers { display: grid; gap: 8px; margin: 4px 0 16px; }
+.fit-answers label { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; min-height: 48px; margin: 0; padding: 6px 12px; border: 1px solid var(--line); border-radius: 9px; font-size: 15px; cursor: pointer; }
+.fit-answers label:has(:checked) { border-color: var(--focus); background: #f2f8e2; }
+.fit-answers input { width: 18px; height: 18px; margin: 0; accent-color: var(--focus); }
+.fit-answers label span { font-size: 13px; }
+.fit-dialog form .button { width: 100%; min-height: 48px; }
+.fit-dialog textarea { margin-bottom: 12px; }

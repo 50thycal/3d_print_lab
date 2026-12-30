@@ -51,7 +51,7 @@ export async function openCad(account) {
 
 // tolerant: build everything that can be built, report all failures and draw pictures of the result.
 // A model that needs longer than one pass answers 202. Ask again to go on, or with lastPass to take what there is.
-export async function compileCad(design, selected, { account, tolerant = false, lastPass = false, previous } = {}) {
+export async function compileCad(design, selected, { account, tolerant = false, lastPass = false, previous, view } = {}) {
   const store = accountStore(workspaceStore, account);
   if (isImported(design)) {
     if (!store) return { status: 503, payload: { error: 'Uploaded models need the PrintLab workspace, which is unavailable here.' } };
@@ -66,7 +66,10 @@ export async function compileCad(design, selected, { account, tolerant = false, 
     readFile(join(process.cwd(), 'subscription/render_views.py')),
     hasText ? readFile(join(process.cwd(), 'subscription/fonts/DejaVuSans-Bold-Latin.ttf')) : null,
   ]);
-  const assetHash = createHash('sha256').update(compiler).update(JSON.stringify(shapeOnly(design)));
+  // A sketch is drawn from one side only, so it is kept apart from the same shape as a finished model.
+  if (view) tolerant = true;
+  const mode = view ? 'sketch:' + view.map(Number).join() : tolerant ? 'tolerant' : '';
+  const assetHash = createHash('sha256').update(compiler).update(JSON.stringify(view ? { view, design } : shapeOnly(design)));
   if (font) assetHash.update(font);
   const asset = assetHash.digest('hex');
   if (selected == null && !tolerant) {
@@ -92,7 +95,7 @@ export async function compileCad(design, selected, { account, tolerant = false, 
     const progress = posix.join(root, 'progress', asset + (tolerant ? '-tolerant' : ''));
     if (whole) await sandbox.runCommand('bash', ['-c', 'mkdir -p "$1" && find "$1" -type f -mtime +0 -delete', 'printlab', posix.dirname(progress)]);
     const run = await sandbox.runCommand({
-      cmd: 'flock', args: ['-w', '30', whole ? progress + '.lock' : input, 'timeout', whole ? '215' : '145', 'python', script, input, output, selected === null || selected === undefined ? '' : String(selected), ...(tolerant ? ['tolerant'] : [])],
+      cmd: 'flock', args: ['-w', '30', whole ? progress + '.lock' : input, 'timeout', whole ? '215' : '145', 'python', script, input, output, selected === null || selected === undefined ? '' : String(selected), ...(mode ? [mode] : [])],
       env: { PYTHONPATH: posix.join(root, 'packages'), ...(font && { PRINTLAB_CAD_FONT: fontPath }), ...(whole && { PRINTLAB_PROGRESS: progress }), ...(lastPass && { PRINTLAB_LAST_PASS: '1' }) },
     });
     if (run.exitCode === 124) {

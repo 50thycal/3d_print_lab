@@ -216,7 +216,7 @@ try {
   if (process.env.PRINTLAB_SCENE === 'marks') {
     await markScene();
   } else {
-  const send = async text => { await page.locator('#description').fill(text); await page.locator('#generate').click(); await page.locator('#pending-reply').waitFor(); while (!queue.length) await page.waitForTimeout(50); };
+  const send = async text => { await page.evaluate(() => { document.getElementById('ideas-first').checked = false; }); await page.locator('#description').fill(text); await page.locator('#generate').click(); await page.locator('#pending-reply').waitFor(); while (!queue.length) await page.waitForTimeout(50); };
   await send(cases['flight-board'].description);
   await snap('sent');
   let round = 1;

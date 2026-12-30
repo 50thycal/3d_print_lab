@@ -210,6 +210,14 @@ def contact_sheet(stl, tint=None):
     return png(sheet), [f"large: {busiest[0]}", *names, f"cut through the middle, seen from the {across[0]}"]
 
 
+def one_view(painted, direction, size=720):
+    """One clean picture of everything in its colors, smooth at the edges, for choosing between ideas."""
+    triangles, normals, keep = surface(np.concatenate([mesh for mesh, _ in painted]))
+    hues = np.concatenate([np.tile([int((hue or "#cee280")[at:at + 2], 16) for at in (1, 3, 5)], (len(mesh), 1)) for mesh, hue in painted])[keep].astype(np.float64)
+    large = draw(triangles, normals, direction, size * 2, paint=hues)[0].astype(np.float64)
+    return png(large.reshape(size, 2, size, 2, 3).mean((1, 3)).round().astype(np.uint8))
+
+
 def surface(triangles):
     normals = np.cross(triangles[:, 1] - triangles[:, 0], triangles[:, 2] - triangles[:, 0]).astype(np.float64)
     length = np.linalg.norm(normals, axis=1)

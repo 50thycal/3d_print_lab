@@ -1,5 +1,5 @@
 import { readDesignInput } from '../src/design-input.js';
-import { readDimensionChecks, readPlanComponents, readChatReply, readModelId, readRequirements, referencePhotos } from '../src/spec.js';
+import { maxReferencePhotos, readDimensionChecks, readPlanComponents, readChatReply, readModelId, readRequirements, referencePhotos } from '../src/spec.js';
 import { addUsage, declineIssue, describeOutcome, findProblems, newLoop, progressLabel, recordAttempt, repairIssues, loopLimits } from '../src/build-loop.js';
 import { buildCadPreview } from '../src/cad-preview.js';
 import { compactChat, readVersionDesign, saveVersion } from './version-store.js';
@@ -10,6 +10,8 @@ import { readModelColor } from '../src/model-color.js';
 import { updateRecord } from './private-store.js';
 import { firstTryIssue, isImported } from '../src/import-spec.js';
 import { loadGuide } from './imported.js';
+import { fitRequirements, nextFitTest, readBrief, readFitTest, readMeasures } from '../src/guided.js';
+import { drawIdeas, forgetPhotos, guidedInput, keepPhotos, loadPhotos, loadPicture, printCost } from './guided-steps.js';
 
 export const isId = value => typeof value === 'string' && /^[\w-]{1,80}$/.test(value);
 export const chatPath = id => 'printlab/chats/' + id + '.json';
@@ -32,6 +34,7 @@ export function readWorkspaceChat(chat) {
     ...(typeof chat.title === 'string' && { title: chat.title.trim().slice(0, 80) }),
     ...(readModelColor(chat.modelColor) && { modelColor: readModelColor(chat.modelColor) }),
     prototype: chat.prototype === true, folder: chatFolder(chat),
+    ...(readBrief(chat.brief) && { brief: readBrief(chat.brief) }),
   };
 }
 
@@ -39,6 +42,22 @@ export async function saveChat(store, chat) {
   const compact = await compactChat(store, chat);
   return updateRecord(store, chatPath(chat.id), current =>
     current?.pending || current?.updated > chat.updated ? current : { ...compact, ...(current?.lastJob && { lastJob: current.lastJob }), ...(current?.buildError && { buildError: current.buildError }) });
+}
+
+/** Where the project stands with its test print, after what the user just decided. */
+function fitStep(chat, version, { step, fit: answer } = {}) {
+  const { approved, fit } = chat.brief ?? {};
+  if (step === 'fit' && approved) return { fitting: {}, fresh: true, brief: { fit: undefined } };
+  if (!version?.test || !fit) return {};
+  if (step === 'full') return { fresh: true, brief: { fit: { ...fit, result: undefined, skipped: true } } };
+  if (step !== 'fitted') return { fitting: fit, brief: { fit: { ...fit, result: undefined } } };
+  const note = typeof answer?.note === 'string' ? answer.note : '';
+  if (['tight', 'loose'].includes(answer?.pick)) {
+    const next = nextFitTest(fit, answer.pick);
+    return { fitting: next, brief: { fit: next } };
+  }
+  if (!fit.variants.some(item => item.number === answer?.pick)) throw new Error('Say which number of the test print fits.');
+  return { fresh: true, brief: { fit: { ...fit, skipped: false, result: { number: answer.pick, note } } } };
 }
 
 export async function startBuild(store, enqueue, body, legacyStore) {
@@ -54,18 +73,31 @@ export async function startBuild(store, enqueue, body, legacyStore) {
       throw new Error('This chat has an unavailable model version selected. Choose another version or start a new project.');
     }
   }
-  const input = readDesignInput({ ...body.input, previous, stage: 'build', advanced: true, repair: null, plan: null });
-  const planner = body.planning ? readDesignInput({
+  // The steps before a build use the same queue. What was decided in them comes from the saved project, not from the page.
+  const step = body.step !== 'options' ? 'build' : chat.brief ? 'options' : 'measure';
+  const fit = step === 'build' ? fitStep(chat, version, body) : {};
+  if (fit.fresh) previous = null;
+  if (fit.brief) chat.brief = readBrief({ ...chat.brief, ...fit.brief });
+  const guided = step === 'build' && !chat.brief ? {} : await guidedInput(store, chat, step);
+  const input = readDesignInput({ ...body.input, ruled: null, fitting: fit.fitting, ...guided, previous: step === 'build' ? previous : null, stage: step, advanced: true, repair: null, plan: null });
+  const planner = body.planning && step === 'build' ? readDesignInput({
     ...input, model: body.planning.model, effort: body.planning.effort, stage: 'plan',
   }) : null;
-  if (input.marks) input.requirements = readRequirements(markRequirements(input.marks));
+  if (input.fitting) input.requirements = fitRequirements(input.fitting.variants?.length ?? 3);
+  else if (input.marks) input.requirements = readRequirements(markRequirements(input.marks));
   const planning = planner && { model: planner.model, effort: planner.effort };
+  // A test print is small enough to build without a plan. The plan waits for the full part.
+  const firstPhase = planning && !input.fitting ? 'plan' : step;
+  let photos = chat.brief?.photos ?? [];
   const path = jobPath(id);
   const existing = await store.read(path);
   if (existing && existing.data.chatId !== chat.id) throw new Error('This build belongs to a different chat.');
   if (!existing) {
     const { images, ...buildInput } = input;
-    if (images.length) {
+    // Copies with a ruled grid on them. They are only for finding what to measure and go when that is done.
+    if (step === 'measure' && images.length && Array.isArray(body.input.ruled)) await store.write(photoPath(id), { ruled: body.input.ruled });
+    if (images.length && (step !== 'build' || chat.brief)) photos = [...new Set([...photos, ...await keepPhotos(store, chat.id, images)])].slice(-maxReferencePhotos);
+    else if (images.length) {
       if (!await store.write(photoPath(id), { images })) {
         const photo = await store.read(photoPath(id), { immutable: true });
         if (!photo || JSON.stringify(referencePhotos(photo.data)) !== JSON.stringify(images)) {
@@ -73,7 +105,7 @@ export async function startBuild(store, enqueue, body, legacyStore) {
         }
       }
     }
-    if (!await store.write(path, { chatId: chat.id, input: buildInput, hasPhoto: images.length > 0, photoCount: images.length, planning, phase: planning ? 'plan' : 'build', ...(isImported(previous) && version?.asset && { before: version.asset }) })) {
+    if (!await store.write(path, { chatId: chat.id, input: buildInput, hasPhoto: photos.length + images.length > 0, photoCount: photos.length || images.length, ...(photos.length && { photos }), planning, phase: firstPhase, ...(isImported(previous) && version?.asset && { before: version.asset }) })) {
       const raced = await store.read(path);
       if (raced?.data.chatId !== chat.id) throw new Error('This build belongs to a different chat.');
     }
@@ -83,10 +115,24 @@ export async function startBuild(store, enqueue, body, legacyStore) {
     if (current?.pending) throw new Error('This chat already has a build in progress.');
     if (current?.updated > chat.updated) throw new Error('This chat changed on another device. Reopen it and try again.');
     const messages = [...chat.messages, userMessage(input, id)];
-    return { ...chat, messages, pending: { id, phase: planning ? 'plan' : 'build', planned: Boolean(planning), ...(input.images.length && { photoReceipt: 'waiting', photoCount: input.images.length }), started: Date.now() } };
+    const brief = step === 'build' && !chat.brief ? null : readBrief({ ...chat.brief, goal: chat.brief?.goal ?? input.description, photos });
+    return { ...chat, messages, ...(brief && { brief }), pending: { id, phase: firstPhase, planned: firstPhase === 'plan', ...(input.fitting && { testing: true }), ...(input.images.length && { photoReceipt: 'waiting', photoCount: input.images.length }), started: Date.now() } };
   });
-  if (stored.lastJob !== id) await enqueue(id, existing?.data.phase ?? (planning ? 'plan' : 'build'), attemptOf(stored.pending), existing?.data.step ?? 0);
+  if (stored.lastJob !== id) await enqueue(id, existing?.data.phase ?? firstPhase, attemptOf(stored.pending), existing?.data.step ?? 0);
   return stored;
+}
+
+/** Take the photos out of a guided project. The project itself stays. */
+export async function removePhotos(store, chatId) {
+  if (!isId(chatId)) throw new Error('Invalid build ID.');
+  const chat = await updateRecord(store, chatPath(chatId), current => {
+    if (current?.pending) throw new Error('This chat already has a build in progress.');
+    if (!current?.brief?.photos) return current;
+    const { photos: _photos, ...brief } = current.brief;
+    return { ...current, brief, updated: Math.max(Date.now(), current.updated + 1) };
+  });
+  await forgetPhotos(store, chatId);
+  return chat;
 }
 
 export async function resumeBuild(store, enqueue, chatId, id) {
@@ -138,8 +184,8 @@ export async function recoverBuild(store, enqueue, chat, now = Date.now()) {
   const updated = await updateRecord(store, chatPath(chat.id), current => {
     if (!sameTask(current, id, attemptOf(chat.pending)) || !expired(current, now)) return current;
     if (!canResume || spent) return clearPending(current, 'The background build stalled. Your draft is ready to retry.', now);
-    const { photoReceipt, planned, round } = current.pending;
-    return { ...current, pending: { id, phase: job.phase, planned, round, photoReceipt: job.photoReceipt ?? photoReceipt, photoCount: job.photoCount, attempt, restartedStep: step, started: now, label: 'Restarting the stalled build' } };
+    const { photoReceipt, planned, round, testing } = current.pending;
+    return { ...current, pending: { id, phase: job.phase, planned, round, ...(testing && { testing }), photoReceipt: job.photoReceipt ?? photoReceipt, photoCount: job.photoCount, attempt, restartedStep: step, started: now, label: 'Restarting the stalled build' } };
   });
   if (updated?.pending?.id === id && attemptOf(updated.pending) === attempt && updated.pending.started === now) {
     try {
@@ -155,6 +201,7 @@ export async function recoverBuild(store, enqueue, chat, now = Date.now()) {
 }
 
 const stageNames = {
+  measure: 'Looking at what has to fit', options: 'Thinking up ideas', sketch: 'Drawing the ideas',
   plan: 'Planning', build: 'Designing', compile: 'Checking the 3D solid', review: 'Comparing the model with your request',
   repair: 'Fixing details', recompile: 'Checking the revision',
 };
@@ -184,7 +231,7 @@ function asError(result) {
 }
 
 /** Save the outcome to the chat and close the job. The task check fences late or repeated deliveries. */
-async function finishBuild(store, id, record, attempt, { reply, candidate, issues, check, model, photoReceipt }) {
+async function finishBuild(store, id, record, attempt, { reply, candidate, issues, check, model, photoReceipt, shown, brief, test }) {
   const job = record.data;
   const chatKey = chatPath(job.chatId);
   const matches = chat => attempt === undefined ? chat?.pending?.id === id : sameTask(chat, id, attempt);
@@ -198,13 +245,16 @@ async function finishBuild(store, id, record, attempt, { reply, candidate, issue
     if (!matches(chat)) return chat;
     const output = { ...chat, versions: [...compact.versions], updated: Math.max(Date.now(), chat.updated + 1), lastJob: id, draft: issues?.length ? chat.draft || job.input.description : '' };
     delete output.pending;
+    if (brief) output.brief = readBrief({ ...chat.brief, ...brief });
     const [turn, response] = buildMessages({ ...job.input, photoCount: job.photoCount ?? (job.hasPhoto || job.input.image ? 1 : 0) }, { reply, issues, check, model: readModelId(model ?? job.model), planningModel: job.planningModel, photoReceipt });
+    Object.assign(response, shown);
     if (candidate) {
       const selected = output.versions[output.selected];
       if (selected?.ref === versionRecord.ref) {
-        output.versions[output.selected] = { ...selected, ...versionRecord };
+        output.versions[output.selected] = { ...selected, ...versionRecord, ...(test && { test }) };
       } else {
-        output.versions.push({ ...versionRecord, parent: output.selected });
+        // A full part does not go back to the test print it came from.
+        output.versions.push({ ...versionRecord, ...(test && { test }), parent: selected?.test && !test ? -1 : output.selected });
         output.selected = output.versions.length - 1;
       }
       response.version = output.selected;
@@ -217,16 +267,17 @@ async function finishBuild(store, id, record, attempt, { reply, candidate, issue
   });
   // Photos and rejected CAD stay in the job only while it is active.
   await store.write(jobPath(id), { chatId: job.chatId, phase: 'finished' }, record.etag);
-  if (job.hasPhoto) await store.remove?.(photoPath(id)).catch(() => {});
+  if (job.hasPhoto && !job.photos) await store.remove?.(photoPath(id)).catch(() => {});
   return saved;
 }
 
 /** Hand over the best model this job has made, and say plainly what is still wrong with it. */
 async function deliver(store, id, record, { stop, attempt, model, photoReceipt = record.data.photoReceipt } = {}) {
-  const { best, loop, usage, summary, added, said } = record.data;
+  const { best, loop, usage, summary, added, said, fitTest } = record.data;
   const outcome = describeOutcome({ reply: summary ?? best.reply.reply, problems: best.problems, loop, review: best.review, unasked: best.unasked, added, adjusted: best.adjusted, stop, said, usage, picture: best.pictured && best.candidate.asset });
   return finishBuild(store, id, record, attempt, {
     reply: { ...best.reply, reply: outcome.text, choices: best.problems.length ? ['Keep working on what is missing', 'Leave those details out'] : best.reply.choices },
+    ...((best.cost || fitTest) && { shown: { ...(best.cost && { print: best.cost }), ...(fitTest && { fit: fitTest }) } }), ...(fitTest && { brief: { fit: fitTest }, test: true }),
     // The picture check runs on the planning model. The label names the one that built the shape.
     candidate: best.candidate, check: { ...outcome.check, ...(best.kept && { kept: best.kept }) }, model: record.data.model ?? model, photoReceipt,
   });
@@ -280,6 +331,7 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
     if (!sameTask((await store.read(chatKey))?.data, id, attempt)) return;
     const updated = { ...job, ...fields, photoReceipt, phase: nextPhase, step: step + 1, wait: 0 };
     if (phase === 'plan') delete updated.planning;
+    if (updated.input && !updated.input.fitting) delete updated.fitTest;
     if (nextPhase !== 'review') delete updated.render;
     // Persist the stage result before publishing the next step. Redelivery can republish it.
     if (!await store.write(path, updated, record.etag)) {
@@ -300,7 +352,7 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
     if (await finishBuild(store, id, record, attempt, { model, photoReceipt, ...outcome })) log(outcome.issues?.length ? 'failed' : 'completed');
   };
   const fail = issues => finish({
-    reply: { reply: job.input.previous
+    reply: { reply: ['measure', 'options', 'sketch'].includes(phase) ? 'I couldn’t come up with pictures this time. Your request is saved and ready to try again.' : job.input.previous
       ? 'I couldn’t finish this revision. Your previous model is still available.'
       : 'I couldn’t finish this build. Your request is saved and ready to retry.', choices: ['Try a focused detail pass', 'Review the requested changes'] },
     issues,
@@ -320,6 +372,11 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
   if (deliveries > 8) return conclude({}, 'stalled', ['The background worker could not finish after retrying. Try building again.']);
 
   const withPhoto = async input => {
+    if (job.photos) {
+      // Photos of a guided project stay with it. One that was removed since is simply no longer there.
+      const kept = await loadPhotos(store, job.photos);
+      return kept.length ? { ...input, images: kept } : input;
+    }
     if (!job.hasPhoto) return input;
     const { data } = await store.read(photoPath(id), { immutable: true }) ?? {};
     const images = data ? referencePhotos(data) : [];
@@ -338,8 +395,13 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
     const guide = await loadGuide(store, asset) ?? (job.input.previous && await loadGuide(store, (await compile(job.input.previous, null, {})).payload.asset));
     return guide ? { ...input, guide } : input;
   };
+  // The picture somebody said yes to goes along with every step after it.
+  const withIdea = async input => {
+    const approvedPicture = input.approved && await loadPicture(store, input.approved.asset);
+    return approvedPicture ? { ...input, approvedPicture } : input;
+  };
   const generate = async input => {
-    const result = await call('generate', await withGuide(await withPhoto(input)), progress, { ticket: `${id}-${attempt}-${step}` });
+    const result = await call('generate', await withIdea(await withGuide(await withPhoto(input))), progress, { ticket: `${id}-${attempt}-${step}` });
     if (result.status === 409 || result.status === 503) throw asError(result);
     if (result.status === 202) {
       if (wait + 1 < maxWaits) return null;
@@ -348,6 +410,41 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
     logTurn(result);
     return result;
   };
+
+  if (phase === 'measure') {
+    const { ruled } = (await store.read(photoPath(id), { immutable: true }))?.data ?? {};
+    const result = await generate({ ...job.input, ...(ruled && { ruled }) });
+    if (!result) return keepWaiting();
+    const usage = usageAfter(result);
+    await store.remove?.(photoPath(id)).catch(() => {});
+    const measures = result.status === 200 ? readMeasures(result.payload.measures, job.photoCount) : [];
+    if (result.status !== 200 && result.payload?.code === 'usage_limit') return fail([message(asError(result))]);
+    if (!measures.length) return next('options', { usage, input: { ...job.input, stage: 'options', measures: [] } });
+    return finish({ reply: { reply: result.payload.reply || 'I need a few sizes before I draw anything.', choices: [] }, shown: { measuring: true }, brief: { measures } });
+  }
+
+  if (phase === 'options') {
+    const result = await generate(job.input);
+    if (!result) return keepWaiting();
+    if (result.status !== 200) {
+      if (job.retried || !['model_timeout', 'invalid_design_output', 'model_failed'].includes(result.payload?.code)) return fail([message(asError(result))]);
+      return next('options', { retried: true, usage: usageAfter(result) });
+    }
+    const { reply, options, faults } = result.payload;
+    const usage = usageAfter(result);
+    if (!options.length && !faults.length) return finish({ reply: { reply, choices: [] } });
+    // Two good ideas are worth showing. Fewer, and the others are asked for once more.
+    if (options.length < 2 && faults.length && !job.retried) return next('options', { retried: true, usage, input: { ...job.input, sketchFaults: faults } });
+    return next('sketch', { said: reply, sketches: options, usage, model: readModelId(result.payload.model) ?? model });
+  }
+
+  if (phase === 'sketch') {
+    const { options, faults } = await drawIdeas(store, job.sketches, compile);
+    console.info(JSON.stringify({ event: 'printlab.background.sketches', id, drawn: options.length, faults: faults.map(fault => fault.issue.slice(0, 160)) }));
+    if (options.length < Math.min(2, job.sketches.length) && !job.retried) return next('options', { retried: true, sketches: null, input: { ...job.input, sketchFaults: faults } });
+    if (!options.length) return fail(['The ideas could not be drawn this time. Try again, or describe the part in a different way.']);
+    return finish({ reply: { reply: job.said, choices: [] }, shown: { options } });
+  }
 
   if (phase === 'plan') {
     let planned;
@@ -394,6 +491,8 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
     let reply;
     let problem;
     let declined = 0;
+    const { fitting } = job.input;
+    let fitTest = job.fitTest ?? readFitTest(fitting);
     if (result.status !== 200) {
       const error = asError(result);
       if (error.code === 'usage_limit') return conclude({ usage }, 'limit', [message(error)]);
@@ -403,6 +502,17 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
       try { reply = readChatReply(result.payload); }
       catch (error) { problem = message(error); }
       if (reply?.design && job.input.prototype) reply.design = { ...reply.design, concept: true, needsReview: true };
+      if (reply && !reply.design && fitting && !job.input.previous && !job.best && !repairing) {
+        // Nothing here has to fit to a tenth of a millimeter, so the full part comes straight away.
+        const { fitting: _fitting, requirements: _requirements, repair: _repair, ...full } = job.input;
+        return next(job.planning ? 'plan' : 'build', { usage, model, loop: undefined, input: { ...full, repair: null, requirements: readRequirements(markRequirements(full.marks)) } });
+      }
+      if (reply?.design && fitting) {
+        // Checking the sizes is what the test is for, so there is nothing to confirm before printing it.
+        reply.design = { ...reply.design, needsReview: false, assumptions: [] };
+        fitTest ??= readFitTest(result.payload.fitTest);
+        if (!fitTest) problem = 'fitTest is missing or does not list the variants in order, from the tightest to the loosest, numbered from 1.';
+      }
       if (reply && !reply.design) {
         // A question back is a fine answer to the request.
         const unsure = isImported(job.input.previous) && !job.best && !repairing && job.components?.length > 0;
@@ -427,7 +537,7 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
       });
     }
     return next(phase === 'repair' ? 'recompile' : 'compile', {
-      reply, model, loop: { ...loop, declined: 0 }, usage, summary: phase === 'build' || !job.summary ? reply.reply : job.summary,
+      ...(fitTest && { fitTest }), reply, model, loop: { ...loop, declined: 0 }, usage, summary: phase === 'build' || !job.summary ? reply.reply : job.summary,
       rejected: result.payload.rejected ?? [], checks: job.checks?.length ? job.checks : readDimensionChecks(result.payload.checks),
     });
   }
@@ -488,6 +598,7 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
   const candidate = {
     reply: job.reply, attempted: built.attempted, pictured: compiled.payload.pictured === true, adjusted: adjusted.map(({ index }) => job.reply.design.operations[index].label),
     ...(compiled.payload.imported && { kept: compiled.payload.keptSurface }),
+    ...(printCost(built.design, compiled.payload) && { cost: printCost(built.design, compiled.payload) }),
     candidate: { design: built.design, dimensionReport: built.dimensionReport, asset: built.asset, previewUnavailable: built.previewUnavailable, omittedLabels: built.omittedLabels },
   };
   if (problems.length) return continueWith(problems, {}, { candidate, attempted: built.attempted, hasModel: true });

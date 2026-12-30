@@ -237,7 +237,12 @@ try {
   await page.locator('#attachment-dialog [data-close]').click();
   assert.equal(await page.locator('#design-form button[type=submit]').count(), 1);
   assert.equal(await page.locator('#latest-message').count(), 0);
-  await page.getByRole('switch', { name: 'Concept' }).check();
+  const concept = async on => {
+    await page.getByRole('button', { name: 'Chat tools' }).click();
+    await page.getByRole('switch', { name: 'Concept' }).setChecked(on);
+    await page.locator('#suggestion-dialog [data-close]').click();
+  };
+  await concept(true);
   assert.equal(await page.getByRole('button', { name: 'Build concept' }).count(), 1);
   await page.locator('#measure-tools').click();
   await page.locator('#photo-on-grid').check();
@@ -269,7 +274,7 @@ try {
   await page.reload();
   await page.waitForFunction(name => document.getElementById('preview-name').textContent === name, part.name);
   assert.equal(await page.locator('#export-stl').isDisabled(), true);
-  await page.getByRole('switch', { name: 'Concept' }).uncheck();
+  await concept(false);
   assert.equal(await page.getByRole('button', { name: 'Build model' }).count(), 1);
   for (const design of [detailed, patterned]) {
     await page.locator('#description').fill(design.name);
@@ -335,6 +340,8 @@ try {
   }
   async function queueAndClose(installation, prompt) {
     await view(installation.tab, 'chat');
+    // These checks are about the build itself. e2e/guided.mjs goes through the steps before it.
+    if (await installation.tab.locator('#ideas-toggle').isVisible()) await installation.tab.locator('#ideas-first').uncheck();
     await installation.tab.locator('#description').fill(prompt);
     await installation.tab.locator('#generate').click();
     const sent = installation.tab.locator('#chat-messages .user p').filter({ hasText: prompt });
@@ -354,6 +361,8 @@ try {
   await first.tab.locator('#photo').setInputFiles(referenceFile('back'));
   await first.tab.getByRole('button', { name: 'Remove photo 3' }).waitFor();
   await first.tab.locator('#attachment-dialog [data-close]').click();
+  // Without ideas a new part is built right away, as before.
+  await first.tab.getByRole('switch', { name: 'Ideas first' }).uncheck();
   await queueAndClose(first, 'Background base');
   assert.equal([...records.keys()].some(key => key.startsWith('printlab/job-photos/')), false);
   console.log('PASS: three photos survived a closed tab through planning and build, then were cleaned up.');
