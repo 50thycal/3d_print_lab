@@ -104,6 +104,14 @@ try {
   assert.equal(await page.locator('.ideas-none').isVisible(), false);
   assert.equal(await page.locator('.fit-card').isVisible(), false);
   await lab.picture(page, '9-the-finished-part');
+  // Everything was measured and tried by now, so the print file is there without another question, in plain words.
+  await page.getByRole('button', { name: /Open (Version|the)/ }).last().click();
+  await page.waitForFunction(() => !document.getElementById('export-3mf').disabled);
+  assert.match(await page.locator('#model-dimensions').textContent(), /^[\d/ ×]+ in$/);
+  assert.match(await page.locator('#model-check').textContent(), /^One piece · \d+ × \d+ × \d+ mm$/);
+  for (const id of ['#confirm-dimensions', '#model-summary', '#dimension-report']) assert.equal(await page.locator(id).isVisible(), false, id);
+  assert.equal(await page.locator('#assumptions li').first().isVisible(), true);
+  await lab.picture(page, '10-the-print-file');
   assert.deepEqual(lab.errors, []);
   console.log('PASS: the sizes, three ideas, a yes, a test print, and the part that was chosen.');
 } finally { await lab.close(); }

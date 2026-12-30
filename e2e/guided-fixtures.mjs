@@ -51,7 +51,7 @@ export const hoseIdeas = {
 
 /** The finished part behind the first idea, lying the way it prints. */
 export const hoseHook = {
-  engine: 'cadquery', layout: 'single', name: 'Hose hook', summary: 'A wide double hook on a plate with two screw holes.', needsReview: false, assumptions: [], colors: [], parts: [],
+  engine: 'cadquery', layout: 'single', name: 'Hose hook', summary: 'A wide double hook on a plate with two screw holes.', needsReview: true, assumptions: ['The hose is about 3/4 in (19 mm) thick.'], colors: [], parts: [],
   operations: [
     { ...op('roundedBox', 'Back plate', at(0, 0, 4), { size: at(80, 110, 8), radius: 8, edges: 'vertical' }), color: 0 },
     ...[-24, 24].map(x => ({ ...op('pipe', x < 0 ? 'Left hook' : 'Right hook', at(x, 0, 0), { path: { closed: false, ...line([0, 10, 4], [0, -5, 40], [0, 0, 78], [0, 28, 88]) }, radius: 7, cornerRadius: 0, smooth: true }), color: 0 })),
