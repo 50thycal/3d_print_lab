@@ -1736,7 +1736,7 @@ def write_stl(path, triangles):
     path.write_bytes(b"PrintLab AI | millimeters".ljust(80, b" ") + len(triangles).to_bytes(4, "little") + rows.tobytes())
 
 
-def finish_parts(design, output, selection, tolerant, kept):
+def finish_parts(design, output, selection, tolerant, kept, view=None):
     """Everything the app needs from a design with parts or colors: files, preview, pictures and facts."""
     import numpy as np
 
@@ -1811,9 +1811,9 @@ def finish_parts(design, output, selection, tolerant, kept):
     views = []
     if tolerant and not brief:
         try:
-            from render_views import color_sheet
+            from render_views import color_sheet, one_view
             paint = [design["colors"][color - 1]["hex"] if design.get("colors") else None for _, color, _ in pieces]
-            picture, views = color_sheet([part["name"] for part in built], whole, [[(mesh, hue) for (owner, _, _), mesh, hue in zip(pieces, placed(fine), paint) if owner is part] for part in built])
+            picture, views = (one_view(list(zip(placed(fine), paint)), view), []) if view else color_sheet([part["name"] for part in built], whole, [[(mesh, hue) for (owner, _, _), mesh, hue in zip(pieces, placed(fine), paint) if owner is part] for part in built])
             output.with_suffix(".png").write_bytes(picture)
         except Exception as error:
             print("Preview pictures failed:", error, file=sys.stderr)
@@ -1859,12 +1859,14 @@ def main(input_path, output_path, selected="", mode=""):
     progress = None
     try:
         selection = int(selected) if selected else None
-        tolerant = mode == "tolerant"
+        # A sketch is drawn once, from the side given as x,y,z.
+        view = tuple(float(value) for value in mode[7:].split(",")) if mode.startswith("sketch:") else None
+        tolerant = mode == "tolerant" or view is not None
         design = json.loads(Path(input_path).read_text())
         kept = (os.environ["PRINTLAB_PROGRESS"], os.environ.get("PRINTLAB_LAST_PASS") == "1") if selection is None and os.environ.get("PRINTLAB_PROGRESS") else None
         sys.path.insert(0, str(Path(__file__).parent))
         if design.get("parts"):
-            result = {"status": 200, "payload": finish_parts(design, output, selection, tolerant, kept)}
+            result = {"status": 200, "payload": finish_parts(design, output, selection, tolerant, kept, view)}
             output.write_text(json.dumps(result))
             return
         progress = Progress(*kept) if kept else None

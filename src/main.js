@@ -20,6 +20,7 @@ import { cloudWorkspace, modelFile } from './cloud-workspace.js';
 import { describeImportStep, isImported, placedOperations, uploadQuery } from './import-spec.js';
 import { account, accountOf, workspaceKey, rememberAccount } from './account.js';
 import { peopleUI } from './people.js';
+import { createIdeas } from './ideas.js';
 import { checkFile, importDesign, introduce, partChoices, chosenSize, scaleChoices, uploadModel } from './model-upload.js';
 
 const $ = id => document.getElementById(id);
@@ -278,6 +279,7 @@ function renderConversation({ latest = false } = {}) {
       }
       item.append(issues);
     }
+    if (turn.role === 'assistant' && turn.options?.length) item.append(ideas.cards(turn.options));
     if (turn.role === 'assistant' && turn.check) item.append(checkDetails(turn.check));
     if (turn.role === 'assistant' && Array.isArray(turn.about) && turn.about.length) item.append(fileDetails(turn.about));
     const receiptText = turn.role === 'assistant' && photoReceiptText(turn.photoReceipt, turn.photoCount);
@@ -411,12 +413,17 @@ function refreshControls() {
   const atEnd = thread.scrollHeight - thread.scrollTop - thread.clientHeight < 40;
   status($('pending-reply'), building ? pendingSummary(chat.pending) : pending ? 'Sending…' : '');
   if (pending && atEnd) thread.scrollTop = thread.scrollHeight;
-  const action = $('prototype-mode').checked ? 'Build concept' : 'Build model';
+  $('ideas-toggle').hidden = !ideas.possible();
+  $('ideas-first').disabled = busy || pending;
+  const action = ideas.wanted() ? 'Show me ideas' : $('prototype-mode').checked ? 'Build concept' : 'Build model';
   $('generate').setAttribute('aria-label', action);
   $('generate').title = action;
   $('copy-conversation').disabled = !conversation.length;
   $('model-color').disabled = !model || busy || pending;
-  $('attach-tools').classList.toggle('has-value', Boolean(photos.length));
+  const kept = chat?.brief?.photos?.length ?? 0;
+  $('kept-photos').hidden = !kept;
+  $('kept-photos-count').textContent = `${plural(kept, 'photo')} kept with this project`;
+  $('attach-tools').classList.toggle('has-value', Boolean(photos.length || kept));
   $('measure-tools').classList.toggle('has-value', Boolean(measurement.value.trim() || $('photo-on-grid').checked));
   for (const id of ['attach-tools', 'measure-tools']) $(id).disabled = busy || pending;
   $('load-sample').hidden = mode === 'unavailable' || revising || Boolean(conversation.length);
@@ -446,6 +453,7 @@ function refreshControls() {
       : model && model.printing !== 'same' && piecesOf(model).some(tooBig) ? `${piecesOf(model).length > 1 ? 'A part' : 'This model'} is bigger than the ${printer.bed} mm bed. Ask me to split it into parts that fit.` : crowded ? crowdedNote : '';
   status($('model-export-note'), exportNote);
   marking?.draw();
+  ideas.refresh();
 }
 
 let highlightTurn = 0;
@@ -925,6 +933,7 @@ async function acceptCloudChat(next) {
     } else {
       chat.pending = next.pending;
       if (next.updated === chat.updated) chat.versions = next.versions;
+      if (next.brief) chat.brief = next.brief;
       if (next.pending) {
         description.value = '';
         chat.messages = next.messages;
@@ -956,13 +965,15 @@ function showKeepGoing() {
 
 function pendingSummary({ phase, label, round }) {
   if (round && phase === 'repair' && label) return label.replace(/…?$/, '…');
-  return { plan: 'Planning the shape…', compile: 'Checking the solid…', recompile: 'Checking the fixes…', review: 'Comparing the model with your request…' }[phase] ?? 'Building model…';
+  return { options: 'Thinking up three ideas…', sketch: 'Drawing the ideas…', plan: 'Planning the shape…', compile: 'Checking the solid…', recompile: 'Checking the fixes…', review: 'Comparing the model with your request…' }[phase] ?? 'Building model…';
 }
 
 function showBuildStatus() {
   const pending = chat?.pending;
   const count = workspace.chats.filter(item => item.pending).length;
   const phases = {
+    options: 'Thinking up three ideas',
+    sketch: 'Drawing the ideas',
     plan: 'Planning the shape',
     build: 'Building the CAD model',
     compile: 'Checking the solid',
@@ -983,7 +994,7 @@ function showBuildStatus() {
   $('build-background').hidden = !pending;
   $('build-progress').hidden = !pending;
   if (pending) {
-    const steps = pending.planned === false ? ['build', 'compile', 'review'] :
+    const steps = ['options', 'sketch'].includes(pending.phase) ? ['options', 'sketch'] : pending.planned === false ? ['build', 'compile', 'review'] :
       pending.planned || pending.phase === 'plan' ? ['plan', 'build', 'compile', 'review'] : [];
     // Later rounds have no fixed length, so the bar shows activity instead of a percentage.
     const step = pending.round ? -1 : steps.indexOf(pending.phase);
@@ -1222,6 +1233,7 @@ function openChat(next) {
   description.value = chat.pending ? '' : chat.draft || '';
   measurement.value = chat.measurement || '';
   $('prototype-mode').checked = Boolean(chat.prototype);
+  $('ideas-first').checked = true;
   clearPhoto();
   status(formStatus);
   void openModel();
@@ -1594,8 +1606,23 @@ $('discuss').addEventListener('click', () => {
   submitDesign('discuss');
 });
 
+// Ideas come before a new part. The choice is made from pictures, and only then something is built.
+const ideas = createIdeas({
+  state: () => ({ chat, conversation, busy, submitting, signedIn: signedIn && workspaceEnabled }),
+  picture: asset => modelFile(asset, 'png'),
+  choose(idea, change) {
+    chat.brief = { ...chat.brief, approved: { ...idea, ...(change && { change }) } };
+    description.value = `Build “${idea.title}”.${change ? ' ' + change : ''}`;
+    submitDesign('build', { approved: chat.brief.approved });
+  },
+  another() {
+    description.placeholder = 'What should be different?';
+    description.focus();
+  },
+});
+
 let waitingToSend = null;
-function submitDesign(stage) {
+function submitDesign(stage, { approved } = {}) {
   if (addingPhotos) return;
   const input = currentInput();
   if (input.photoGridMm !== null && !(input.photoGridMm >= 0.1 && input.photoGridMm <= 500)) {
@@ -1634,7 +1661,9 @@ function submitDesign(stage) {
     void runAction(formStatus, async () => {
       persist();
       const id = crypto.randomUUID();
-      const job = { id, chatId: chat.id, turn: userMessage(input, id) };
+      const step = !approved && ideas.wanted() ? 'options' : undefined;
+      if (approved) input.images = [];
+      const job = { id, chatId: chat.id, turn: userMessage({ ...input, approved }, id) };
       submitting = job;
       marking.sent();
       description.value = '';
@@ -1644,8 +1673,10 @@ function submitDesign(stage) {
         await cloudWrites;
         if (chat.pending) return;
         const next = await cloudWorkspace.start(job.id, chat, { ...input, ...subscription.preferences('build') },
-          subscription.planningEnabled() ? subscription.preferences('plan') : null);
+          subscription.planningEnabled() ? subscription.preferences('plan') : null, step);
         await acceptCloudChat(next);
+        // They are kept with the project now.
+        if (next.brief?.photos) clearPhoto();
       } catch (error) {
         const cached = await cloudWorkspace.status(job.chatId).catch(() => null);
         if (cached?.pending?.id) {
@@ -1968,6 +1999,12 @@ $('chat-messages').addEventListener('click', event => {
 });
 $('reset-view').addEventListener('click', () => viewer?.reset());
 $('turn-over').addEventListener('click', () => viewer?.turnOver());
+$('ideas-first').addEventListener('change', refreshControls);
+$('forget-photos').addEventListener('click', () => runAction($('attachment-status'), async () => {
+  await cloudWrites;
+  await acceptCloudChat(await cloudWorkspace.forgetPhotos(chat.id));
+  status($('attachment-status'), 'The photos are gone from this project.');
+}));
 $('prototype-mode').addEventListener('change', () => { persist(); refreshControls(); });
 $('model-color').addEventListener('input', event => showModelColor(event.target.value));
 $('model-color').addEventListener('change', event => {

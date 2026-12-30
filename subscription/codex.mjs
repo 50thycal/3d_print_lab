@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { readOptions } from './guided.mjs';
 import { designPrompt, finishChatTurn, turnSchema, readReview, readUnlisted, readRequirements, readPlanComponents, readDimensionChecks, readModelId, referencePhotos, turnInstructions } from './spec.mjs';
 
 const settings = {
@@ -193,12 +194,13 @@ export class Codex {
     const catalog = input.model || input.stage ? await this.models() : [];
     const preference = {
       discuss: ['gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.1-sol'],
+      options: ['gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.2-sol', 'gpt-6.1-sol'],
       plan: ['gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.2-sol', 'gpt-6.1-sol'],
       build: ['gpt-6.2-sol', 'gpt-6.1-sol', 'gpt-6.2-astra', 'gpt-6-astra'],
       review: ['gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.2-sol', 'gpt-6.1-sol'],
     }[input.escalate && input.stage === 'build' ? 'plan' : input.stage] ?? [];
     const review = input.stage === 'review';
-    const photos = [...(review ? [input.render] : []), ...(input.guide ? [input.guide.picture] : []), ...referencePhotos(input)];
+    const photos = [...(review ? [input.render] : []), ...(input.guide ? [input.guide.picture] : []), ...referencePhotos(input), ...(input.approvedPicture ? [input.approvedPicture] : [])];
     const compatible = catalog.filter(model => !photos.length || model.acceptsPhoto);
     const selected = input.model ? catalog.find(model => model.id === input.model)
       : preference.map(id => compatible.find(model => model.id === id)).find(Boolean);
@@ -208,7 +210,7 @@ export class Codex {
       return [422, { error: 'This model does not accept photos. Choose Automatic or a photo-capable model in Settings.' }];
     }
     // A detail that keeps failing gets the stronger planner model and more thought.
-    const desiredEffort = input.effort ?? (input.escalate ? 'high' : null) ?? (input.repair && !input.repair.candidate ? 'low' : input.stage === 'plan' ? 'high' : input.stage === 'build' || review ? 'medium' : 'low');
+    const desiredEffort = input.effort ?? (input.escalate ? 'high' : null) ?? (input.repair && !input.repair.candidate ? 'low' : input.stage === 'plan' ? 'high' : ['build', 'options'].includes(input.stage) || review ? 'medium' : 'low');
     if (input.effort && chosen?.efforts.length && !chosen.efforts.includes(input.effort)) {
       return [422, { error: 'The selected model does not support that reasoning effort. Use its Automatic effort or choose another.' }];
     }
@@ -232,11 +234,12 @@ export class Codex {
       threadId = started.thread.id;
       const threadModel = readModelId(started.model);
       onProgress?.('model', threadModel);
-      const { text, reroutedModel, usage } = await this.runTurn(threadId, message, effort, onProgress, outputSchema, input.stage === 'build' ? limits.build : limits.other);
+      const { text, reroutedModel, usage } = await this.runTurn(threadId, message, effort, onProgress, outputSchema, ['build', 'options'].includes(input.stage) ? limits.build : limits.other);
       let raw;
       try { raw = JSON.parse(text); }
       catch { return [502, { error: 'ChatGPT returned incomplete CAD data. Try a smaller group of parts.', code: 'invalid_design_output', usage }]; }
       const model = reroutedModel ?? threadModel;
+      if (input.stage === 'options') return [200, { ...readOptions(raw), model, usage }];
       if (input.stage === 'plan') {
         if (typeof raw.plan !== 'string' || !raw.plan.trim() || raw.plan.length > 6000) {
           return [422, { error: 'The planner did not return a usable CAD plan.', usage }];

@@ -46,7 +46,8 @@ export const cloudWorkspace = {
   addFolder: async name => (await workspaceRequest('', { action: 'folder', name })).folders,
   status: async id => (await workspaceRequest('?id=' + encodeURIComponent(id))).chat,
   save: async chat => (await workspaceRequest('', { action: 'save', chat: await prepareChat(chat) })).chat,
-  start: async (id, chat, input, planning) => (await workspaceRequest('', { action: 'start', id, chat: await prepareChat(chat), input: { ...input, previous: null }, planning })).chat,
+  start: async (id, chat, input, planning, step) => (await workspaceRequest('', { action: 'start', id, ...(step && { step }), chat: await prepareChat(chat), input: { ...input, previous: null }, planning })).chat,
+  forgetPhotos: async chatId => (await workspaceRequest('', { action: 'forget-photos', chatId })).chat,
   stop: async (chatId, id) => (await workspaceRequest('', { action: 'stop', chatId, id })).chat,
   resume: async (chatId, id) => (await workspaceRequest('', { action: 'resume', chatId, id })).chat,
   async version(ref, { signal, cachedOnly } = {}) {

@@ -52,6 +52,8 @@ test('Codex device sign-in and photo turn use the documented private protocol', 
     await copyFile(new URL('../src/parts.js', import.meta.url), join(root, 'parts.js'));
     await copyFile(new URL('../src/import-spec.js', import.meta.url), join(root, 'import-spec.js'));
     await copyFile(new URL('../src/marks.js', import.meta.url), join(root, 'marks.js'));
+    await copyFile(new URL('../src/guided.js', import.meta.url), join(root, 'guided.js'));
+    await copyFile(new URL('../src/guided.js', import.meta.url), join(root, 'guided.mjs'));
     const binary = join(root, 'mock-codex');
     const source = `#!${process.execPath}
 const { createInterface } = require('node:readline');

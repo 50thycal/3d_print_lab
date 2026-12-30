@@ -637,3 +637,24 @@ button, a, summary, label, select { touch-action: manipulation; }
 .invite-ready { margin-top: 13px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #f8faf4; }
 .invite-ready textarea { margin: 8px 0 0; font-size: 13px; resize: none; }
 #join-form label { margin-top: 12px; }
+
+/* Ideas to choose from */
+.ideas { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr)); gap: 10px; list-style: none; margin: 12px 0 0; padding: 0; }
+.chat-message:has(.ideas) { max-width: 100%; }
+.idea { display: block; width: 100%; padding: 0; overflow: hidden; text-align: left; color: var(--text); background: #fff; border: 1px solid var(--line); border-radius: 11px; }
+.idea:hover { border-color: #9fb274; }
+.idea img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: #fafafa; }
+.idea span { display: block; padding: 9px 12px 11px; }
+.idea strong { display: block; font-size: 15px; color: var(--text); }
+.idea small { display: block; margin-top: 2px; color: var(--muted); font-size: 13px; }
+.ideas-none { min-height: 44px; margin-top: 4px; }
+.idea-dialog img { display: block; width: 100%; max-height: 46vh; object-fit: contain; background: #fafafa; border-radius: 9px; margin-top: 12px; }
+.idea-points { list-style: none; padding: 0; margin: 0 0 10px; display: grid; gap: 7px; font-size: 14px; line-height: 1.45; }
+.idea-points li { display: grid; grid-template-columns: 1.4em 1fr; }
+.idea-dialog .field-note { margin: 0 0 8px; }
+.idea-guesses { font-size: 13px; color: var(--muted); margin-bottom: 12px; }
+.idea-guesses summary { cursor: pointer; min-height: 36px; display: flex; align-items: center; color: var(--text); }
+.idea-guesses ul { margin: 0; padding-left: 19px; line-height: 1.45; }
+.idea-dialog form .button { width: 100%; min-height: 48px; }
+.idea-dialog textarea { margin-bottom: 12px; }
+.kept-photos { font-size: 13px; margin: 8px 0 0; }

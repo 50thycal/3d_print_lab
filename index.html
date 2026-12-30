@@ -96,7 +96,7 @@
               <button type="button" class="composer-icon" id="attach-tools" aria-label="Add photos or files" aria-haspopup="dialog" title="Add photos or files"><span aria-hidden="true">＋</span></button>
               <button type="button" class="composer-icon" id="measure-tools" aria-label="Measurements and grid scale" aria-haspopup="dialog" title="Measurements and grid scale"><span class="ruler-icon" aria-hidden="true"></span></button>
               <button type="button" class="composer-icon" id="suggestion-tools" aria-label="Chat tools" aria-haspopup="dialog" title="Chat tools"><span class="reply-icon" aria-hidden="true"></span></button>
-              <label class="concept-toggle" title="Build a preview using reasonable assumptions"><input type="checkbox" role="switch" id="prototype-mode"><span>Concept</span></label>
+              <label class="concept-toggle" id="ideas-toggle" title="See three ideas as pictures before anything is built" hidden><input type="checkbox" role="switch" id="ideas-first" checked><span>Ideas first</span></label>
               <button type="submit" class="composer-icon send-icon" id="generate" aria-label="Build model" title="Build model"><span aria-hidden="true">↑</span></button>
             </div>
           </form>
@@ -240,6 +240,20 @@
     </form>
   </dialog>
 
+  <dialog id="idea-dialog" class="workspace-dialog idea-dialog" aria-labelledby="idea-title">
+    <div class="dialog-heading"><h2 id="idea-title"></h2><button type="button" class="button outline compact" data-close="idea-dialog">Back</button></div>
+    <img id="idea-picture" alt="">
+    <p id="idea-how"></p>
+    <ul id="idea-points" class="idea-points"></ul>
+    <p id="idea-size" class="field-note"></p>
+    <details id="idea-guesses" class="idea-guesses"><summary>Sizes I guessed</summary><ul></ul></details>
+    <form id="idea-form">
+      <label for="idea-change">Anything to change about it? <span>optional</span></label>
+      <textarea id="idea-change" rows="2" maxlength="600" placeholder="e.g. Same, but with room for two"></textarea>
+      <button class="button primary" type="submit">Yes, build this one</button>
+    </form>
+  </dialog>
+
   <dialog id="project-dialog" class="workspace-dialog" aria-labelledby="project-dialog-title">
     <div class="dialog-heading"><h2 id="project-dialog-title">Project options</h2><button type="button" class="button outline compact" data-close="project-dialog">Close</button></div>
     <form id="project-form">
@@ -269,6 +283,7 @@
             </label>
             <ol id="photo-preview" class="photo-previews" hidden></ol>
           </div>
+          <p id="kept-photos" class="kept-photos" hidden><span id="kept-photos-count"></span> <button type="button" class="link-button" id="forget-photos">Remove them</button></p>
           <input id="photo" type="file" multiple accept="image/*" class="visually-hidden">
           <input id="camera" tabindex="-1" type="file" accept="image/*" capture="environment" class="visually-hidden">
           <button type="button" class="link-button camera" id="take-photo">Take a photo</button>
@@ -319,6 +334,7 @@
       <button type="button" class="button outline compact" id="copy-conversation">Copy chat</button>
       <button type="button" class="button outline compact" id="discuss">Discuss only</button>
     </div>
+    <label class="checkbox-label" title="Build a preview using reasonable assumptions"><input type="checkbox" role="switch" id="prototype-mode"> Concept only, for looking at and not for printing</label>
     <div id="quick-replies" class="quick-replies" role="group" aria-label="Suggested replies" hidden></div>
   </dialog>
 

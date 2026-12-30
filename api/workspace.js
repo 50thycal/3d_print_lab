@@ -10,7 +10,7 @@ import { enqueueBuild } from '../subscription/queue.js';
 import { readPartsFile, readTriangles, singlePart } from '../src/bambu-file.js';
 import { printLikeUpload } from '../subscription/print-copy.js';
 import { readPalette } from '../src/parts.js';
-import { chatPath, isId, readWorkspaceChat, saveChat, startBuild, resumeBuild, recoverBuild, stopBuild } from '../subscription/workspace.js';
+import { chatPath, isId, readWorkspaceChat, removePhotos, saveChat, startBuild, resumeBuild, recoverBuild, stopBuild } from '../subscription/workspace.js';
 
 export async function handleWorkspace(request, response, {
   store: allWork = workspaceStore, enqueue: enqueueFor = enqueueBuild, legacyStore: oldWork = legacyVersionStore,
@@ -117,6 +117,7 @@ export async function handleWorkspace(request, response, {
     }
     if (action === 'version') return json(200, { version: await saveVersion(store, request.body.version) });
     if (action === 'save') return json(200, { chat: await clientChat(await saveChat(store, readWorkspaceChat(request.body.chat))) });
+    if (action === 'forget-photos') return json(200, { chat: await clientChat(await removePhotos(store, request.body.chatId)) });
     if (action === 'stop') return json(200, { chat: await clientChat(await stopBuild(store, request.body.chatId, request.body.id)) });
     if (action === 'resume') return json(200, { chat: await clientChat(await resumeBuild(store, enqueue, request.body.chatId, request.body.id)) });
     if (action === 'start') return json(202, { chat: await clientChat(await startBuild(store, enqueue, request.body, legacyStore)) });
