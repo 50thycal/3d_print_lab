@@ -508,7 +508,8 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
         return next(job.planning ? 'plan' : 'build', { usage, model, loop: undefined, input: { ...full, repair: null, requirements: readRequirements(markRequirements(full.marks)) } });
       }
       if (reply?.design && fitting) {
-        reply.design = { ...reply.design, needsReview: false };
+        // Checking the sizes is what the test is for, so there is nothing to confirm before printing it.
+        reply.design = { ...reply.design, needsReview: false, assumptions: [] };
         fitTest ??= readFitTest(result.payload.fitTest);
         if (!fitTest) problem = 'fitTest is missing or does not list the variants in order, from the tightest to the loosest, numbered from 1.';
       }

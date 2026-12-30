@@ -329,14 +329,14 @@ export function referenceGridMm(photoGrid, photoGridMm) {
   return photoGrid === true && photoGridMm == null ? 25.4 : null;
 }
 
-export function checkPhotoScale(design, { description, measurement, images, image, previous, photoGrid, photoGridMm }) {
+export function checkPhotoScale(design, { description, measurement, images, image, previous, photoGrid, photoGridMm, sizes }) {
   const grid = referenceGridMm(photoGrid, photoGridMm);
   const hasPhotos = referencePhotos({ images, image }).length > 0;
   if (hasPhotos && grid) {
     const note = `The ${grid} mm grid gives approximate dimensions in its plane. Verify any fit-critical dimensions and thickness on the part.`;
     return { ...design, needsReview: true, assumptions: [...new Set([...design.assumptions.slice(0, 9), note])] };
   }
-  if (!hasPhotos || measurement?.trim() || /\d\s*(?:mm|cm|inches|inch|in\b|["″])/i.test(description)) return design;
+  if (!hasPhotos || sizes?.some(size => size.measured) || measurement?.trim() || /\d\s*(?:mm|cm|inches|inch|in\b|["″])/i.test(description)) return design;
   // A revision can reuse the already established scale of the same part.
   if (previous && !previous.needsReview) return design;
   return {

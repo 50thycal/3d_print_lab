@@ -250,6 +250,7 @@ test('after a yes comes a small test of the joint, and the full part gets the ro
   assert.deepEqual(shown.fit.variants.map(item => item.room), [0.1, 0.25, 0.4]);
   assert.ok(shown.print.minutes > 0);
   assert.equal(hose.chat().versions[0].test, true);
+  assert.equal(hose.store.files.get(`printlab/versions/${hose.chat().versions[0].ref}.json`).data.needsReview, false, 'It can be downloaded right away.');
   const [build, review] = hose.calls.slice(1);
   assert.deepEqual([build.stage, review.stage], ['build', 'review'], 'A test needs no plan.');
   assert.match(turnInstructions(build), /small fit test first/);

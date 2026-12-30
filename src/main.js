@@ -302,7 +302,7 @@ function renderConversation({ latest = false } = {}) {
     if (turn.role === 'assistant' && Number.isInteger(turn.version) && chat?.versions[turn.version]) {
       const link = document.createElement('button');
       link.type = 'button';
-      link.className = 'link-button chat-version-link';
+      link.className = (turn.print ? 'button primary' : 'link-button') + ' chat-version-link';
       link.dataset.version = turn.version;
       link.setAttribute('aria-controls', 'viewport');
       link.textContent = turn.fit ? 'Open the test print' : 'Open ' + versionLabel(turn.version);
