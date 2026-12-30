@@ -415,7 +415,7 @@ const subscription = subscriptionUI({ onSignOut: () => switchAccount({}), onChan
 
 function refreshControls() {
   const revising = mode === 'design' || Boolean(loading && chat.versions.length);
-  description.placeholder = conversation.length || revising ? 'Reply or ask for a change…' : 'I want to make connectors for a modular shelf…';
+  description.placeholder = conversation.length || revising ? 'Reply or ask for a change…' : 'e.g. A hook for my garden hose, on this wall';
   const pending = Boolean(chat && (chat.pending || submitting?.chatId === chat.id));
   for (const field of [description, measurement]) field.disabled = pending;
   const building = Boolean(chat?.pending);
