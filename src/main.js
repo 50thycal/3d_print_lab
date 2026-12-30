@@ -21,6 +21,7 @@ import { describeImportStep, isImported, placedOperations, uploadQuery } from '.
 import { account, accountOf, workspaceKey, rememberAccount } from './account.js';
 import { peopleUI } from './people.js';
 import { createIdeas } from './ideas.js';
+import { createMeasuring } from './measure.js';
 import { checkFile, importDesign, introduce, partChoices, chosenSize, scaleChoices, uploadModel } from './model-upload.js';
 
 const $ = id => document.getElementById(id);
@@ -280,9 +281,10 @@ function renderConversation({ latest = false } = {}) {
       item.append(issues);
     }
     if (turn.role === 'assistant' && turn.options?.length) item.append(ideas.cards(turn.options));
+    if (turn.role === 'assistant' && turn.measuring) item.append(measuring.card());
     if (turn.role === 'assistant' && turn.check) item.append(checkDetails(turn.check));
     if (turn.role === 'assistant' && Array.isArray(turn.about) && turn.about.length) item.append(fileDetails(turn.about));
-    const receiptText = turn.role === 'assistant' && !turn.options && photoReceiptText(turn.photoReceipt, turn.photoCount);
+    const receiptText = turn.role === 'assistant' && !turn.options && !turn.measuring && photoReceiptText(turn.photoReceipt, turn.photoCount);
     if (receiptText) {
       const receipt = document.createElement('small');
       receipt.className = 'chat-model';
@@ -454,6 +456,7 @@ function refreshControls() {
   status($('model-export-note'), exportNote);
   marking?.draw();
   ideas.refresh();
+  measuring.refresh();
 }
 
 let highlightTurn = 0;
@@ -965,13 +968,14 @@ function showKeepGoing() {
 
 function pendingSummary({ phase, label, round }) {
   if (round && phase === 'repair' && label) return label.replace(/…?$/, '…');
-  return { options: 'Thinking up three ideas…', sketch: 'Drawing the ideas…', plan: 'Planning the shape…', compile: 'Checking the solid…', recompile: 'Checking the fixes…', review: 'Comparing the model with your request…' }[phase] ?? 'Building model…';
+  return { measure: 'Looking at what has to fit…', options: 'Thinking up three ideas…', sketch: 'Drawing the ideas…', plan: 'Planning the shape…', compile: 'Checking the solid…', recompile: 'Checking the fixes…', review: 'Comparing the model with your request…' }[phase] ?? 'Building model…';
 }
 
 function showBuildStatus() {
   const pending = chat?.pending;
   const count = workspace.chats.filter(item => item.pending).length;
   const phases = {
+    measure: 'Looking at what has to fit',
     options: 'Thinking up three ideas',
     sketch: 'Drawing the ideas',
     plan: 'Planning the shape',
@@ -994,7 +998,7 @@ function showBuildStatus() {
   $('build-background').hidden = !pending;
   $('build-progress').hidden = !pending;
   if (pending) {
-    const steps = ['options', 'sketch'].includes(pending.phase) ? ['options', 'sketch'] : pending.planned === false ? ['build', 'compile', 'review'] :
+    const steps = pending.phase === 'measure' ? [] : ['options', 'sketch'].includes(pending.phase) ? ['options', 'sketch'] : pending.planned === false ? ['build', 'compile', 'review'] :
       pending.planned || pending.phase === 'plan' ? ['plan', 'build', 'compile', 'review'] : [];
     // Later rounds have no fixed length, so the bar shows activity instead of a percentage.
     const step = pending.round ? -1 : steps.indexOf(pending.phase);
@@ -1621,6 +1625,20 @@ const ideas = createIdeas({
   },
 });
 
+const measuring = createMeasuring({
+  state: () => ({ chat, conversation, busy, submitting, signedIn: signedIn && workspaceEnabled }),
+  photo: name => '/api/workspace?photo=' + encodeURIComponent(name),
+  save() {
+    chat.updated = Date.now();
+    persist(false, true);
+  },
+  send(words) {
+    $('ideas-first').checked = true;
+    description.value = words;
+    submitDesign('build');
+  },
+});
+
 let waitingToSend = null;
 function submitDesign(stage, { approved } = {}) {
   if (addingPhotos) return;
@@ -1670,6 +1688,7 @@ function submitDesign(stage, { approved } = {}) {
       refreshControls();
       renderConversation({ latest: true });
       try {
+        if (step && !chat.brief && input.images.length) input.ruled = await measuring.ruled(input.images);
         await cloudWrites;
         if (chat.pending) return;
         const next = await cloudWorkspace.start(job.id, chat, { ...input, ...subscription.preferences('build') },

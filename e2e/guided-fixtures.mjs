@@ -35,6 +35,11 @@ const shelf = sketch('Shelf clamp', 'A clamp that slides on the shelf edge.', ['
 ]);
 
 export const hoseRequest = 'I need something to hang my garden hose in the garage. It has to be strong.';
+export const hoseMeasures = [
+  { name: 'Stud width', ask: 'How wide is the wood it screws into?', how: 'Straight across the front, edge to edge.', guessMm: 38, fit: true, photo: 1, sure: true, from: { x: 20, y: 30 }, to: { x: 46, y: 30 } },
+  { name: 'Coil size', ask: 'How big is the rolled-up hose?', how: 'Across the whole roll, at its widest.', guessMm: 260, fit: false, photo: 1, sure: true, from: { x: 58, y: 20 }, to: { x: 58, y: 88 } },
+  { name: 'Hose thickness', ask: 'How thick is the hose itself?', how: 'Lay the tape across it.', guessMm: 19, fit: false, photo: 0, sure: false, from: { x: 0, y: 0 }, to: { x: 0, y: 0 } },
+];
 export const hoseIdeas = {
   reply: 'I’d go with the wide hook. It is quick to print and the hose lifts on and off with one hand.',
   options: [

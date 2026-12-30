@@ -2,9 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { processBuild, readWorkspaceChat, removePhotos, startBuild } from '../subscription/workspace.js';
 import { loadPhotos } from '../subscription/guided-steps.js';
-import { aroundColor, bothUnits, describeTime, estimatePrint, inches, measureSketch, readOptions } from '../src/guided.js';
+import { aroundColor, bothUnits, knownSizes, readLength, readMeasures, sizeLines, describeTime, estimatePrint, inches, measureSketch, readOptions } from '../src/guided.js';
 import { designPrompt, turnInstructions, turnSchema } from '../src/spec.js';
-import { hoseIdeas, hoseRequest } from '../e2e/guided-fixtures.mjs';
+import { hoseIdeas, hoseMeasures, hoseRequest } from '../e2e/guided-fixtures.mjs';
 
 const photo = 'data:image/jpeg;base64,aGVsbG8=';
 const mesh = (count = 1) => { const bytes = Buffer.alloc(84 + count * 50); bytes.writeUInt32LE(count, 80); return bytes.toString('base64'); };
@@ -26,11 +26,12 @@ export function project({ answer, compile, chat = {} }) {
     async paths(prefix) { return { paths: [...files.keys()].filter(path => path.startsWith(prefix)), cursor: null }; },
   };
   const calls = [];
+  const looks = [];
   const compiled = [];
   let count = 0;
   let current = { id: 'chat', updated: 1, selected: -1, versions: [], messages: [], ...chat };
   return {
-    store, calls, compiled, chat: () => current,
+    store, calls, looks, compiled, chat: () => current,
     async step(body, change = {}) {
       const queue = [];
       const enqueue = async (id, phase, attempt, step, wait) => { queue.push({ id, phase, attempt, step, wait }); };
@@ -38,7 +39,7 @@ export function project({ answer, compile, chat = {} }) {
       while (queue.length) {
         await processBuild(queue.shift(), {
           store, enqueue,
-          call: async (_action, request) => { calls.push(request); const payload = answer(request, calls.length); return typeof payload.status === 'number' ? payload : { status: 200, payload }; },
+          call: async (_action, request) => { (request.stage === 'measure' ? looks : calls).push(request); const payload = answer(request, calls.length); return typeof payload.status === 'number' ? payload : { status: 200, payload }; },
           compile: async (design, selected, options) => {
             compiled.push({ design, options });
             const asset = String(compiled.length).padStart(64, 'a');
@@ -53,7 +54,7 @@ export function project({ answer, compile, chat = {} }) {
     },
   };
 }
-const ideas = () => readOptions(hoseIdeas);
+const ideas = request => request?.stage === 'measure' ? { reply: 'A hose hook.', measures: [] } : readOptions(hoseIdeas);
 
 test('three ideas are drawn, weighed and shown, and nothing is built', async () => {
   const hose = project({ answer: ideas });
@@ -76,7 +77,7 @@ test('three ideas are drawn, weighed and shown, and nothing is built', async () 
 
 test('the build that follows a yes knows the first request, the picture and the photos', async () => {
   const design = { ...ideas().options[0].design, name: 'Hose hook' };
-  const hose = project({ answer: request => request.stage === 'options' ? ideas() : request.stage === 'review' ? { review: [], unlisted: [] } : request.stage === 'plan' ? { plan: 'A plate and a hook.', components: ['Plate'], checks: [], requirements: ['A hook'] } : { reply: 'Here it is.', design } });
+  const hose = project({ answer: request => ['measure', 'options'].includes(request.stage) ? ideas(request) : request.stage === 'review' ? { review: [], unlisted: [] } : request.stage === 'plan' ? { plan: 'A plate and a hook.', components: ['Plate'], checks: [], requirements: ['A hook'] } : { reply: 'Here it is.', design } });
   await hose.step({ step: 'options', input: { description: hoseRequest, images: [photo] } });
   const [idea] = hose.chat().messages.at(-1).options;
   const reply = await hose.step({ planning: {}, input: { description: 'Build “Wide hook”.' } }, { brief: { ...hose.chat().brief, approved: { ...idea, change: 'A little wider.' } } });
@@ -179,4 +180,47 @@ test('the ideas turn has its own strict form', () => {
   const schema = turnSchema({ stage: 'options', advanced: true });
   assert.deepEqual(schema.required, ['reply', 'options']);
   assert.ok(JSON.stringify(schema).length < 60_000);
+});
+
+test('the sizes that matter are asked for once, before the ideas, and go along with every later step', async () => {
+  const hose = project({ answer: request => request.stage === 'measure' ? { reply: 'Two sizes first.', measures: readMeasures(hoseMeasures, 1) } : ideas() });
+  const ruled = ['data:image/jpeg;base64,cnVsZWQ='];
+  const asked = await hose.step({ step: 'options', input: { description: hoseRequest, images: [photo], ruled } });
+  assert.equal(asked.text, 'Two sizes first.');
+  assert.equal(asked.measuring, true);
+  assert.equal(hose.calls.length, 0, 'No ideas are drawn before the sizes are known.');
+  assert.deepEqual(hose.looks[0].ruled, ruled);
+  assert.equal([...hose.store.files.keys()].some(path => path.startsWith('printlab/job-photos/')), false);
+  const measures = hose.chat().brief.measures;
+  assert.equal(measures.length, 3);
+  assert.deepEqual(measures[0].from, { x: 20, y: 30 });
+  measures[0].mm = 76.2;
+  measures[1].skipped = true;
+  measures[2].skipped = true;
+  const reply = await hose.step({ step: 'options', input: { description: 'Here are the sizes.' } }, { brief: { ...hose.chat().brief, measures } });
+  assert.equal(reply.options.length, 3);
+  assert.equal(hose.looks.length, 1, 'It never asks twice.');
+  const prompt = JSON.parse(designPrompt(hose.calls[0]));
+  assert.equal(prompt.firstRequest, hoseRequest);
+  assert.deepEqual(prompt.sizes.items.map(item => [item.name, item.mm, item.from, item.mustFit]), [['Stud width', 76.2, 'measured by the user', true], ['Coil size', 260, 'estimated', undefined], ['Hose thickness', 19, 'estimated', undefined]]);
+});
+
+test('what people write after looking at a tape measure is understood', () => {
+  for (const [typed, unit, mm] of [['3 1/2', 'in', 88.9], ['3-1/2"', 'mm', 88.9], ['3½', 'in', 88.9], ['3.5 in', 'mm', 88.9], ['3,5', 'cm', 35], ['89', 'mm', 89], ['1/2', 'in', 12.7], ['2\' 4', 'in', 711.2], ['1 ft', 'in', 304.8], ['19mm', 'in', 19], ['.75', 'in', 19.05], ['5 3/8 inches', 'mm', 136.53]]) assert.equal(readLength(typed, unit), mm, typed);
+  for (const typed of ['', 'about 3', '0', '1/0', '3 1', '-2', '9000 in', 'abc']) assert.equal(readLength(typed), null, typed);
+});
+
+test('a line on the photo is shown only where the AI is sure of it', () => {
+  const [seen, outside, short] = readMeasures([
+    { name: 'A', ask: 'How wide?', photo: 1, sure: true, from: { x: -5, y: 10 }, to: { x: 120, y: 10 }, guessMm: 40 },
+    { name: 'B', ask: 'How tall?', photo: 4, sure: true, from: { x: 1, y: 1 }, to: { x: 9, y: 9 }, guessMm: -1 },
+    { name: 'C', ask: 'How deep?', photo: 1, sure: true, from: { x: 1, y: 1 }, to: { x: 1, y: 1 }, guessMm: 1 },
+  ], 2);
+  assert.deepEqual([seen.from, seen.to], [{ x: 0, y: 10 }, { x: 100, y: 10 }]);
+  assert.equal(outside.photo, 0);
+  assert.equal(outside.from, undefined);
+  assert.equal(outside.guessMm, null);
+  assert.equal(short.from, undefined);
+  assert.deepEqual(sizeLines([{ ...seen, mm: 50.8 }, { ...seen, skipped: true }]), ['A: 2 in (50.8 mm)', 'A: not measured, about 1 9/16 in (40 mm)']);
+  assert.equal(knownSizes([outside]).length, 0);
 });

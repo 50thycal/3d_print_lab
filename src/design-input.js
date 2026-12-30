@@ -1,10 +1,10 @@
 import { readMarks } from './marks.js';
 import { readRequirements, maxPhotoPayload, maxReferencePhotos, referencePhotos, readChatHistory, readDimensionChecks, readModelId, referenceGridMm, validateDesign } from './spec.js';
 import { readGuide } from './import-spec.js';
-import { readApproved } from './guided.js';
+import { knownSizes, readApproved, readMeasures } from './guided.js';
 
 export function readDesignInput(body) {
-  const { description = '', measurement = '', image = null, previous = null, conversation = [], model = null, photoGrid = false, photoGridMm = null, repair = null, stage = null, prototype = false, advanced = false, plan = null, effort = null, render = null, built = null, requirements = [], escalate = false, marks = [], guide = null, goal = null, approved = null, approvedSketch = null, approvedPicture = null, earlierIdeas = null, sketchFaults = null } = body ?? {};
+  const { description = '', measurement = '', image = null, previous = null, conversation = [], model = null, photoGrid = false, photoGridMm = null, repair = null, stage = null, prototype = false, advanced = false, plan = null, effort = null, render = null, built = null, requirements = [], escalate = false, marks = [], guide = null, goal = null, measures = null, ruled: ruledPhotos = null, approved = null, approvedSketch = null, approvedPicture = null, earlierIdeas = null, sketchFaults = null } = body ?? {};
   const { images } = body ?? {};
   const photos = referencePhotos({ images, image });
   if (images === null || !Array.isArray(photos) || photos.length > maxReferencePhotos) {
@@ -25,7 +25,7 @@ export function readDesignInput(body) {
   if (model !== null && !readModelId(model)) {
     throw new Error('Choose a valid model in Settings.');
   }
-  if (stage !== null && !['discuss', 'options', 'plan', 'build', 'review'].includes(stage)) throw new Error('Unknown design stage.');
+  if (stage !== null && !['discuss', 'measure', 'options', 'plan', 'build', 'review'].includes(stage)) throw new Error('Unknown design stage.');
   if (plan !== null && (typeof plan !== 'string' || !plan.trim() || plan.length > 2000)) throw new Error('Invalid CAD plan.');
   if (effort !== null && !['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(effort)) throw new Error('Invalid reasoning effort.');
   const grid = photos.length ? referenceGridMm(photoGrid, photoGridMm) : null;
@@ -39,7 +39,11 @@ export function readDesignInput(body) {
       !/^data:image\/png;base64,[a-z0-9+/]+={0,2}$/i.test(render))) throw new Error('The model picture could not be read.');
   const short = (list, count, max) => Array.isArray(list) ? list.slice(0, count).map(item => Object.fromEntries(Object.entries(item ?? {}).slice(0, 6).map(([key, value]) => [key, String(value).slice(0, max)]))) : null;
   const idea = readApproved(approved);
+  const isPhoto = photo => typeof photo === 'string' && photo.length < 1_000_000 && /^data:image\/jpeg;base64,[a-z0-9+/]+={0,2}$/i.test(photo);
+  const sizes = knownSizes(readMeasures(measures));
   const steps = {
+    ...(sizes.length && { measures: readMeasures(measures), sizes }),
+    ...(stage === 'measure' && Array.isArray(ruledPhotos) && ruledPhotos.length === photos.length && ruledPhotos.every(isPhoto) && { ruled: ruledPhotos }),
     ...(typeof goal === 'string' && goal.trim() && { goal: goal.slice(0, 4000) }),
     ...(idea && { approved: idea }),
     ...(idea && approvedSketch && { approvedSketch: validateDesign(approvedSketch) }),

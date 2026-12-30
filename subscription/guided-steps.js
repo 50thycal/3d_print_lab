@@ -38,15 +38,16 @@ export async function loadPicture(store, asset) {
 
 /** What the next step has to know about the ones before it. */
 export async function guidedInput(store, chat, step) {
+  if (step === 'measure') return {};
+  const { approved, goal, measures } = chat.brief;
   if (step === 'options') {
     const shown = chat.messages.flatMap(message => message.options ?? []).slice(-6);
-    return { ...(shown.length && { earlierIdeas: shown.map(({ title, how }) => ({ title, how })) }) };
+    return { goal, measures, ...(shown.length && { earlierIdeas: shown.map(({ title, how }) => ({ title, how })) }) };
   }
-  const { approved, goal } = chat.brief;
   // A change to a finished part starts from that part. The picture has done its work by then.
-  if (chat.versions[chat.selected]) return {};
-  if (!approved) return { goal };
-  return { goal, approved, approvedSketch: await readVersionDesign(store, approved.ref).catch(() => null) };
+  if (chat.versions[chat.selected]) return { measures };
+  if (!approved) return { goal, measures };
+  return { goal, measures, approved, approvedSketch: await readVersionDesign(store, approved.ref).catch(() => null) };
 }
 
 /** Draw every idea at the same time. One that cannot be drawn does not cost the others. */

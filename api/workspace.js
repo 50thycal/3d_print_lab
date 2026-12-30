@@ -1,6 +1,7 @@
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { compactChat, expandChat, isVersionId, readVersionDesign, saveVersion } from '../subscription/version-store.js';
+import { loadPhotos } from '../subscription/guided-steps.js';
 import { foldersFrom, folderName } from '../src/folders.js';
 import { updateRecord } from '../subscription/private-store.js';
 import { accountMismatch, mismatchAnswer, whoIs } from '../subscription/access.js';
@@ -45,6 +46,15 @@ export async function handleWorkspace(request, response, {
     if (request.method === 'GET') {
       const params = new URL(request.url, 'https://localhost').searchParams;
       if (params.has('folders')) return json(200, { folders: foldersFrom((await store.read('printlab/folders.json'))?.data?.names ?? []) });
+      const photo = params.get('photo');
+      if (photo) {
+        const [image] = /^[\w-]{1,120}$/.test(photo) ? await loadPhotos(store, [photo]) : [];
+        const [, type, data] = /^data:(image\/(?:jpeg|png|webp));base64,(.+)$/.exec(image ?? '') ?? [];
+        if (!data) return json(404, { error: 'This photo is no longer here.' });
+        response.setHeader('Content-Type', type);
+        keep();
+        return await pipeline(Readable.from([Buffer.from(data, 'base64')]), response);
+      }
       const asset = params.get('asset');
       if (asset) {
         if (!/^[a-f0-9]{64}$/.test(asset)) return json(400, { error: 'Invalid model file.' });

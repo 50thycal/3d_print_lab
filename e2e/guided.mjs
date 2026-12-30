@@ -1,8 +1,8 @@
 // A part from the first message to the print file, the way somebody goes through it who has never used CAD.
 import assert from 'node:assert/strict';
-import { readOptions } from '../src/guided.js';
+import { readMeasures, readOptions } from '../src/guided.js';
 import { finishChatTurn } from '../src/spec.js';
-import { hoseHook, hoseIdeas, hoseRequest } from './guided-fixtures.mjs';
+import { hoseHook, hoseIdeas, hoseMeasures, hoseRequest } from './guided-fixtures.mjs';
 import { openLab } from './harness.mjs';
 
 const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAABlBMVEUAAAD///+l2Z/dAAAACklEQVQI12NgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==', 'base64');
@@ -13,6 +13,7 @@ const lab = await openLab({
     if (action === 'status') return { status: 200, payload: { connected: true, models: [] } };
     calls.push(input);
     const answers = {
+      measure: () => ({ reply: 'I need three sizes before I draw anything.', measures: readMeasures(hoseMeasures, input.images.length) }),
       options: () => readOptions(hoseIdeas),
       plan: () => ({ plan: 'A plate with two hooks.', components: ['Back plate', 'Hooks'], checks: [], requirements: ['A plate with two screw holes', 'A wide double hook'] }),
       build: () => finishChatTurn({ reply: 'Your hose hook is ready to print.', design: hoseHook, choices: [], checks: [] }, input),
@@ -32,27 +33,58 @@ try {
   await page.locator('#attachment-dialog [data-close]').click();
   await page.locator('#description').fill(hoseRequest);
   await page.getByRole('button', { name: 'Show me ideas' }).click();
+  // First the sizes that matter, one at a time.
+  await page.getByRole('button', { name: 'Start: 3 sizes to measure' }).click();
+  assert.deepEqual([calls.length, calls[0].stage, calls[0].ruled.length], [1, 'measure', 1]);
+  await page.getByText('How wide is the wood it screws into?').waitFor();
+  await page.waitForFunction(() => document.getElementById('size-photo').width > 300);
+  await lab.picture(page, '2-what-to-measure');
+  await page.locator('#size-value').fill('about three');
+  await page.getByRole('button', { name: 'Next' }).click();
+  await page.getByText('Type a size, such as 3 1/2 or 3.5.').waitFor();
+  await page.locator('#size-value').fill('38');
+  await page.getByRole('button', { name: 'Next' }).click();
+  await page.getByText(/is far from what the photo looks like/).waitFor();
+  await page.locator('#size-value').fill('1 1/2');
+  await page.getByText('= 1 1/2 in (38.1 mm)').waitFor();
+  await page.getByRole('button', { name: 'Next' }).click();
+  await page.getByText('Size 2 of 3').waitFor();
+  // Leaving halfway loses nothing.
+  await page.locator('[data-close="size-dialog"]').click();
+  await page.waitForTimeout(900);
+  await page.reload();
+  await page.getByRole('button', { name: 'Go on measuring (1 of 3 done)' }).click();
+  await page.locator('#size-units button[value=mm]').click();
+  await page.locator('#size-value').fill('270');
+  await page.getByRole('button', { name: 'Next' }).click();
+  await page.getByText('How thick is the hose itself?').waitFor();
+  assert.equal(await page.locator('#size-figure').isVisible(), false);
+  await page.getByRole('button', { name: /I can’t measure this, use about 19 mm/ }).click();
+  await page.getByText('Your sizes').waitFor();
+  await lab.picture(page, '3-the-sizes');
+  await page.locator('#size-done').click();
   await page.locator('#pending-reply').getByText(/Thinking up|Drawing/).waitFor();
   await page.locator('.idea').nth(2).waitFor({ timeout: 90_000 });
   await page.waitForFunction(() => [...document.querySelectorAll('.idea img')].every(image => image.complete && image.naturalWidth > 0));
   assert.equal(await page.locator('.idea').count(), 3);
-  await lab.picture(page, '2-three-ideas');
-  assert.equal(calls.length, 1);
+  await lab.picture(page, '4-three-ideas');
+  assert.deepEqual(calls[1].sizes.map(({ mm, measured }) => [mm, measured]), [[38.1, true], [270, true], [19, false]]);
+  assert.equal(calls.length, 2);
   await page.locator('.idea').first().click();
   await page.locator('#idea-dialog').waitFor();
-  await lab.picture(page, '3-one-idea-up-close');
+  await lab.picture(page, '5-one-idea-up-close');
   await page.locator('#idea-dialog [data-close]').click();
-  assert.equal(calls.length, 1, 'Looking at an idea builds nothing.');
+  assert.equal(calls.length, 2, 'Looking at an idea builds nothing.');
   await page.reload();
   await page.locator('.idea').first().click();
   await page.locator('#idea-change').fill('Make it a little wider.');
   await page.getByRole('button', { name: 'Yes, build this one' }).click();
   await page.getByText('Your hose hook is ready to print.').waitFor({ timeout: 90_000 });
-  assert.deepEqual(calls.slice(1).map(call => call.stage), ['plan', 'build', 'review']);
-  assert.equal(calls[1].approved.change, 'Make it a little wider.');
+  assert.deepEqual(calls.slice(2).map(call => call.stage), ['plan', 'build', 'review']);
+  assert.equal(calls[2].approved.change, 'Make it a little wider.');
   assert.ok(calls.every(call => call.images.length === 1), 'The photo stays with the project.');
   assert.equal(await page.locator('.ideas-none').isVisible(), false);
-  await lab.picture(page, '4-the-finished-part');
+  await lab.picture(page, '6-the-finished-part');
   assert.deepEqual(lab.errors, []);
-  console.log('PASS: three ideas, a yes, and the part that was chosen.');
+  console.log('PASS: the sizes, three ideas, a yes, and the part that was chosen.');
 } finally { await lab.close(); }

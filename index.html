@@ -240,6 +240,28 @@
     </form>
   </dialog>
 
+  <dialog id="size-dialog" class="workspace-dialog size-dialog" aria-labelledby="size-title">
+    <div class="dialog-heading"><h2 id="size-title"></h2><button type="button" class="button outline compact" data-close="size-dialog">Close</button></div>
+    <form id="size-question" novalidate>
+      <figure id="size-figure"><canvas id="size-photo" role="img"></canvas><button type="button" class="button outline compact" id="size-whole"></button></figure>
+      <label for="size-value" id="size-ask"></label>
+      <p id="size-how"></p>
+      <div class="size-entry">
+        <input id="size-value" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="next" maxlength="24" aria-describedby="size-how size-hint">
+        <div class="size-units" id="size-units" role="group" aria-label="Unit"><button type="button" value="in">in</button><button type="button" value="mm">mm</button></div>
+      </div>
+      <p id="size-hint" class="size-hint" role="status"></p>
+      <button class="button primary" type="submit">Next</button>
+      <button type="button" class="link-button" id="size-skip"></button>
+    </form>
+    <div id="size-summary">
+      <ul id="size-list" class="size-list"></ul>
+      <p class="field-note" id="size-guess-note">Sizes with “about” are guesses. Tap one to measure it.</p>
+      <button type="button" class="button primary" id="size-done">Show me ideas</button>
+    </div>
+    <button type="button" class="link-button" id="size-back">Back</button>
+  </dialog>
+
   <dialog id="idea-dialog" class="workspace-dialog idea-dialog" aria-labelledby="idea-title">
     <div class="dialog-heading"><h2 id="idea-title"></h2><button type="button" class="button outline compact" data-close="idea-dialog">Back</button></div>
     <img id="idea-picture" alt="">
