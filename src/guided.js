@@ -281,7 +281,7 @@ THE TEST
 export const fitReviewNote = 'This model is not the full part. It is a small fit test: the same joint in a few numbered variants, printed before the full part. Check it against requirements only. That the rest of the approved idea is missing is intended. Leave unlisted empty.';
 
 /** What the AI gets to read about the steps before this one. */
-export function guidedPrompt({ goal, sizes, approved, approvedSketch, earlierIdeas, sketchFaults, fitting, fitResult }) {
+export function guidedPrompt({ goal, sizes, approved, approvedSketch, earlierIdeas, sketchFaults, drawnIdeas, fitting, fitResult }) {
   return {
     ...(goal && { firstRequest: goal }),
     ...(sizes?.length && { sizes: { guidance: 'Sizes of the things around the part, in millimeters. Use a measured one exactly and work out the room to fit from it. An estimated one could not be measured: use it, say so in the assumptions, and design so that a small error does no harm.', items: sizes.map(({ name, mm, measured, fit }) => ({ name, mm, from: measured ? 'measured by the user' : 'estimated', ...(fit && { mustFit: true }) })) } }),
@@ -289,7 +289,9 @@ export function guidedPrompt({ goal, sizes, approved, approvedSketch, earlierIde
     ...(fitting && { ...(fitting.variants && { fitTest: { check: fitting.check, variants: fitting.variants.map(({ number, name, room: roomMm }) => ({ number, name, roomMm })) } }) }),
     ...(fitResult && { fitResult: { guidance: 'The user printed a small test of the joint and said what fits. Use this room on each side of that joint in the full part, with the same shape and the same printing direction as in the test. Room below zero is a squeeze.', roomMm: fitResult.room, testedAs: fitResult.name, ...(fitResult.note && { whatTheySaid: fitResult.note }) } }),
     ...(earlierIdeas?.length && { earlierIdeas }),
-    ...(sketchFaults?.length && { problemsWithYourLastSketches: { guidance: 'These sketches could not be drawn. Return all options again, with these ones built from simpler, overlapping shapes.', sketches: sketchFaults } }),
+    ...(sketchFaults?.length && { problemsWithYourLastSketches: { guidance: drawnIdeas?.length
+      ? 'These sketches could not be drawn. Return only these again, each built from fewer, simpler, overlapping shapes. The ideas in alreadyDrawn are fine and stay: do not return them. In reply, still say which one of all of them you would pick.'
+      : 'These sketches could not be drawn. Return all options again, with these ones built from simpler, overlapping shapes.', sketches: sketchFaults, ...(drawnIdeas?.length && { alreadyDrawn: drawnIdeas }) } }),
   };
 }
 
