@@ -448,7 +448,8 @@ function refreshControls() {
   for (const button of document.querySelectorAll('#chat-messages .chat-version-link, #quick-replies button')) button.disabled = busy;
   $('undo').disabled = busy || (chat?.versions[chat.selected]?.parent ?? -1) < 0;
   for (const id of ['turn-over', 'reset-view']) $(id).disabled = !model || !viewer;
-  const mayExport = !busy && model && !model.design.concept && (!model.design.needsReview || $('confirm-dimensions').checked);
+  const unconfirmed = model?.design.needsReview && !stepByStep() && !$('confirm-dimensions').checked;
+  const mayExport = !busy && model && !model.design.concept && !unconfirmed;
   const crowded = Boolean(model) && model.printing !== 'same' && noRoomForTower(model);
   $('export-3mf').disabled = !mayExport || crowded || Boolean(model?.previewUnavailable && !model?.asset);
   for (const field of document.querySelectorAll('#color-list input')) field.disabled = busy || pending;
@@ -460,7 +461,7 @@ function refreshControls() {
   for (const control of document.querySelectorAll('[data-assembly-edit]')) control.disabled = busy || pending;
   $('export-step').hidden = !model?.step && !model?.asset || model.exact === false;
   const exportNote = model?.design.concept ? 'Concept preview. Build with Prototype mode off to enable model downloads.'
-    : model?.design.needsReview && !$('confirm-dimensions').checked ? 'Confirm the dimensions below to enable downloads.'
+    : unconfirmed ? 'Confirm the dimensions below to enable downloads.'
       : model && model.printing !== 'same' && piecesOf(model).some(tooBig) ? `${piecesOf(model).length > 1 ? 'A part' : 'This model'} is bigger than the ${printer.bed} mm bed. Ask me to split it into parts that fit.` : crowded ? crowdedNote : '';
   status($('model-export-note'), exportNote);
   marking?.draw();
@@ -775,6 +776,8 @@ const tooBig = ({ dimensions: [width, depth, height] }) => Math.max(width, depth
 const noRoomForTower = ({ parts, regions = [] }) => Boolean(parts?.every(part => part.bed)) && placeTowers(parts.map((part, index) => ({
   plate: part.plate, bed: part.bed, size: part.dimensions, colors: regions.filter(region => region.part === index + 1).map(region => region.color),
 }))).some(plate => plate.crowded);
+/** Whoever chose an idea from pictures and measured already gets plain words here, and nothing to confirm. */
+const stepByStep = () => Boolean(chat?.brief?.approved);
 const millimeters = sizes => sizes.map(n => Number(n.toFixed(2))).join(' × ') + ' mm';
 const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
 
@@ -875,15 +878,23 @@ function showModel(preserveView = false) {
   $('preview-name').textContent = mode === 'sample' ? design.name + ' · Sample' : design.name;
   $('preview-name').hidden = $('preview-name').textContent === $('preview-project').textContent;
   const several = model.parts?.length > 1;
-  $('model-dimensions').textContent = several ? plural(model.parts.length, 'part') + ' to print' : millimeters(dimensions);
-  $('model-check').textContent = (several ? `On ${plural(Math.max(...model.parts.map(part => part.plate ?? 0)) + 1, 'plate')}` : (model.solidCount ?? 1) > 1 ? model.solidCount + ' separate solids' : 'One connected solid') + (model.previewUnavailable ? ' · Preview unavailable' : ' · ' + triangles.toLocaleString() + (model.reducedPreview ? ' triangles shown, all of them in the download' : ' triangles'));
+  const simple = stepByStep();
+  const pieces = model.solidCount ?? 1;
+  const plates = several && Math.max(...model.parts.map(part => part.plate ?? 0)) + 1;
+  $('model-dimensions').textContent = several ? plural(model.parts.length, 'part') + ' to print' : simple ? dimensions.map(value => inches(value).slice(0, -3)).join(' × ') + ' in' : millimeters(dimensions);
+  $('model-check').textContent = [
+    several ? `On ${plural(plates, 'plate')}` : pieces > 1 ? pieces + ' separate solids' : simple ? 'One piece' : 'One connected solid',
+    simple && !several && millimeters(dimensions.map(Math.round)),
+    model.previewUnavailable ? 'Preview unavailable' : !simple && triangles.toLocaleString() + (model.reducedPreview ? ' triangles shown, all of them in the download' : ' triangles'),
+  ].filter(Boolean).join(' · ');
   $('model-summary').textContent = design.summary;
+  $('model-summary').hidden = simple;
   $('model-check').title = design.summary;
   $('dimension-report-note').textContent = design.engine === 'cadquery'
     ? 'CadQuery checks overall dimensions. Verify mating features separately.'
     : 'Socket dimensions are opening width × height × depth. Check fit on the physical part.';
   const report = chat?.versions[chat.selected]?.dimensionReport ?? [];
-  $('dimension-report').hidden = !report.length;
+  $('dimension-report').hidden = !report.length || simple && report.every(row => !row.issue);
   $('dimension-report-heading').textContent = checksHeading(report);
   $('dimension-report-rows').replaceChildren(...report.map(({ label, target, actual, issue }) => {
     const row = document.createElement('tr');
@@ -895,9 +906,9 @@ function showModel(preserveView = false) {
     }
     return row;
   }));
-  $('review').hidden = !design.needsReview && !design.concept;
-  $('review-title').textContent = design.concept ? 'Concept preview' : 'Check the measurements';
-  $('confirm-dimensions').closest('label').hidden = Boolean(design.concept);
+  $('review').hidden = !design.needsReview && !design.concept || simple && !design.assumptions.length;
+  $('review-title').textContent = design.concept ? 'Concept preview' : simple ? 'What I guessed' : 'Check the measurements';
+  $('confirm-dimensions').closest('label').hidden = simple || Boolean(design.concept);
   $('confirm-dimensions').checked = false;
   $('assumptions').replaceChildren(...design.assumptions.map(text => {
     const listItem = document.createElement('li');

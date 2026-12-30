@@ -102,6 +102,13 @@ test('the build that follows a yes knows the first request, the picture and the 
   assert.equal(hose.calls.at(-1).approvedPicture, undefined);
 });
 
+test('a part that was chosen from pictures is described in plain words, and nothing is left to set for printing', () => {
+  const idea = { title: 'Wide hook', how: 'It hangs.', better: '', cost: '', ref: 'a'.repeat(64), asset: 'b'.repeat(64) };
+  for (const input of [{ approved: idea }, { sizes: [{ name: 'Shelf', mm: 16 }] }, { fitResult: { room: 0.2 } }]) assert.match(turnInstructions({ advanced: true, stage: 'build', ...input }), /WORDS FOR THE USER/);
+  assert.doesNotMatch(turnInstructions({ advanced: true, stage: 'build' }), /WORDS FOR THE USER/);
+  assert.match(turnInstructions({ stage: 'plan', approved: idea }), /no requirements unless the user asked/);
+});
+
 test('ideas that were turned down are mentioned the next time', async () => {
   const hose = project({ answer: ideas });
   await hose.step({ step: 'options', input: { description: hoseRequest } });

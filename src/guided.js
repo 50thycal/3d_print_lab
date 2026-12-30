@@ -224,7 +224,14 @@ export function readApproved(value) {
   return { ...kept, ...(block(value.change, 600) && { change: block(value.change, 600) }) };
 }
 
-export const approvedNote = 'approvedIdea is what the user chose from pictures. The last image shows it. Build that idea, not another one: the same way of working, the same pieces and about the same proportions. sketch is the rough drawing behind the picture, in the position it is used in and at true size. It is not a finished design. Everything in the color “Around it” only shows where it goes and must never be built. Work out the real part properly: exact sizes, room to fit, walls strong enough for the job, comfortable edges, and lying the way it prints best. If approvedIdea has a change, make that change to the idea.';
+export const approvedNote = 'approvedIdea is what the user chose from pictures. The last image shows it. Build that idea, not another one: the same way of working, the same pieces and about the same proportions. sketch is the rough drawing behind the picture, in the position it is used in and at true size. It is not a finished design. Everything in the color “Around it” only shows where it goes and must never be built. Work out the real part properly: exact sizes, room to fit, walls strong enough for the job, comfortable edges, and lying the way it prints best. When there is a choice, lay it so that the load bends along the layers and does not pull them apart. The part is printed in PLA with the settings in the print file, so design for PLA. Plastic, supports and print settings are no requirements unless the user asked for them. If approvedIdea has a change, make that change to the idea.';
+
+/** How the finished part is described to somebody who has never used CAD. */
+export const plainWords = `WORDS FOR THE USER
+- They have never used CAD, and they print the file as it comes. reply is at most two short everyday sentences: what they have now, and the one thing worth knowing or trying once it is printed. No words like clearance, orientation, envelope, nominal, overhang, spherical, tolerance or reference object. Give sizes in inches, with mm behind them.
+- The print file already has the plastic (PLA), the position on the plate and supports where they are needed. Never tell them to choose or set any of these. Only when PLA would really fail there, such as in a hot car or beside an oven, say in one sentence that PETG is the better plastic.
+- assumptions holds at most three guesses that they could check at the spot, each one plain sentence. Leave out what they measured, what the test print showed and everything that is certain. An empty list is best.
+- Every operation label is one to three everyday words.`;
 
 // --- A small test print of the joint --------------------------------------------------------
 
