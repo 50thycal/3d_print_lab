@@ -282,7 +282,7 @@ function renderConversation({ latest = false } = {}) {
     if (turn.role === 'assistant' && turn.options?.length) item.append(ideas.cards(turn.options));
     if (turn.role === 'assistant' && turn.check) item.append(checkDetails(turn.check));
     if (turn.role === 'assistant' && Array.isArray(turn.about) && turn.about.length) item.append(fileDetails(turn.about));
-    const receiptText = turn.role === 'assistant' && photoReceiptText(turn.photoReceipt, turn.photoCount);
+    const receiptText = turn.role === 'assistant' && !turn.options && photoReceiptText(turn.photoReceipt, turn.photoCount);
     if (receiptText) {
       const receipt = document.createElement('small');
       receipt.className = 'chat-model';

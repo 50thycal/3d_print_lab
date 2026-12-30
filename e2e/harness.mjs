@@ -35,19 +35,19 @@ export function memoryStore() {
 }
 
 /** The same steps as subscription/cad.js, with the Python on this computer instead of the one in the cloud. */
-export async function localCompile(store, design, selected, { tolerant = false } = {}) {
+export async function localCompile(store, design, selected, { tolerant = false, view } = {}) {
   const folder = await mkdtemp(join(tmpdir(), 'printlab-cad-'));
   try {
     const [input, output] = [join(folder, 'design.json'), join(folder, 'result.json')];
     await writeFile(input, JSON.stringify(design));
-    await run(python, ['subscription/build-cad.py', input, output, selected == null ? '' : String(selected), ...(tolerant ? ['tolerant'] : [])], { timeout: 180_000, env: { ...process.env, PRINTLAB_CAD_FONT: resolve('subscription/fonts/DejaVuSans-Bold-Latin.ttf') } });
+    await run(python, ['subscription/build-cad.py', input, output, selected == null ? '' : String(selected), ...(view ? ['sketch:' + view.join()] : tolerant ? ['tolerant'] : [])], { timeout: 180_000, env: { ...process.env, PRINTLAB_CAD_FONT: resolve('subscription/fonts/DejaVuSans-Bold-Latin.ttf') } });
     const result = JSON.parse(await readFile(output, 'utf8'));
     if (result.status !== 200 || selected != null) return result;
     const asset = [...crypto.getRandomValues(new Uint8Array(32))].map(byte => byte.toString(16).padStart(2, '0')).join('');
     for (const extension of ['step', 'stl', ...(design.parts ? ['mesh'] : [])]) await store.writeAsset(`printlab/assets/${asset}.${extension}`, await readFile(join(folder, 'result.' + extension)));
     result.payload.asset = asset;
     await store.writeAsset(`printlab/assets/${asset}.preview.json`, Buffer.from(JSON.stringify(result.payload)));
-    if (tolerant) {
+    if (tolerant || view) {
       const picture = await readFile(join(folder, 'result.png'));
       result.payload.render = 'data:image/png;base64,' + picture.toString('base64');
       result.payload.pictured = true;

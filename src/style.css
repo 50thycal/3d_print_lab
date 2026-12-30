@@ -503,7 +503,8 @@ body {
 }
 #design-form .status { margin: 0; max-height: 3.5em; overflow: auto; }
 .composer-actions { justify-content: flex-start; align-items: center; gap: 3px; margin: 0; }
-.composer-actions #generate { margin-inline-start: 4px; }
+.composer-actions #generate { margin-inline-start: auto; }
+.concept-toggle:not([hidden]) + #generate { margin-inline-start: 4px; }
 .concept-toggle {
   display: inline-flex; align-items: center; gap: 5px; min-height: 44px; margin-inline-start: auto;
   font-size: 12px; font-weight: 700; white-space: nowrap; cursor: pointer;
@@ -563,9 +564,9 @@ body {
 /* What was checked, one tap below the reply. */
 .check-details { margin-top: 10px; border-top: 1px solid var(--line); }
 .check-details > summary { display: flex; align-items: center; min-height: 44px; color: var(--focus); font-size: 14px; font-weight: 650; cursor: pointer; list-style: none; }
-.check-details > summary::-webkit-details-marker { display: none; }
-.check-details > summary::after { content: '›'; margin-left: 6px; font-size: 18px; line-height: 1; transition: transform .15s; }
-.check-details[open] > summary::after { transform: rotate(90deg); }
+:is(.check-details, .model-settings, .api-settings, .idea-guesses) > summary::-webkit-details-marker { display: none; }
+:is(.check-details, .model-settings, .api-settings, .idea-guesses) > summary::after { content: '›'; margin-left: 6px; font-size: 18px; line-height: 1; transition: transform .15s; }
+:is(.check-details, .model-settings, .api-settings, .idea-guesses)[open] > summary::after { transform: rotate(90deg); }
 .check-details.has-missing > summary { color: #8f3d17; }
 .check-details ul { display: grid; gap: 8px; margin: 0 0 10px; padding: 0; list-style: none; }
 .check-details li { display: grid; grid-template-columns: 20px 1fr; font-size: 14px; line-height: 1.4; }
