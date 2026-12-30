@@ -11,7 +11,7 @@ import { updateRecord } from './private-store.js';
 import { firstTryIssue, isImported } from '../src/import-spec.js';
 import { loadGuide } from './imported.js';
 import { fitRequirements, nextFitTest, readBrief, readFitTest, readMeasures } from '../src/guided.js';
-import { drawIdeas, forgetPhotos, guidedInput, keepPhotos, loadPhotos, loadPicture, printCost } from './guided-steps.js';
+import { drawIdeas, forgetPhotos, guidedInput, keepPhotos, loadPhotos, loadPicture, printCost, withoutMissing } from './guided-steps.js';
 
 export const isId = value => typeof value === 'string' && /^[\w-]{1,80}$/.test(value);
 export const chatPath = id => 'printlab/chats/' + id + '.json';
@@ -424,26 +424,36 @@ export async function processBuild({ id, phase, attempt = 0, step = 0, wait = 0 
   }
 
   if (phase === 'options') {
+    const kept = job.kept ?? [];
+    const showKept = usage => finish({ usage, reply: { reply: withoutMissing(job.said, job.missing), choices: [] }, shown: { options: kept } });
     const result = await generate(job.input);
     if (!result) return keepWaiting();
     if (result.status !== 200) {
+      if (kept.length) return showKept(usageAfter(result));
       if (job.retried || !['model_timeout', 'invalid_design_output', 'model_failed'].includes(result.payload?.code)) return fail([message(asError(result))]);
       return next('options', { retried: true, usage: usageAfter(result) });
     }
-    const { reply, options, faults } = result.payload;
+    const { reply, faults } = result.payload;
+    const options = result.payload.options.filter(({ title }) => !kept.some(idea => idea.title === title)).slice(0, 3 - kept.length);
     const usage = usageAfter(result);
+    if (!options.length && kept.length) return showKept(usage);
     if (!options.length && !faults.length) return finish({ reply: { reply, choices: [] } });
-    // Two good ideas are worth showing. Fewer, and the others are asked for once more.
-    if (options.length < 2 && faults.length && !job.retried) return next('options', { retried: true, usage, input: { ...job.input, sketchFaults: faults } });
-    return next('sketch', { said: reply, sketches: options, usage, model: readModelId(result.payload.model) ?? model });
+    if (!options.length && !job.retried) return next('options', { retried: true, usage, input: { ...job.input, sketchFaults: faults } });
+    return next('sketch', { said: reply, sketches: options, unread: faults, usage, model: readModelId(result.payload.model) ?? model });
   }
 
   if (phase === 'sketch') {
-    const { options, faults } = await drawIdeas(store, job.sketches, compile);
-    console.info(JSON.stringify({ event: 'printlab.background.sketches', id, drawn: options.length, faults: faults.map(fault => fault.issue.slice(0, 160)) }));
-    if (options.length < Math.min(2, job.sketches.length) && !job.retried) return next('options', { retried: true, sketches: null, input: { ...job.input, sketchFaults: faults } });
+    const { options: drawn, faults: undrawn } = await drawIdeas(store, job.sketches, compile);
+    const faults = [...(job.unread ?? []), ...undrawn];
+    const options = [...(job.kept ?? []), ...drawn];
+    console.info(JSON.stringify({ event: 'printlab.background.sketches', id, drawn: drawn.length, kept: job.kept?.length ?? 0, faults: faults.map(fault => fault.issue.slice(0, 160)) }));
+    // The good ones are kept, and only the missing ones are asked for once more.
+    if (faults.length && !job.retried) return next('options', {
+      retried: true, sketches: null, unread: null, kept: options, missing: faults.map(fault => fault.title),
+      input: { ...job.input, sketchFaults: faults, ...(options.length && { drawnIdeas: options.map(({ title, how }) => ({ title, how })) }) },
+    });
     if (!options.length) return fail(['The ideas could not be drawn this time. Try again, or describe the part in a different way.']);
-    return finish({ reply: { reply: job.said, choices: [] }, shown: { options } });
+    return finish({ reply: { reply: withoutMissing(job.said, faults.map(fault => fault.title)), choices: [] }, shown: { options } });
   }
 
   if (phase === 'plan') {

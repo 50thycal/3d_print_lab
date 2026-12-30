@@ -110,15 +110,28 @@ test('ideas that were turned down are mentioned the next time', async () => {
   assert.equal(hose.chat().brief.goal, hoseRequest);
 });
 
-test('a sketch that cannot be drawn costs one more try, and then the good ones are shown', async () => {
+test('an idea that cannot be drawn is asked for once more, and the good ones stay', async () => {
   const bad = { status: 422, payload: { error: 'The shape would not form.', code: 'invalid_geometry' } };
-  const one = project({ answer: ideas, compile: (_design, _options, count) => count === 2 ? bad : undefined });
-  assert.equal((await one.step({ step: 'options', input: { description: hoseRequest } })).options.length, 2);
-  assert.equal(one.calls.length, 1);
-  const two = project({ answer: ideas, compile: (_design, _options, count) => [1, 2].includes(count) ? bad : undefined });
-  assert.equal((await two.step({ step: 'options', input: { description: hoseRequest } })).options.length, 3);
-  assert.equal(two.calls.length, 2);
-  assert.equal(two.calls[1].sketchFaults.length, 2);
+  const favorite = request => request.drawnIdeas ? readOptions({ reply: 'I would still pick Wide hook.', options: hoseIdeas.options.slice(0, 1) }) : { ...ideas(request), reply: 'I would pick Wide hook.' };
+  const one = project({ answer: favorite, compile: (_design, _options, count) => count === 1 ? bad : undefined });
+  const mended = await one.step({ step: 'options', input: { description: hoseRequest } });
+  assert.deepEqual(mended.options.map(idea => idea.title).sort(), ['Round saddle', 'Shelf clamp', 'Wide hook']);
+  assert.equal(mended.text, 'I would still pick Wide hook.');
+  assert.equal(one.compiled.length, 4);
+  assert.deepEqual(one.calls[1].drawnIdeas.map(idea => idea.title), ['Round saddle', 'Shelf clamp']);
+  assert.deepEqual(one.calls[1].sketchFaults.map(fault => fault.title), ['Wide hook']);
+  const asked = JSON.parse(designPrompt(one.calls[1])).problemsWithYourLastSketches;
+  assert.match(asked.guidance, /only these again/);
+  assert.equal(asked.alreadyDrawn.length, 2);
+  // It fails again, or the second question does: the two good ones are shown, and nothing is said about the third.
+  for (const again of [favorite, request => request.drawnIdeas ? { status: 504, payload: { error: 'Too long.', code: 'model_timeout' } } : favorite(request)]) {
+    const two = project({ answer: again, compile: (_design, _options, count) => [1, 4].includes(count) ? bad : undefined });
+    const reply = await two.step({ step: 'options', input: { description: hoseRequest } });
+    assert.deepEqual(reply.options.map(idea => idea.title), ['Round saddle', 'Shelf clamp']);
+    assert.doesNotMatch(reply.text, /Wide hook/);
+    assert.equal(reply.issues, undefined);
+    assert.equal(two.calls.length, 2);
+  }
   const all = project({ answer: ideas, compile: () => bad });
   const reply = await all.step({ step: 'options', input: { description: hoseRequest } });
   assert.equal(all.calls.length, 2);

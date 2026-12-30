@@ -100,10 +100,16 @@ export async function compileCad(design, selected, { account, tolerant = false, 
     const whole = selected == null;
     const progress = posix.join(root, 'progress', asset + (tolerant ? '-tolerant' : ''));
     if (whole) await sandbox.runCommand('bash', ['-c', 'mkdir -p "$1" && find "$1" -type f -mtime +0 -delete', 'printlab', posix.dirname(progress)]);
-    const run = await sandbox.runCommand({
+    const compile = () => sandbox.runCommand({
       cmd: 'flock', args: ['-w', '30', whole ? progress + '.lock' : input, 'timeout', whole ? '215' : '145', 'python', script, input, output, selected === null || selected === undefined ? '' : String(selected), ...(mode ? [mode] : [])],
       env: { PYTHONPATH: posix.join(root, 'packages'), PRINTLAB_SHAPES: task, ...(font && { PRINTLAB_CAD_FONT: fontPath }), ...(whole && { PRINTLAB_PROGRESS: progress }), ...(lastPass && { PRINTLAB_LAST_PASS: '1' }) },
     });
+    let run = await compile();
+    // A shape that brings the program down leaves its number behind. The next run draws the rest without it.
+    if (whole && tolerant && ![0, 124].includes(run.exitCode)) {
+      console.warn(JSON.stringify({ event: 'printlab.cad.crashed', exit: run.exitCode, why: String(await run.stderr?.().catch(() => '') ?? '').trim().split('\n').at(-1).slice(0, 200) }));
+      run = await compile();
+    }
     if (run.exitCode === 124) {
       // The next pass knows what this one was stopped on and leaves it out.
       if (whole && !lastPass) return { status: 202, payload: { code: 'unfinished' } };

@@ -83,3 +83,7 @@ export async function drawIdeas(store, sketches, compile) {
   }));
   return { options: drawn.filter(Boolean), faults };
 }
+
+/** What was said about the ideas, unless it speaks of one that has no picture. */
+export const withoutMissing = (said, missing = []) => missing.some(title => said.toLowerCase().includes(title.toLowerCase()))
+  ? 'Tap a picture to see how it works, what it does better and what you give up.' : said;
