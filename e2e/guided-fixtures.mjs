@@ -58,3 +58,16 @@ export const hoseHook = {
     ...[-42, 42].map(y => ({ ...op('cylinder', y < 0 ? 'Lower screw hole' : 'Upper screw hole', at(0, y, -1), { radius: 2.6, height: 10 }, { action: 'cut' }), color: 0 })),
   ],
 };
+/** A clip that slides over the stud, in three widths. */
+export const hoseFitTest = { check: 'Push each one onto the edge of the stud. Which one stays on without wobbling?', variants: [{ number: 1, name: 'Tight', roomMm: 0.1 }, { number: 2, name: 'Middle', roomMm: 0.25 }, { number: 3, name: 'Loose', roomMm: 0.4 }] };
+export const hoseFitDesign = {
+  engine: 'cadquery', layout: 'single', name: 'Hose hook fit test', summary: 'The clip of the hook in three widths.', needsReview: false, assumptions: [], colors: [], parts: hoseFitTest.variants.map(({ number, name }) => ({ name: `${number} ${name}`, color: 0 })),
+  operations: hoseFitTest.variants.flatMap(({ number, roomMm }, index) => {
+    const y = (index - 1) * 34;
+    return [
+      { ...op('box', `Clip ${number}`, at(0, y, 7), { size: at(50, 24, 14) }), part: number, color: 0 },
+      { ...op('box', `Opening ${number}`, at(0, y - 6, 7), { size: at(38.1 + 2 * roomMm, 24, 16) }, { action: 'cut' }), part: number, color: 0 },
+      { ...op('text', `Number ${number}`, at(0, y + 9, 13.7), { text: String(number), fontSize: 5.6, depth: 0.9, follow: false }), part: number, color: 0 },
+    ];
+  }),
+};

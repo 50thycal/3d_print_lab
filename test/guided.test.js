@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { processBuild, readWorkspaceChat, removePhotos, startBuild } from '../subscription/workspace.js';
 import { loadPhotos } from '../subscription/guided-steps.js';
-import { aroundColor, bothUnits, knownSizes, readLength, readMeasures, sizeLines, describeTime, estimatePrint, inches, measureSketch, readOptions } from '../src/guided.js';
+import { aroundColor, bothUnits, knownSizes, nextFitTest, readFitTest, readLength, readMeasures, sizeLines, describeTime, estimatePrint, inches, measureSketch, readOptions } from '../src/guided.js';
 import { designPrompt, turnInstructions, turnSchema } from '../src/spec.js';
 import { hoseIdeas, hoseMeasures, hoseRequest } from '../e2e/guided-fixtures.mjs';
 
@@ -223,4 +223,88 @@ test('a line on the photo is shown only where the AI is sure of it', () => {
   assert.equal(short.from, undefined);
   assert.deepEqual(sizeLines([{ ...seen, mm: 50.8 }, { ...seen, skipped: true }]), ['A: 2 in (50.8 mm)', 'A: not measured, about 1 9/16 in (40 mm)']);
   assert.equal(knownSizes([outside]).length, 0);
+});
+
+const joint = { engine: 'cadquery', ...ideas().options[0].design, name: 'Hose hook fit test' };
+const fitTest = { check: 'Push each one onto the stud.', variants: [{ number: 1, name: 'Tight', roomMm: 0.1 }, { number: 2, name: 'Middle', roomMm: 0.25 }, { number: 3, name: 'Loose', roomMm: 0.4 }] };
+/** An approved project whose AI makes a fit test when asked, and a full part otherwise. */
+async function approvedProject(test = fitTest) {
+  const full = { ...joint, name: 'Hose hook' };
+  const hose = project({ answer: request => ({
+    measure: ideas, options: ideas,
+    plan: () => ({ plan: 'A plate and a hook.', components: ['Plate'], checks: [], requirements: ['A hook'] }),
+    build: () => request.fitting && !test ? { reply: 'Nothing has to fit closely here.', design: null, fitTest: null }
+      : { reply: request.fitting ? 'Print this small test first.' : 'Here is the hook.', design: request.fitting ? { ...joint, summary: 'Test ' + hose.calls.length } : full, ...(request.fitting && !request.previous && { fitTest: test }) },
+    review: () => ({ review: [], unlisted: [] }),
+  }[request.stage](request)) });
+  await hose.step({ step: 'options', input: { description: hoseRequest } });
+  const idea = hose.chat().messages.at(-1).options[0];
+  hose.approve = () => hose.step({ step: 'fit', input: { description: 'Yes' }, planning: { model: null, effort: null } }, { brief: { ...hose.chat().brief, approved: idea } });
+  return hose;
+}
+
+test('after a yes comes a small test of the joint, and the full part gets the room that fits', async () => {
+  const hose = await approvedProject();
+  const shown = await hose.approve();
+  assert.equal(shown.text, 'Print this small test first.');
+  assert.deepEqual(shown.fit.variants.map(item => item.room), [0.1, 0.25, 0.4]);
+  assert.ok(shown.print.minutes > 0);
+  assert.equal(hose.chat().versions[0].test, true);
+  const [build, review] = hose.calls.slice(1);
+  assert.deepEqual([build.stage, review.stage], ['build', 'review'], 'A test needs no plan.');
+  assert.match(turnInstructions(build), /small fit test first/);
+  assert.ok(turnSchema(build).properties.fitTest);
+  assert.match(turnInstructions(review), /not the full part/);
+  assert.equal(review.requirements.length, 3);
+
+  const part = await hose.step({ step: 'fitted', fit: { pick: 2, note: 'Holds well.' }, input: { description: 'Number 2 fits.' }, planning: { model: null, effort: null } });
+  assert.equal(part.text, 'Here is the hook.');
+  assert.equal(part.fit, undefined);
+  const [plan, make] = hose.calls.slice(3);
+  assert.deepEqual([plan.stage, make.stage], ['plan', 'build']);
+  assert.equal(make.previous, null, 'The full part is not a change to the test.');
+  assert.equal(turnSchema(make).properties.fitTest, undefined);
+  const { fitResult } = JSON.parse(designPrompt(make));
+  assert.deepEqual([fitResult.roomMm, fitResult.testedAs, fitResult.whatTheySaid], [0.25, 'Middle', 'Holds well.']);
+  assert.deepEqual(hose.chat().versions.map(version => [version.test, version.parent]), [[true, -1], [undefined, -1]]);
+
+  // A later change starts from the full part and still knows the room that fits.
+  await hose.step({ input: { description: 'Make the hook wider.' } });
+  const change = hose.calls.findLast(call => call.stage === 'build');
+  assert.equal(change.previous.name, 'Hose hook');
+  assert.equal(change.fitResult.room, 0.25);
+  assert.equal(change.fitting, undefined);
+});
+
+test('a test where nothing fits is followed by one that goes on from there', async () => {
+  const hose = await approvedProject();
+  await hose.approve();
+  const second = await hose.step({ step: 'fitted', fit: { pick: 'tight' }, input: { description: 'All too tight.' } });
+  assert.deepEqual(second.fit.variants.map(item => item.room), [0.55, 0.7, 0.85]);
+  assert.equal(second.fit.round, 2);
+  const again = hose.calls.findLast(call => call.stage === 'build');
+  assert.equal(again.previous.name, 'Hose hook fit test');
+  assert.deepEqual(JSON.parse(designPrompt(again)).fitTest.variants[0], { number: 1, name: 'Tight', roomMm: 0.55 });
+  assert.equal(hose.chat().versions.at(-1).test, true);
+  await assert.rejects(hose.step({ step: 'fitted', fit: { pick: 7 }, input: { description: 'Seven.' } }), /which number/);
+  await hose.step({ step: 'full', input: { description: 'Skip it.' } });
+  assert.equal(hose.chat().versions.at(-1).test, undefined);
+  assert.equal(hose.calls.findLast(call => call.stage === 'build').fitResult, undefined);
+});
+
+test('a part that has nothing to fit is built straight away', async () => {
+  const hose = await approvedProject(null);
+  const part = await hose.approve();
+  assert.equal(part.text, 'Here is the hook.');
+  assert.deepEqual(hose.calls.slice(1).map(call => [call.stage, Boolean(call.fitting)]), [['build', true], ['plan', false], ['build', false], ['review', false]]);
+  assert.equal(hose.chat().versions[0].test, undefined);
+  assert.equal(hose.chat().brief.fit, undefined);
+});
+
+test('the numbers of a test print run from tight to loose or are not used', () => {
+  assert.equal(readFitTest(fitTest).round, 1);
+  assert.equal(readFitTest({ ...fitTest, variants: [...fitTest.variants].reverse() }), null);
+  assert.equal(readFitTest({ ...fitTest, variants: fitTest.variants.slice(0, 1) }), null);
+  assert.equal(readFitTest({ ...fitTest, variants: fitTest.variants.map(item => ({ ...item, roomMm: 0.2 })) }), null);
+  assert.deepEqual(nextFitTest(readFitTest(fitTest), 'loose').variants.map(item => item.room), [-0.35, -0.2, -0.05]);
 });

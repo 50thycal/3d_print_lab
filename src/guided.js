@@ -218,12 +218,68 @@ export function readApproved(value) {
 
 export const approvedNote = 'approvedIdea is what the user chose from pictures. The last image shows it. Build that idea, not another one: the same way of working, the same pieces and about the same proportions. sketch is the rough drawing behind the picture, in the position it is used in and at true size. It is not a finished design. Everything in the color “Around it” only shows where it goes and must never be built. Work out the real part properly: exact sizes, room to fit, walls strong enough for the job, comfortable edges, and lying the way it prints best. If approvedIdea has a change, make that change to the idea.';
 
+// --- A small test print of the joint --------------------------------------------------------
+
+const fitVariant = object({ number: { type: 'integer' }, name: text, roomMm: { type: 'number' } });
+export const fitTestSchema = { anyOf: [object({ check: text, variants: { type: 'array', items: fitVariant } }), { type: 'null' }] };
+const room = value => Math.round(Math.min(5, Math.max(-2, value)) * 100) / 100;
+
+/** What the numbers on a test print mean. room is the space left on each side in millimeters, or less than zero for a squeeze. */
+export function readFitTest(value) {
+  if (!value || !Array.isArray(value.variants)) return null;
+  const variants = value.variants.slice(0, 3).flatMap((item, index) => {
+    const space = item?.room ?? item?.roomMm;
+    return item?.number === index + 1 && line(item.name, 30) && Number.isFinite(space) ? [{ number: item.number, name: line(item.name, 30), room: room(space) }] : [];
+  });
+  const rising = variants.every((item, index) => !index || item.room > variants[index - 1].room);
+  if (variants.length < 2 || variants.length !== Math.min(3, value.variants.length) || !rising) return null;
+  const { result } = value;
+  return {
+    check: line(value.check, 240), variants, round: Number.isInteger(value.round) && value.round > 0 && value.round < 20 ? value.round : 1,
+    ...(variants.some(item => item.number === result?.number) && { result: { number: result.number, ...(block(result.note, 600) && { note: block(result.note, 600) }) } }),
+    ...(value.skipped === true && { skipped: true }),
+  };
+}
+
+/** The next test after all of them were too tight or too loose. It goes on where the last one ended. */
+export function nextFitTest(test, verdict) {
+  const rooms = test.variants.map(item => item.room);
+  const step = Math.max(0.05, Math.min(...rooms.slice(1).map((value, index) => value - rooms[index])));
+  const tried = rooms.length;
+  return {
+    ...test, round: test.round + 1, result: undefined,
+    variants: test.variants.map((item, index) => ({ ...item, room: room(verdict === 'tight' ? rooms[tried - 1] + step * (index + 1) : rooms[0] - step * (tried - index)) })),
+  };
+}
+
+export const fitRequirements = count => [
+  `${count} separate small test pieces, or ${count} matching pairs, each with its number (1 to ${count}) clearly readable on it`,
+  'Every test piece has the same joint as the full part, and only the room to fit differs from one number to the next',
+  'Only the joint is there: nothing of the full part that does not matter for the fit',
+];
+
+export const fitInstructions = `This turn is not the full part yet. The user prints a small fit test first, tells which size fits, and only then the full part is made.
+DECIDE
+- Is there a place where the approved part has to grip, clip, snap, plug into, slide on or slide over something, or where two printed pieces go together, so that a few tenths of a millimeter decide whether it works? Then make a fit test of that place.
+- When nothing like that is there, such as a hook that is only screwed on, a tray that something lies in, or a loose cover with plenty of room, no test is needed. Return null for design and null for fitTest, and one short sentence in reply. The full part is then made straight away.
+THE TEST
+- Build only the joint, at true size and with the same wall thickness, shape and printing direction it will have in the full part. Cut everything else away. It should take well under an hour and use a few grams. Usually a slice 10 to 20 mm long is enough. When two printed pieces go together, include both halves.
+- Make exactly three variants that differ only in the room to fit, and list each one as its own part, side by side with 6 mm or more between them, all in one color. Start from what usually works on this printer: 0.1 to 0.2 mm on each side for a snug slide fit, 0.2 to 0.4 mm for an easy one, and a squeeze of 0.1 to 0.3 mm for something springy that has to grip. Take steps that can be felt, usually 0.1 to 0.2 mm, or more for soft or uneven things.
+- Put the number 1, 2 or 3 on each variant with a text operation, sunk or raised 0.6 mm on a flat face, at least 6 mm tall, where it does not touch what is being fitted. 1 is the tightest and 3 the loosest.
+- fitTest.check says in one plain sentence what to try, such as "Push each one onto the shelf edge and feel which one holds without wobbling." fitTest.variants gives number, a one or two word name such as Tight, Middle and Loose, and roomMm, the space left on each side in millimeters. A squeeze is below zero.
+- When fitTest is already given with the brief, use exactly those numbers and rooms. When currentDesign is there, it is the last test: keep it and change only what has to change.
+- Set needsReview to false. Name the design after the part, followed by "fit test". reply is one or two short sentences: what the test is for, and that it is quick. Do not describe the full part.`;
+
+export const fitReviewNote = 'This model is not the full part. It is a small fit test: the same joint in a few numbered variants, printed before the full part. Check it against requirements only. That the rest of the approved idea is missing is intended. Leave unlisted empty.';
+
 /** What the AI gets to read about the steps before this one. */
-export function guidedPrompt({ goal, sizes, approved, approvedSketch, earlierIdeas, sketchFaults }) {
+export function guidedPrompt({ goal, sizes, approved, approvedSketch, earlierIdeas, sketchFaults, fitting, fitResult }) {
   return {
     ...(goal && { firstRequest: goal }),
     ...(sizes?.length && { sizes: { guidance: 'Sizes of the things around the part, in millimeters. Use a measured one exactly and work out the room to fit from it. An estimated one could not be measured: use it, say so in the assumptions, and design so that a small error does no harm.', items: sizes.map(({ name, mm, measured, fit }) => ({ name, mm, from: measured ? 'measured by the user' : 'estimated', ...(fit && { mustFit: true }) })) } }),
     ...(approved && { approvedIdea: { title: approved.title, how: approved.how, ...(approved.change && { change: approved.change }), ...(approved.guesses && { guesses: approved.guesses }), sketch: approvedSketch ?? undefined } }),
+    ...(fitting && { ...(fitting.variants && { fitTest: { check: fitting.check, variants: fitting.variants.map(({ number, name, room: roomMm }) => ({ number, name, roomMm })) } }) }),
+    ...(fitResult && { fitResult: { guidance: 'The user printed a small test of the joint and said what fits. Use this room on each side of that joint in the full part, with the same shape and the same printing direction as in the test. Room below zero is a squeeze.', roomMm: fitResult.room, testedAs: fitResult.name, ...(fitResult.note && { whatTheySaid: fitResult.note }) } }),
     ...(earlierIdeas?.length && { earlierIdeas }),
     ...(sketchFaults?.length && { problemsWithYourLastSketches: { guidance: 'These sketches could not be drawn. Return all options again, with these ones built from simpler, overlapping shapes.', sketches: sketchFaults } }),
   };
@@ -236,6 +292,7 @@ export function readBrief(value) {
   const approved = readApproved(value.approved);
   const goal = block(value.goal, 4000);
   const measures = Array.isArray(value.measures) ? readMeasures(value.measures, Math.max(photos.length, 1)) : null;
+  const fit = readFitTest(value.fit);
   if (!photos.length && !approved && !goal) return null;
-  return { ...(goal && { goal }), ...(photos.length && { photos }), ...(measures && { measures }), ...(approved && { approved }) };
+  return { ...(fit && { fit }), ...(goal && { goal }), ...(photos.length && { photos }), ...(measures && { measures }), ...(approved && { approved }) };
 }

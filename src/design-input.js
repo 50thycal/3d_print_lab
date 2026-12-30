@@ -1,10 +1,10 @@
 import { readMarks } from './marks.js';
 import { readRequirements, maxPhotoPayload, maxReferencePhotos, referencePhotos, readChatHistory, readDimensionChecks, readModelId, referenceGridMm, validateDesign } from './spec.js';
 import { readGuide } from './import-spec.js';
-import { knownSizes, readApproved, readMeasures } from './guided.js';
+import { knownSizes, readApproved, readFitTest, readMeasures } from './guided.js';
 
 export function readDesignInput(body) {
-  const { description = '', measurement = '', image = null, previous = null, conversation = [], model = null, photoGrid = false, photoGridMm = null, repair = null, stage = null, prototype = false, advanced = false, plan = null, effort = null, render = null, built = null, requirements = [], escalate = false, marks = [], guide = null, goal = null, measures = null, ruled: ruledPhotos = null, approved = null, approvedSketch = null, approvedPicture = null, earlierIdeas = null, sketchFaults = null } = body ?? {};
+  const { description = '', measurement = '', image = null, previous = null, conversation = [], model = null, photoGrid = false, photoGridMm = null, repair = null, stage = null, prototype = false, advanced = false, plan = null, effort = null, render = null, built = null, requirements = [], escalate = false, marks = [], guide = null, goal = null, measures = null, ruled: ruledPhotos = null, approved = null, approvedSketch = null, approvedPicture = null, fitting = null, fitResult = null, earlierIdeas = null, sketchFaults = null } = body ?? {};
   const { images } = body ?? {};
   const photos = referencePhotos({ images, image });
   if (images === null || !Array.isArray(photos) || photos.length > maxReferencePhotos) {
@@ -46,6 +46,8 @@ export function readDesignInput(body) {
     ...(stage === 'measure' && Array.isArray(ruledPhotos) && ruledPhotos.length === photos.length && ruledPhotos.every(isPhoto) && { ruled: ruledPhotos }),
     ...(typeof goal === 'string' && goal.trim() && { goal: goal.slice(0, 4000) }),
     ...(idea && { approved: idea }),
+    ...(['build', 'review'].includes(stage) && fitting && { fitting: readFitTest(fitting) ?? {} }),
+    ...(fitResult && Number.isFinite(fitResult.room) && { fitResult: { name: String(fitResult.name).slice(0, 30), room: fitResult.room, ...(typeof fitResult.note === 'string' && { note: fitResult.note.slice(0, 600) }) } }),
     ...(idea && approvedSketch && { approvedSketch: validateDesign(approvedSketch) }),
     ...(idea && typeof approvedPicture === 'string' && approvedPicture.length < 1_400_000 && /^data:image\/png;base64,[a-z0-9+/]+={0,2}$/i.test(approvedPicture) && { approvedPicture }),
     ...(earlierIdeas && { earlierIdeas: short(earlierIdeas, 6, 400) }), ...(sketchFaults && { sketchFaults: short(sketchFaults, 3, 600) }),

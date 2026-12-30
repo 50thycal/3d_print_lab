@@ -644,7 +644,7 @@ button, a, summary, label, select { touch-action: manipulation; }
 .chat-message:has(.ideas) { max-width: 100%; }
 .idea { display: block; width: 100%; padding: 0; overflow: hidden; text-align: left; color: var(--text); background: #fff; border: 1px solid var(--line); border-radius: 11px; }
 .idea:hover { border-color: #9fb274; }
-.idea img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; background: #fafafa; }
+.idea img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: contain; background: #fafafa; }
 .idea span { display: block; padding: 9px 12px 11px; }
 .idea strong { display: block; font-size: 15px; color: var(--text); }
 .idea small { display: block; margin-top: 2px; color: var(--muted); font-size: 13px; }
@@ -682,3 +682,16 @@ button, a, summary, label, select { touch-action: manipulation; }
 .size-list li + li { border-top: 1px solid var(--line); }
 .size-list button { display: flex; justify-content: space-between; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 6px 0; border: 0; background: transparent; color: var(--text); font-size: 15px; text-align: left; }
 .size-list .guess strong { color: var(--muted); font-weight: 500; }
+
+/* The test print */
+.print-cost { display: block; margin-top: 10px; color: var(--muted); font-size: 13px; }
+.fit-card { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-top: 8px; }
+.fit-card .button { min-height: 46px; }
+.fit-card .link-button { min-height: 44px; }
+.fit-answers { display: grid; gap: 8px; margin: 4px 0 16px; }
+.fit-answers label { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; min-height: 48px; margin: 0; padding: 6px 12px; border: 1px solid var(--line); border-radius: 9px; font-size: 15px; cursor: pointer; }
+.fit-answers label:has(:checked) { border-color: var(--focus); background: #f2f8e2; }
+.fit-answers input { width: 18px; height: 18px; margin: 0; accent-color: var(--focus); }
+.fit-answers label span { font-size: 13px; }
+.fit-dialog form .button { width: 100%; min-height: 48px; }
+.fit-dialog textarea { margin-bottom: 12px; }

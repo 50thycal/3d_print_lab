@@ -22,6 +22,8 @@ import { account, accountOf, workspaceKey, rememberAccount } from './account.js'
 import { peopleUI } from './people.js';
 import { createIdeas } from './ideas.js';
 import { createMeasuring } from './measure.js';
+import { createFitting } from './fit.js';
+import { describeTime } from './guided.js';
 import { checkFile, importDesign, introduce, partChoices, chosenSize, scaleChoices, uploadModel } from './model-upload.js';
 
 const $ = id => document.getElementById(id);
@@ -303,8 +305,15 @@ function renderConversation({ latest = false } = {}) {
       link.className = 'link-button chat-version-link';
       link.dataset.version = turn.version;
       link.setAttribute('aria-controls', 'viewport');
-      link.textContent = 'Open ' + versionLabel(turn.version);
+      link.textContent = turn.fit ? 'Open the test print' : 'Open ' + versionLabel(turn.version);
+      if (turn.print) {
+        const cost = document.createElement('small');
+        cost.className = 'print-cost';
+        cost.textContent = `Prints in about ${describeTime(turn.print.minutes)}, ${turn.print.grams} g. Bambu Studio shows the exact time.`;
+        item.append(cost);
+      }
       item.append(link);
+      if (turn.fit) item.append(fitting.card());
     }
     return item;
   });
@@ -457,6 +466,7 @@ function refreshControls() {
   marking?.draw();
   ideas.refresh();
   measuring.refresh();
+  fitting.refresh();
 }
 
 let highlightTurn = 0;
@@ -966,9 +976,9 @@ function showKeepGoing() {
   $('add-unasked').textContent = `Add ${extra} more ${extra === 1 ? 'detail' : 'details'} from the photo`;
 }
 
-function pendingSummary({ phase, label, round }) {
+function pendingSummary({ phase, label, round, testing }) {
   if (round && phase === 'repair' && label) return label.replace(/…?$/, '…');
-  return { measure: 'Looking at what has to fit…', options: 'Thinking up three ideas…', sketch: 'Drawing the ideas…', plan: 'Planning the shape…', compile: 'Checking the solid…', recompile: 'Checking the fixes…', review: 'Comparing the model with your request…' }[phase] ?? 'Building model…';
+  return { measure: 'Looking at what has to fit…', options: 'Thinking up three ideas…', sketch: 'Drawing the ideas…', plan: 'Planning the shape…', compile: 'Checking the solid…', recompile: 'Checking the fixes…', review: 'Comparing the model with your request…', ...(testing && { build: 'Making a small test print…' }) }[phase] ?? 'Building model…';
 }
 
 function showBuildStatus() {
@@ -1617,7 +1627,7 @@ const ideas = createIdeas({
   choose(idea, change) {
     chat.brief = { ...chat.brief, approved: { ...idea, ...(change && { change }) } };
     description.value = `Build “${idea.title}”.${change ? ' ' + change : ''}`;
-    submitDesign('build', { approved: chat.brief.approved });
+    submitDesign('build', { approved: chat.brief.approved, step: 'fit' });
   },
   another() {
     description.placeholder = 'What should be different?';
@@ -1639,9 +1649,18 @@ const measuring = createMeasuring({
   },
 });
 
+const fitting = createFitting({
+  state: () => ({ chat, busy, submitting, signedIn: signedIn && workspaceEnabled }),
+  send(words, how) {
+    description.value = words;
+    submitDesign('build', how);
+  },
+});
+
 let waitingToSend = null;
-function submitDesign(stage, { approved } = {}) {
+function submitDesign(stage, { approved, step: chosen, fit } = {}) {
   if (addingPhotos) return;
+  if (stage === 'build' && !chosen && fitting.waiting() && fitting.ask(description.value.trim())) return;
   const input = currentInput();
   if (input.photoGridMm !== null && !(input.photoGridMm >= 0.1 && input.photoGridMm <= 500)) {
     status(formStatus, 'Enter the width of one grid square and choose its unit.', true);
@@ -1670,7 +1689,7 @@ function submitDesign(stage, { approved } = {}) {
       const same = waitingToSend === chat?.id;
       waitingToSend = null;
       status(formStatus);
-      if (same) submitDesign(stage);
+      if (same) submitDesign(stage, { approved, step: chosen, fit });
     });
     return;
   }
@@ -1679,7 +1698,7 @@ function submitDesign(stage, { approved } = {}) {
     void runAction(formStatus, async () => {
       persist();
       const id = crypto.randomUUID();
-      const step = !approved && ideas.wanted() ? 'options' : undefined;
+      const step = chosen ?? (ideas.wanted() ? 'options' : undefined);
       if (approved) input.images = [];
       const job = { id, chatId: chat.id, turn: userMessage({ ...input, approved }, id) };
       submitting = job;
@@ -1688,11 +1707,11 @@ function submitDesign(stage, { approved } = {}) {
       refreshControls();
       renderConversation({ latest: true });
       try {
-        if (step && !chat.brief && input.images.length) input.ruled = await measuring.ruled(input.images);
+        if (step === 'options' && !chat.brief && input.images.length) input.ruled = await measuring.ruled(input.images);
         await cloudWrites;
         if (chat.pending) return;
         const next = await cloudWorkspace.start(job.id, chat, { ...input, ...subscription.preferences('build') },
-          subscription.planningEnabled() ? subscription.preferences('plan') : null, step);
+          subscription.planningEnabled() ? subscription.preferences('plan') : null, step, fit);
         await acceptCloudChat(next);
         // They are kept with the project now.
         if (next.brief?.photos) clearPhoto();

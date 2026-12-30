@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { readMeasures, readOptions } from '../src/guided.js';
 import { finishChatTurn } from '../src/spec.js';
-import { hoseHook, hoseIdeas, hoseMeasures, hoseRequest } from './guided-fixtures.mjs';
+import { hoseFitDesign, hoseFitTest, hoseHook, hoseIdeas, hoseMeasures, hoseRequest } from './guided-fixtures.mjs';
 import { openLab } from './harness.mjs';
 
 const photo = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABAQMAAAAl21bKAAAABlBMVEUAAAD///+l2Z/dAAAACklEQVQI12NgAAAAAgAB4iG8MwAAAABJRU5ErkJggg==', 'base64');
@@ -16,7 +16,7 @@ const lab = await openLab({
       measure: () => ({ reply: 'I need three sizes before I draw anything.', measures: readMeasures(hoseMeasures, input.images.length) }),
       options: () => readOptions(hoseIdeas),
       plan: () => ({ plan: 'A plate with two hooks.', components: ['Back plate', 'Hooks'], checks: [], requirements: ['A plate with two screw holes', 'A wide double hook'] }),
-      build: () => finishChatTurn({ reply: 'Your hose hook is ready to print.', design: hoseHook, choices: [], checks: [] }, input),
+      build: () => finishChatTurn(input.fitting ? { reply: 'Print this small test of the clip first. It is quick.', design: hoseFitDesign, fitTest: hoseFitTest, choices: [], checks: [] } : { reply: 'Your hose hook is ready to print.', design: hoseHook, choices: [], checks: [] }, input),
       review: () => ({ review: ['A plate with two screw holes', 'A wide double hook'].map(requirement => ({ requirement, status: 'met', evidence: 'Visible.', fix: '' })), unlisted: [] }),
     };
     return { status: 200, payload: { ...answers[input.stage](), model: 'stand-in' } };
@@ -79,12 +79,31 @@ try {
   await page.locator('.idea').first().click();
   await page.locator('#idea-change').fill('Make it a little wider.');
   await page.getByRole('button', { name: 'Yes, build this one' }).click();
-  await page.getByText('Your hose hook is ready to print.').waitFor({ timeout: 90_000 });
-  assert.deepEqual(calls.slice(2).map(call => call.stage), ['plan', 'build', 'review']);
+  // The joint is tried first, in three widths.
+  await page.getByText('Print this small test of the clip first.').waitFor({ timeout: 90_000 });
+  assert.deepEqual(calls.slice(2).map(call => call.stage), ['build', 'review']);
   assert.equal(calls[2].approved.change, 'Make it a little wider.');
+  await page.locator('.print-cost').getByText(/Prints in about \d+ min, \d+ g/).waitFor();
+  await lab.picture(page, '6-the-test-print');
+  await page.getByRole('button', { name: 'Open the test print' }).click();
+  await page.waitForFunction(() => !document.getElementById('export-3mf').disabled);
+  await lab.picture(page, '7-the-test-print-in-the-preview');
+  await page.getByRole('link', { name: 'Chat' }).click();
+  // Words typed now are most likely the answer to the test.
+  await page.locator('#description').fill('It holds, but a bit stiff');
+  await page.getByRole('button', { name: 'Build model' }).click();
+  await page.getByText('How did it fit?', { exact: true }).waitFor();
+  assert.equal(await page.locator('#fit-note').inputValue(), 'It holds, but a bit stiff');
+  await page.getByText('Number 2 fits').click();
+  await lab.picture(page, '8-how-did-it-fit');
+  await page.getByRole('button', { name: 'Make the full part' }).click();
+  await page.getByText('Your hose hook is ready to print.').waitFor({ timeout: 90_000 });
+  assert.deepEqual(calls.slice(4).map(call => call.stage), ['plan', 'build', 'review']);
+  assert.deepEqual([calls[5].fitResult.room, calls[5].fitResult.note, calls[5].previous], [0.25, 'It holds, but a bit stiff', null]);
   assert.ok(calls.every(call => call.images.length === 1), 'The photo stays with the project.');
   assert.equal(await page.locator('.ideas-none').isVisible(), false);
-  await lab.picture(page, '6-the-finished-part');
+  assert.equal(await page.locator('.fit-card').isVisible(), false);
+  await lab.picture(page, '9-the-finished-part');
   assert.deepEqual(lab.errors, []);
-  console.log('PASS: the sizes, three ideas, a yes, and the part that was chosen.');
+  console.log('PASS: the sizes, three ideas, a yes, a test print, and the part that was chosen.');
 } finally { await lab.close(); }

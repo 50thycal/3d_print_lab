@@ -39,15 +39,27 @@ export async function loadPicture(store, asset) {
 /** What the next step has to know about the ones before it. */
 export async function guidedInput(store, chat, step) {
   if (step === 'measure') return {};
-  const { approved, goal, measures } = chat.brief;
+  const { approved, goal, measures, fit } = chat.brief;
+  const fitting = fit?.variants.find(item => item.number === fit.result?.number);
+  const fitResult = fitting && { ...fitting, note: fit.result.note };
   if (step === 'options') {
     const shown = chat.messages.flatMap(message => message.options ?? []).slice(-6);
     return { goal, measures, ...(shown.length && { earlierIdeas: shown.map(({ title, how }) => ({ title, how })) }) };
   }
   // A change to a finished part starts from that part. The picture has done its work by then.
-  if (chat.versions[chat.selected]) return { measures };
+  const selected = chat.versions[chat.selected];
+  if (selected && !selected.test) return { measures, fitResult };
   if (!approved) return { goal, measures };
-  return { goal, measures, approved, approvedSketch: await readVersionDesign(store, approved.ref).catch(() => null) };
+  return { goal, measures, fitResult, approved, approvedSketch: await readVersionDesign(store, approved.ref).catch(() => null) };
+}
+
+/** About how long it prints and what it weighs, or nothing when that cannot be told. */
+export function printCost(design, payload) {
+  try {
+    const mesh = payload.previewUnavailable ? { positions: new Float32Array(0) } : payload.packed ? readPackedMesh(payload.packed) : readCadMesh(payload.stl);
+    const { grams, minutes } = measureSketch(design, { ...mesh, regions: payload.regions, dimensions: payload.dimensions, volume: payload.volume });
+    return grams && minutes ? { grams, minutes } : null;
+  } catch { return null; }
 }
 
 /** Draw every idea at the same time. One that cannot be drawn does not cost the others. */

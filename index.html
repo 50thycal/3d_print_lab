@@ -262,6 +262,17 @@
     <button type="button" class="link-button" id="size-back">Back</button>
   </dialog>
 
+  <dialog id="fit-dialog" class="workspace-dialog fit-dialog" aria-labelledby="fit-title">
+    <div class="dialog-heading"><h2 id="fit-title">How did it fit?</h2><button type="button" class="button outline compact" data-close="fit-dialog">Close</button></div>
+    <form id="fit-form">
+      <p id="fit-check"></p>
+      <div id="fit-answers" class="fit-answers" role="radiogroup" aria-labelledby="fit-title"></div>
+      <label for="fit-note">Anything else? <span>optional</span></label>
+      <textarea id="fit-note" rows="2" maxlength="600"></textarea>
+      <button class="button primary" type="submit" id="fit-send"></button>
+    </form>
+  </dialog>
+
   <dialog id="idea-dialog" class="workspace-dialog idea-dialog" aria-labelledby="idea-title">
     <div class="dialog-heading"><h2 id="idea-title"></h2><button type="button" class="button outline compact" data-close="idea-dialog">Back</button></div>
     <img id="idea-picture" alt="">
