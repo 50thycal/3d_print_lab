@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { processBuild, readWorkspaceChat, removePhotos, startBuild } from '../subscription/workspace.js';
 import { loadPhotos } from '../subscription/guided-steps.js';
-import { aroundColor, bothUnits, knownSizes, nextFitTest, readFitTest, readLength, readMeasures, sizeLines, describeTime, estimatePrint, inches, measureSketch, readOptions } from '../src/guided.js';
+import { aroundColor, bothUnits, knownSizes, nextFitTest, readFitTest, readLength, readMeasures, sizeLines, standOut, describeTime, estimatePrint, inches, measureSketch, readOptions } from '../src/guided.js';
 import { designPrompt, turnInstructions, turnSchema } from '../src/spec.js';
 import { hoseIdeas, hoseMeasures, hoseRequest } from '../e2e/guided-fixtures.mjs';
 
@@ -308,4 +308,13 @@ test('the numbers of a test print run from tight to loose or are not used', () =
   assert.equal(readFitTest({ ...fitTest, variants: fitTest.variants.slice(0, 1) }), null);
   assert.equal(readFitTest({ ...fitTest, variants: fitTest.variants.map(item => ({ ...item, roomMm: 0.2 })) }), null);
   assert.deepEqual(nextFitTest(readFitTest(fitTest), 'loose').variants.map(item => item.room), [-0.35, -0.2, -0.05]);
+});
+
+test('the picture of an idea tells the part from what is around it', () => {
+  const around = { name: 'Around it', hex: aroundColor };
+  const hexes = colors => standOut({ colors }).colors?.map(({ hex }) => hex);
+  assert.deepEqual(hexes([{ name: 'White', hex: '#ececec' }, around]), ['#e07b39', aroundColor]);
+  assert.deepEqual(hexes([{ name: 'Blue', hex: '#1f5fd0' }, around]), ['#1f5fd0', aroundColor]);
+  assert.deepEqual(hexes([{ name: 'White', hex: '#ffffff' }, { name: 'Black', hex: '#111111' }, around]), ['#ffffff', '#111111', aroundColor]);
+  assert.equal(hexes(undefined), undefined);
 });

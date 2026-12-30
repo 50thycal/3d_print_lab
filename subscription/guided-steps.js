@@ -1,7 +1,7 @@
 // The server side of the steps before a build: photos that stay with the project, and drawing the ideas.
 
 import { createHash } from 'node:crypto';
-import { measureSketch, views } from '../src/guided.js';
+import { measureSketch, standOut, views } from '../src/guided.js';
 import { readCadMesh, readPackedMesh } from '../src/cad-preview.js';
 import { readVersionDesign, saveVersion } from './version-store.js';
 
@@ -67,7 +67,7 @@ export async function drawIdeas(store, sketches, compile) {
   const faults = [];
   const drawn = await Promise.all(sketches.map(async ({ design, view, ...idea }) => {
     try {
-      const { status, payload } = await compile(design, null, { tolerant: true, lastPass: true, view: views[view] });
+      const { status, payload } = await compile(standOut(design), null, { tolerant: true, lastPass: true, view: views[view] });
       if (status !== 200) throw new Error(payload.error ?? 'It took too long to draw.');
       if (!payload.asset || !payload.pictured) throw new Error('No picture could be made.');
       // A missing detail is fine in a sketch. A missing main shape is not.
