@@ -1,0 +1,27 @@
+name: Slice
+on:
+  push:
+    branches: [claude/screens]
+permissions: { contents: read }
+jobs:
+  slice:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 24, cache: npm }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.13' }
+      - run: npm ci
+        env: { PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1' }
+      - run: 'pip install --only-binary :all: cadquery==2.7.0'
+      - name: Get Bambu Studio from its own releases
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          mkdir -p "$RUNNER_TEMP/bambu" && cd "$RUNNER_TEMP/bambu"
+          gh release download --repo bambulab/BambuStudio --pattern '*ubuntu*24.04*.AppImage' --output studio.AppImage
+          chmod +x studio.AppImage && ./studio.AppImage --appimage-extract > /dev/null
+      - run: sudo apt-get update -q && sudo apt-get install -yq xvfb libwebkit2gtk-4.1-0 libgl1 libglu1-mesa libegl1 libgl1-mesa-dri libgstreamer1.0-0 libgstreamer-plugins-base1.0-0 gstreamer1.0-plugins-base
+      - env: { LC_ALL: C.UTF-8, PRINTLAB_SAMPLES: 'towel-hook,fit-test' }
+        run: BAMBU_RESOURCES="$RUNNER_TEMP/bambu/squashfs-root/resources" BAMBU_STUDIO="$RUNNER_TEMP/bambu/squashfs-root/AppRun" xvfb-run -a -s '-screen 0 1600x1000x24' node e2e/bambu.mjs bambu
