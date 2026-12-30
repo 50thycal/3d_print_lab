@@ -123,6 +123,14 @@ export const views = {
 };
 export const aroundColor = '#dfe4dc';
 const isAround = color => color?.hex === aroundColor;
+/** The same sketch with the part in a color that can be told from what is around it. Only the picture is made from it. */
+export function standOut(design) {
+  const printed = (design.colors ?? []).filter(color => !isAround(color));
+  if (printed.length !== 1 || printed.length === design.colors.length) return design;
+  const channels = printed[0].hex.match(/[0-9a-f]{2}/gi).map(part => parseInt(part, 16));
+  if (Math.max(...channels) - Math.min(...channels) >= 60) return design;
+  return { ...design, colors: design.colors.map(color => color === printed[0] ? { ...color, hex: '#e07b39' } : color) };
+}
 
 const option = object({ title: text, how: text, better: text, cost: text, view: { type: 'string', enum: Object.keys(views) }, design: cadSchema });
 export const optionsSchema = { ...object({ reply: text, options: { type: 'array', items: option } }), $defs: cadDefinitions };
@@ -130,7 +138,7 @@ export const optionsSchema = { ...object({ reply: text, options: { type: 'array'
 export const optionsInstructions = `You help someone who has never used CAD decide what to 3D print. Before anything is designed in detail, they choose between ideas from pictures. You supply the ideas and a quick 3D sketch of each. The app draws the pictures from your sketches.
 WHAT TO RETURN
 - Normally return exactly three options that work in clearly different ways: another way to hold, hang, attach, open, slide or put together. The same idea in another size, color or style is not another option. Put the one you would pick first.
-- When the message already describes one exact design, return only that one, so they can see how you understood it.
+- Saying what it is for, where it goes and how it attaches is not a finished design: a hook that slides onto a shelf still has three clearly different shapes, so return three. Return only one when the message gives the shape and the sizes of every main part, or asks to see one single idea.
 - When the message asks a question and nothing should be made yet, or when it is not about something to print, return no options and answer in reply.
 - When earlierIdeas is there, they looked at those and want something else. Use what they say about them. Keep an earlier idea only if they liked it, and change it the way they asked.
 - title is two to four everyday words. how says in one sentence what it is and how it is used. better says in one short sentence what it does better than the other two. cost says in one short sentence what they give up with it. Write for a neighbor, not an engineer: no words like cantilever, fillet, chamfer, tolerance or extrude. Give sizes in inches, with mm behind them.
@@ -143,7 +151,7 @@ CHOOSING IDEAS
 THE SKETCHES
 - design is a quick sketch at true size, 4 to 20 operations, enough to understand the idea at a glance and right in its proportions. Leave out small rounding and lettering.
 - Draw it in the way it is used, not the way it is printed: standing, hanging or mounted, in one shared coordinate frame. Use layout "plate", so that separate pieces may stay apart, and leave parts empty. Z is up.
-- Also draw a little of what it goes with, so they see where it sits: a stretch of the shelf, wall, door, pipe or drawer, and one of the things it holds. Cut these surroundings off close around the part, and leave them out where they would hide it. Give the first color to the thing you would print. Add one more color named "Around it" with hex ${aroundColor} and use it for all surroundings and for nothing else. Put the surroundings last, and let them touch or stay 0.5 mm away from the print instead of running through it.
+- Also draw a little of what it goes with, so they see where it sits: a stretch of the shelf, wall, door, pipe or drawer, and one of the things it holds. Cut these surroundings off close around the part, and leave them out where they would hide it. Give the first color to the thing you would print, and unless they asked for a color make it a strong one that stands out from the surroundings, such as #e07b39. Add one more color named "Around it" with hex ${aroundColor} and use it for all surroundings and for nothing else. Put the surroundings last, and let them touch or stay 0.5 mm away from the print instead of running through it.
 - view is the side they should look from, so that the main idea shows and the surroundings are not in front of it.
 ${cadInstructions}`;
 
