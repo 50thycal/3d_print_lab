@@ -15,13 +15,14 @@ export const isGuided = stage => guidedStages.includes(stage);
 
 /**
  * A rough print time and weight from the shape alone, before anything is sliced.
- * Two walls, solid top and bottom, 15% infill in PLA. The time follows real one-color prints on an X2D: 24 g took 52 minutes, 50 g 78, 98 g 155.
+ * Two walls, solid top and bottom, 15% infill in PLA. The time follows what Bambu Studio says for an X2D: a flat gear of 8 g takes 22 minutes,
+ * a hook of 10 g that stands 88 mm tall 41, and 145 g on two plates 174. Every layer costs time of its own, so height counts and not only weight.
  */
-export function estimatePrint({ volume, area, pieces = 1, colors = 1 }) {
+export function estimatePrint({ volume, area, height = 0, pieces = 1, colors = 1 }) {
   if (!(volume > 0)) return null;
   const skin = Math.min(volume, (area > 0 ? area : 6 * volume ** (2 / 3)) * 0.84);
   const grams = (skin + (volume - skin) * 0.15) / 1000 * 1.24;
-  const minutes = 11 + grams * 1.4 + Math.max(0, pieces - 1) * 1.5 + (colors > 1 ? 25 * (colors - 1) : 0);
+  const minutes = 10 + grams * 1.1 + height * 0.22 + Math.max(0, pieces - 1) * 1.5 + (colors > 1 ? 25 * (colors - 1) : 0);
   return { grams: Math.max(1, Math.round(grams)), minutes: Math.round(minutes / 5) * 5 || 5 };
 }
 
@@ -171,7 +172,7 @@ export function readOptions(value) {
 }
 
 /** What one drawn idea weighs, takes and measures, without what stands around it. */
-export function measureSketch(design, { positions, regions = [], dimensions, volume }) {
+export function measureSketch(design, { positions, regions = [], dimensions, volume, lying = false }) {
   const kept = regions.length ? [] : [[0, positions.length]];
   let at = 0;
   for (const { color, triangles } of regions) {
@@ -193,9 +194,11 @@ export function measureSketch(design, { positions, regions = [], dimensions, vol
   }
   const used = kept.length && Number.isFinite(low[0]);
   const colors = (design.colors ?? []).filter(color => !isAround(color)).length || 1;
+  const size = (used ? high.map((value, axis) => value - low[axis]) : dimensions).map(value => Math.round(value * 10) / 10);
+  // A sketch is drawn the way it is used. Which side it will be printed on is not known yet, so it counts as middling tall.
+  const height = lying ? size[2] : [...size].sort((a, b) => a - b)[1];
   return {
-    size: (used ? high.map((value, axis) => value - low[axis]) : dimensions).map(value => Math.round(value * 10) / 10),
-    ...estimatePrint({ volume: used && Math.abs(amount) > 1 ? Math.abs(amount) : volume, area, colors }),
+    size, ...estimatePrint({ height, volume: used && Math.abs(amount) > 1 ? Math.abs(amount) : volume, area, colors }),
   };
 }
 

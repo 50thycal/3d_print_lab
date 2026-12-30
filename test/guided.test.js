@@ -178,10 +178,10 @@ test('only what is printed is weighed, not the wall it hangs on', () => {
 });
 
 test('print estimates are close to real prints on this printer', () => {
-  // Real one-color prints: 50 g took 78 minutes, 98 g 155, 48 g 73.
-  for (const [grams, minutes] of [[50, 78], [98, 155], [48, 73]]) {
-    const guess = estimatePrint({ volume: grams / 1.24 * 1000, area: 1e9 });
-    assert.equal(guess.grams, grams);
+  // One-color parts as Bambu Studio slices them for this printer: grams, height in mm, minutes.
+  for (const [grams, height, minutes] of [[50, 16, 78], [98, 117.4, 155], [48, 16, 73], [10.5, 88, 41], [11.4, 70, 40], [7.6, 9.2, 22]]) {
+    const guess = estimatePrint({ volume: grams / 1.24 * 1000, area: 1e9, height });
+    assert.equal(guess.grams, Math.round(grams));
     assert.ok(Math.abs(guess.minutes - minutes) <= minutes * 0.15, `${guess.minutes} for ${minutes}`);
   }
   assert.equal(describeTime(50), '50 min');
