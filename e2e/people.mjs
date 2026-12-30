@@ -61,10 +61,11 @@ try {
 
   // Both people on one browser: each still sees only their own.
   await owner.locator('#open-settings').click();
-  await owner.getByRole('button', { name: 'Sign out' }).click();
+  // Signing out opens the page afresh, with the form for a name in front.
+  await Promise.all([owner.waitForEvent('load'), owner.getByRole('button', { name: 'Sign out' }).click()]);
   await owner.waitForFunction(() => !document.getElementById('open-settings').classList.contains('connected'));
   await owner.locator('#open-settings').click();
-  await owner.locator('#use-name').click();
+  await owner.locator('#person-name').waitFor();
   await lab.picture(owner, '6-signing-in-with-a-name');
   await owner.locator('#person-name').fill('sam');
   await owner.locator('#person-password').fill('not his password');

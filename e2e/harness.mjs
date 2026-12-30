@@ -12,6 +12,7 @@ import { handleSubscriptionHttp } from '../api/subscription.js';
 import { handleWorkspace } from '../api/workspace.js';
 import { processBuild } from '../subscription/workspace.js';
 import { accountStore } from '../subscription/people.js';
+import { makeCodeShapes } from '../subscription/design-code.js';
 
 const run = promisify(execFile);
 export const secret = 'printlab-e2e-local-owner-secret';
@@ -35,12 +36,28 @@ export function memoryStore() {
 }
 
 /** The same steps as subscription/cad.js, with the Python on this computer instead of the one in the cloud. */
+/** Design code on this computer. Only for the shapes these checks bring along: the app runs it in a machine that is closed off. */
+export async function runCodeHere(jobs) {
+  const folder = await mkdtemp(join(tmpdir(), 'printlab-code-'));
+  try {
+    return await Promise.all(jobs.map(async (job, index) => {
+      const target = join(folder, String(index));
+      await writeFile(target + '.in', JSON.stringify(job));
+      await run(python, ['subscription/run-code.py', target + '.in', target + '.out'], { timeout: 60_000 });
+      const { error } = JSON.parse(await readFile(target + '.json', 'utf8'));
+      return error ? { error } : { brep: await readFile(target + '.brep') };
+    }));
+  } finally { await rm(folder, { recursive: true, force: true }); }
+}
+
 export async function localCompile(store, design, selected, { tolerant = false, view } = {}) {
   const folder = await mkdtemp(join(tmpdir(), 'printlab-cad-'));
   try {
     const [input, output] = [join(folder, 'design.json'), join(folder, 'result.json')];
-    await writeFile(input, JSON.stringify(design));
-    await run(python, ['subscription/build-cad.py', input, output, selected == null ? '' : String(selected), ...(view ? ['sketch:' + view.join()] : tolerant ? ['tolerant'] : [])], { timeout: 180_000, env: { ...process.env, PRINTLAB_CAD_FONT: resolve('subscription/fonts/DejaVuSans-Bold-Latin.ttf') } });
+    const code = await makeCodeShapes(design, { store, run: runCodeHere });
+    for (const { name, content } of code.files) await writeFile(join(folder, name), content);
+    await writeFile(input, JSON.stringify(code.design));
+    await run(python, ['subscription/build-cad.py', input, output, selected == null ? '' : String(selected), ...(view ? ['sketch:' + view.join()] : tolerant ? ['tolerant'] : [])], { timeout: 180_000, env: { ...process.env, PRINTLAB_SHAPES: folder, PRINTLAB_CAD_FONT: resolve('subscription/fonts/DejaVuSans-Bold-Latin.ttf') } });
     const result = JSON.parse(await readFile(output, 'utf8'));
     if (result.status !== 200 || selected != null) return result;
     const asset = [...crypto.getRandomValues(new Uint8Array(32))].map(byte => byte.toString(16).padStart(2, '0')).join('');

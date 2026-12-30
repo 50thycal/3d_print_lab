@@ -15,6 +15,10 @@ import { readPalette } from '../src/parts.js';
 import { needsSupports } from '../src/overhangs.js';
 import { placeTowers, towerSize } from '../src/plate-room.js';
 import { purgeTable } from '../src/purge.js';
+import { makeCodeShapes } from '../subscription/design-code.js';
+import { runCodeHere } from './harness.mjs';
+import { hoseFitDesign } from './guided-fixtures.mjs';
+import { codeShapes, withCode } from './code-fixtures.mjs';
 
 const run = promisify(execFile);
 
@@ -37,9 +41,10 @@ async function finishPresets(resources) {
 }
 const out = resolve(process.argv[2] ?? '/tmp/printlab-bambu');
 const shapes = JSON.parse(await readFile(new URL('shapes.json', import.meta.url)));
+Object.assign(shapes, { 'fit-test': { design: hoseFitDesign }, 'own-code': { design: withCode('gear', codeShapes.gear.code, codeShapes.gear.sizes) } });
 const script = new URL('../subscription/build-cad.py', import.meta.url).pathname;
 // gear stands for every model from before parts and colors existed.
-const names = ['color-sign', 'color-tag', 'color-box-and-lid', 'color-peg', 'color-wrapped', 'color-underside', 'color-board', 'color-board-wide', 'supports-board', 'supports-mixed', 'arch', 'parts-on-plates', 'gear'];
+const names = process.env.PRINTLAB_SAMPLES?.split(',') ?? ['color-sign', 'color-tag', 'color-box-and-lid', 'color-peg', 'color-wrapped', 'color-underside', 'color-board', 'color-board-wide', 'supports-board', 'supports-mixed', 'arch', 'parts-on-plates', 'gear', 'fit-test', 'own-code'];
 
 /** The tower as it is really printed must stand where the app left room, clear of every part. */
 async function checkTower(name, folder, parts) {
@@ -95,8 +100,10 @@ async function check(name) {
   const folder = join(out, name);
   await mkdir(folder, { recursive: true });
   const design = validateCadDesign(shapes[name].design);
-  await writeFile(join(folder, 'in.json'), JSON.stringify(design));
-  await run(process.env.PRINTLAB_PYTHON || 'python3', [script, join(folder, 'in.json'), join(folder, 'out.json')], { maxBuffer: 1e8 });
+  const code = await makeCodeShapes(design, { run: runCodeHere });
+  for (const { name: made, content } of code.files) await writeFile(join(folder, made), content);
+  await writeFile(join(folder, 'in.json'), JSON.stringify(code.design));
+  await run(process.env.PRINTLAB_PYTHON || 'python3', [script, join(folder, 'in.json'), join(folder, 'out.json')], { maxBuffer: 1e8, env: { ...process.env, PRINTLAB_SHAPES: folder } });
   const colors = design.colors?.length ? design.colors : readPalette('[]');
   const parts = design.parts ? readPartsFile(new Uint8Array(await readFile(join(folder, 'out.mesh')))) : singlePart(design.name, readTriangles(await readFile(join(folder, 'out.stl'))));
   const file = join(out, name + '.3mf');

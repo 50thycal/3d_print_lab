@@ -6,6 +6,7 @@ import { sandboxSuffix, workspaceStore } from './workspace-store.js';
 import { shapeOnly } from '../src/parts.js';
 import { isImported } from '../src/import-spec.js';
 import { accountStore, accountSuffix } from './people.js';
+import { codeRunner, makeCodeShapes, usesCode } from './design-code.js';
 import { compileImported, importedAsset, printingOf } from './imported.js';
 
 const install = `set -eu
@@ -71,11 +72,15 @@ export async function compileCad(design, selected, { account, tolerant = false, 
   const mode = view ? 'sketch:' + view.map(Number).join() : tolerant ? 'tolerant' : '';
   const assetHash = createHash('sha256').update(compiler).update(JSON.stringify(view ? { view, design } : shapeOnly(design)));
   if (font) assetHash.update(font);
+  if (usesCode(design)) assetHash.update(await codeRunner());
   const asset = assetHash.digest('hex');
   if (selected == null && !tolerant) {
     const saved = await finishedBuild(store, asset);
     if (saved) return saved;
   }
+  const code = usesCode(design) ? await makeCodeShapes(design, { store }) : { design, files: [] };
+  // Preparing that machine for the first time takes a while. The shapes are kept, so the next pass goes on from here.
+  if (code.prepared && selected == null && !lastPass) return { status: 202, payload: { code: 'unfinished' } };
   const { sandbox, root } = await openCad(account);
   const task = posix.join(root, randomUUID());
   const setup = await sandbox.runCommand('mkdir', ['-p', task]);
@@ -88,7 +93,8 @@ export async function compileCad(design, selected, { account, tolerant = false, 
     await sandbox.writeFiles([
       { path: script, content: compiler },
       { path: posix.join(task, 'render_views.py'), content: renderer },
-      { path: input, content: Buffer.from(JSON.stringify(design)) },
+      { path: input, content: Buffer.from(JSON.stringify(code.design)) },
+      ...code.files.map(({ name, content }) => ({ path: posix.join(task, name), content })),
       ...(font ? [{ path: fontPath, content: font }] : []),
     ]);
     const whole = selected == null;
@@ -96,7 +102,7 @@ export async function compileCad(design, selected, { account, tolerant = false, 
     if (whole) await sandbox.runCommand('bash', ['-c', 'mkdir -p "$1" && find "$1" -type f -mtime +0 -delete', 'printlab', posix.dirname(progress)]);
     const run = await sandbox.runCommand({
       cmd: 'flock', args: ['-w', '30', whole ? progress + '.lock' : input, 'timeout', whole ? '215' : '145', 'python', script, input, output, selected === null || selected === undefined ? '' : String(selected), ...(mode ? [mode] : [])],
-      env: { PYTHONPATH: posix.join(root, 'packages'), ...(font && { PRINTLAB_CAD_FONT: fontPath }), ...(whole && { PRINTLAB_PROGRESS: progress }), ...(lastPass && { PRINTLAB_LAST_PASS: '1' }) },
+      env: { PYTHONPATH: posix.join(root, 'packages'), PRINTLAB_SHAPES: task, ...(font && { PRINTLAB_CAD_FONT: fontPath }), ...(whole && { PRINTLAB_PROGRESS: progress }), ...(lastPass && { PRINTLAB_LAST_PASS: '1' }) },
     });
     if (run.exitCode === 124) {
       // The next pass knows what this one was stopped on and leaves it out.

@@ -56,9 +56,10 @@ const containers = {
 };
 export const cadDefinitions = {
   ...shared,
-  ...Object.fromEntries(Object.entries({ ...shapes, ...containers }).map(([kind, attributes]) => [kind, definition(kind, attributes)])),
+  ...Object.fromEntries(Object.entries({ ...shapes, ...containers, code: { sizes: { type: 'array', items: object({ name: text, label: text, value: number }) }, code: text } }).map(([kind, attributes]) => [kind, definition(kind, attributes)])),
 };
-const definitions = [...memberKinds, ...Object.keys(containers)].map(ref);
+const definitions = [...memberKinds, ...Object.keys(containers), 'code'].map(ref);
+const onUploads = definitions.filter(entry => entry.$ref !== ref('code').$ref);
 const colorList = { type: 'array', items: object({ name: text, hex: text }) };
 const partList = { type: 'array', items: object({ name: text, color: { type: 'integer' } }) };
 const properties = {
@@ -96,8 +97,9 @@ const patchSchema = allowed => {
 };
 export const cadPatchSchema = patchSchema(definitions);
 // An uploaded file can also be resized, turned, mirrored, stretched and split as a whole.
-export const importPatchSchema = patchSchema([...definitions, ...Object.keys(importDefinitions).map(ref)]);
-export const importPatchDefinitions = { ...cadDefinitions, ...importDefinitions };
+export const importPatchSchema = patchSchema([...onUploads, ...Object.keys(importDefinitions).map(ref)]);
+const { code: _code, ...uploadDefinitions } = cadDefinitions;
+export const importPatchDefinitions = { ...uploadDefinitions, ...importDefinitions };
 
 export function applyCadPatch(base, patch, rejected) {
   if (base?.engine !== 'cadquery' || !Array.isArray(patch.edits) || !patch.edits.length && !patch.colors && !patch.parts ||
@@ -164,6 +166,7 @@ CHOOSE THE OPERATION THAT MATCHES THE SHAPE. Do not imitate a curve with many bo
 - A ring or rounded rim: torus. A box with rounded edges: roundedBox. A slot for a slider: stroke with two points.
 - The same thing many times: repeat, with mode linear for rows and grids, or circular for spokes, teeth, vents and bolt circles.
 - box, cylinder, cone, sphere, gableRoof, thread and text for exactly those shapes.
+- Anything these cannot make well: code. That is a shape you program yourself, such as a flowing or organic body, a surface through sections along a curve, a snap or spring arm, a gear, a honeycomb, a shape from a formula, or a part that needs exact fillets, chamfers or an even shell. Do not force such a shape out of dozens of simple operations, and do not write code for what one simple operation already does.
 
 PATHS. A path has a start and ordered segments. Each segment goes to a point. Set via to null for a straight line. To make an arc, set via to any point the arc passes through between its ends, such as the top of an arch. A full circle is two arcs. List an outline in order around the shape so it never crosses itself. The last point joins the first by itself. cornerRadius rounds every corner between two straight sides, use 0 for sharp. smooth true replaces the segments with one smooth curve through all the points (via is then ignored), for organic outlines. Otherwise use smooth false.
 - extrude: profile and holes lie in local XY and extrude from z=0 to depth along +Z. To stand a profile upright facing the front, use rotation (90, 0, 0): local X stays X, local Y becomes up, and the depth runs from y=0 toward -Y. For a side profile whose width runs along X, such as a stand, a wave or a gusset, use rotation (90, 0, 90): local X becomes Y, local Y becomes up, and the depth runs along +X. Holes stay inside the outline. Use follow false for a normal solid. To put a filled shape such as a logo, badge or emblem on a curved surface, use follow true with a depth of 0.4 to 1.2 and place it in front of the surface, exactly as for a stroke. Example, a round arch 80 wide, 70 tall with 12 mm legs: profile start (-40,0), segments to (-40,30); to (40,30) via (0,70); to (40,0); to (28,0); to (28,30); to (-28,30) via (0,58); to (-28,0).
@@ -177,6 +180,12 @@ PATHS. A path has a start and ordered segments. Each segment goes to a point. Se
 - assemblyPattern repeats separated units along X with a pitch and a lengthScale. Pitch must exceed the unit's scaled length. For a connected train, add a spine first. setAssembly updates count, pitch or lengthScale. linearPattern repeats one box by a step vector.
 - thread starts at Z=0 and is only the ridge, so add a cylinder of rootRadius first. sweep is an older spline tube. Prefer pipe.
 - text: one operation per line, centered in local XY, extruded from z=0 to depth. Keep the spelling and capitals as asked. fontSize 5 to 12 mm for labels and more for signs. A normal nozzle blurs letters smaller than 5 mm, so make room for bigger ones where you can, and say so in the reply when you cannot. Capitals are about 0.75 x fontSize tall, and a line is about 0.65 x fontSize wide per character, so check that it fits. At least 0.3 mm of overlap into the face. On a curved surface use follow true and place the word in front of it, exactly as for a stroke. Use follow false on a flat face. Never mark requested text optional.
+- code: Python that builds one solid with CadQuery 2.7. It is placed, joined, cut, colored and numbered like every other operation, and it can also be a whole part by itself.
+  - cq, math and random are there. Import nothing else, and never read or write files. Units are millimeters. The code has to finish within a minute.
+  - Assign the finished body to result, as a Workplane, Solid or Compound. It has to be one connected closed solid. Build it around its own origin with its underside at z=0, and use position and rotation to place it.
+  - sizes lists up to 16 numbers somebody may want to change, each with a short lower case name, a plain label such as Inside width, and its value. They are there in the code under their names, so never set them again in the code. Work every other measure out from them, so the shape stays right when one is changed. Always include the sizes that decide the fit, and give the room to fit a size of its own.
+  - Write short, direct code: sketches with polyline, spline, threePointArc and close, then extrude, revolve, loft, sweep or shell, then union and cut. Give joined bodies 0.4 mm or more of overlap. Make fillets and chamfers last, pick their edges with exact selectors, and keep them under half of the thinnest wall next to them. For many repeated holes or ribs make them in one call with pushPoints, rarray or polarArray.
+  - When a repair issue names a line, that line of your code failed. Fix the cause there, or build that detail in a simpler way.
 
 JOINING. Work out the height of the face before placing anything on it, from the operations that made it. Every added feature must overlap the body by at least 0.4 mm. Every cut must reach real material. A cut that should go through must pass both faces by 0.5 mm. Never let two surfaces only just touch. Build the main body first, then large features, then cuts, then surface details, then text. Keep the underside flat at one height so the part can sit on the bed. Avoid walls under 1.2 mm and raised or engraved lines under 0.8 mm wide. Model the part the way it should be printed, on its largest flat face, and say so in reply if that is not how it is used. When a revision touches an area where existing features already collide, such as a title buried in a rail, move them apart as part of the change.
 
@@ -254,6 +263,20 @@ function readCurvedShape(kind, operation, result) {
   }
 }
 
+const reserved = new Set(['cq', 'math', 'random', 'result', 'and', 'as', 'assert', 'async', 'await', 'break', 'class', 'continue', 'def', 'del', 'elif', 'else', 'except', 'finally', 'for', 'from', 'global', 'if', 'import', 'in', 'is', 'lambda', 'nonlocal', 'not', 'or', 'pass', 'raise', 'return', 'try', 'while', 'with', 'yield', 'print', 'range', 'len', 'min', 'max', 'sum', 'abs', 'int', 'float', 'list', 'str']);
+/** Code with the sizes it is made from. The sizes have names, so one can be changed without writing the code again. */
+function readCode(operation, result) {
+  if (typeof operation.code !== 'string' || !operation.code.trim() || operation.code.length > 14_000) throw new Error('The code has to be between 1 and 14,000 characters.');
+  if (!Array.isArray(operation.sizes) || operation.sizes.length > 16) throw new Error('Use up to 16 named sizes.');
+  const taken = new Set();
+  result.sizes = operation.sizes.map(({ name, label, value }) => {
+    if (typeof name !== 'string' || !/^[a-z][a-z0-9_]{0,39}$/.test(name) || reserved.has(name) || taken.has(name)) throw new Error(`“${String(name).slice(0, 40)}” cannot be the name of a size. Use a different short lower case name for each one.`);
+    taken.add(name);
+    return { name, label: words(label, 60), value: bounded(value, -1000, 1000, name) };
+  });
+  result.code = operation.code.replace(/\r\n?/g, '\n').trimEnd();
+}
+
 // Pass a list as rejected to keep the usable operations and collect the rest.
 export function validateCadDesign(value, rejected) {
   if (rejected && value) {
@@ -273,7 +296,8 @@ export function validateCadDesign(value, rejected) {
     const { kind, action } = operation ?? {};
     try {
       const assembly = kind === 'assemblyPattern' && allowAssembly;
-      if ((!assembly && !(kind === 'repeat' && allowAssembly) && !Object.hasOwn(shapes, kind)) || !['add', 'cut', ...(allowAssembly ? ['paint'] : [])].includes(action) || (!index && action !== 'add')) invalid();
+      const written = kind === 'code' && allowAssembly && action !== 'paint' && !isImported(value);
+      if ((!assembly && !written && !(kind === 'repeat' && allowAssembly) && !Object.hasOwn(shapes, kind)) || !['add', 'cut', ...(allowAssembly ? ['paint'] : [])].includes(action) || (!index && action !== 'add')) invalid();
       const repeated = kind === 'repeat' && allowAssembly;
       const result = {
         kind, action, label: words(operation.label, 70),
@@ -281,6 +305,10 @@ export function validateCadDesign(value, rejected) {
         rotation: coordinates(operation.rotation, -360, 360, 'rotation'),
         ...(index > 0 && action === 'add' && operation.optional === true && { optional: true }),
       };
+      if (written) {
+        readCode(operation, result);
+        return result;
+      }
       if (assembly) {
         if (action !== 'add' || !Array.isArray(operation.members) || operation.members.length < 1 || operation.members.length > 24) {
           throw new Error('An assembly needs 1–24 member operations and must be added.');
@@ -363,7 +391,7 @@ export function validateCadDesign(value, rejected) {
       return result;
     } catch (error) {
       const label = typeof operation?.label === 'string' ? operation.label.trim().slice(0, 70) : '';
-      throw new Error(`Operation ${index + 1}${label ? ' “' + label + '”' : ''} (${Object.hasOwn(containers, kind) || Object.hasOwn(shapes, kind) ? kind : 'unsupported type'}): ${error.message}`);
+      throw new Error(`Operation ${index + 1}${label ? ' “' + label + '”' : ''} (${kind === 'code' || Object.hasOwn(containers, kind) || Object.hasOwn(shapes, kind) ? kind : 'unsupported type'}): ${error.message}`);
     }
   }
   const operations = [];

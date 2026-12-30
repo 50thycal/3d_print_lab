@@ -695,3 +695,8 @@ button, a, summary, label, select { touch-action: manipulation; }
 .fit-answers label span { font-size: 13px; }
 .fit-dialog form .button { width: 100%; min-height: 48px; }
 .fit-dialog textarea { margin-bottom: 12px; }
+
+/* Sizes of a shape written as code */
+.feature-sizes { display: grid; gap: 8px; margin-bottom: 11px; }
+.feature-sizes label { display: grid; grid-template-columns: 1fr 92px 74px; align-items: center; gap: 8px; margin: 0; font-size: 13px; font-weight: 500; }
+.feature-sizes small { color: var(--muted); }

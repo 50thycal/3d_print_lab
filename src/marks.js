@@ -80,6 +80,8 @@ function balls(op) {
       return [{ ...center, r: Math.max(0, ...points.map(point => Math.hypot(point.x - center.x, point.y - center.y))) }];
     }
     if (op.kind === 'text') return middle(op.fontSize * Math.max(1, op.text.length * 0.6) / 2);
+    // Only its sizes are known here, not its outline.
+    if (op.kind === 'code') return middle(Math.max(10, ...op.sizes.map(size => size.value)) / 2);
     if (op.size) return middle(Math.max(op.size.x, op.size.y, op.size.z) / 2);
     return middle(op.radius ?? op.ringRadius ?? op.crestHeight ?? 1);
   };
