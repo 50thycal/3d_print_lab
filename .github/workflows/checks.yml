@@ -42,6 +42,8 @@ jobs:
       - name: Pictures in the log
         if: always()
         run: for file in pictures/*.png; do echo "PICTURE $(basename "$file" .png)"; convert "$file" -resize '900x900>' -quality 60 jpg:- | base64 -w 4000; echo END; done
+      - run: node e2e/people.mjs
+        if: always()
       - run: node e2e/cad.mjs
         if: always()
       - run: node e2e/imports.mjs

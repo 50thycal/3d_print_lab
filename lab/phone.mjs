@@ -129,6 +129,7 @@ try {
   await page.goto('https://127.0.0.1:' + server.address().port);
   await page.locator('#open-settings').click();
   await snap('sign-in');
+  await page.locator('#use-owner-code').click();
   await page.locator('#owner-code').fill(secret);
   await page.getByRole('button', { name: 'Unlock this browser' }).click();
   await page.waitForFunction(() => document.getElementById('open-settings').classList.contains('connected'));

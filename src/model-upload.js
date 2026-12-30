@@ -1,4 +1,5 @@
 // Bring an existing 3D file into PrintLab: send it in parts, then describe what is in it.
+import { accountHeader } from './account.js';
 import { nameColors } from './parts.js';
 
 const partSize = 4 * 1024 * 1024;
@@ -36,7 +37,7 @@ async function send(url, options, tries = 3) {
   }
 }
 
-const describe = (id, name, parts, signal) => send('/api/source', { method: 'POST', signal, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id, name, parts }) }, 2);
+const describe = (id, name, parts, signal) => send('/api/source', { method: 'POST', signal, headers: { 'Content-Type': 'application/json', ...accountHeader() }, body: JSON.stringify({ id, name, parts }) }, 2);
 
 /** Returns what is in the file. onProgress gets a share between 0 and 1, then null while the file is being read. */
 export async function uploadModel(file, { onProgress = () => {}, signal } = {}) {
@@ -53,7 +54,7 @@ export async function uploadModel(file, { onProgress = () => {}, signal } = {}) 
   await Promise.all(Array.from({ length: Math.min(3, parts) }, async () => {
     while (next < parts) {
       const part = next++;
-      await send(`/api/source?id=${id}&part=${part}`, { method: 'POST', signal, headers: { 'Content-Type': 'application/octet-stream' }, body: bytes.slice(part * partSize, (part + 1) * partSize) });
+      await send(`/api/source?id=${id}&part=${part}`, { method: 'POST', signal, headers: { 'Content-Type': 'application/octet-stream', ...accountHeader() }, body: bytes.slice(part * partSize, (part + 1) * partSize) });
       onProgress(++sent / parts);
     }
   }));

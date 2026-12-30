@@ -29,7 +29,7 @@ export async function createDesign(body, authorization, send = fetch) {
         text: { format: { type: 'json_schema', name: 'printlab_chat', strict: true, schema: chatSchema } },
       }),
     });
-    if (result.status === 401 || result.status === 403) return [401, { error: 'OpenAI rejected this key or model access. Check the key in AI settings.' }];
+    if (result.status === 401 || result.status === 403) return [401, { error: 'OpenAI rejected this key or model access. Check the key in Settings.' }];
     if (result.status === 429) return [429, { error: 'OpenAI reached an account usage or billing limit. Check API usage and billing.' }];
     if (result.status === 400 && images.length) return [422, { error: 'OpenAI could not read this request. Try different photos or generate from the description first.' }];
     if (!result.ok) return [502, { error: 'OpenAI could not complete the request. Try again in a moment.' }];

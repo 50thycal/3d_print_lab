@@ -189,7 +189,7 @@ export class Codex {
 
   // limits: longest time in milliseconds for one turn. The direct browser route needs shorter ones.
   async design(input, onProgress, { limits = { build: 160_000, other: 115_000 } } = {}) {
-    if (!(await this.status()).connected) return [401, { error: 'Connect ChatGPT in AI settings first.' }];
+    if (!(await this.status()).connected) return [401, { error: 'Connect ChatGPT in Settings first.' }];
     const catalog = input.model || input.stage ? await this.models() : [];
     const preference = {
       discuss: ['gpt-6.1-terra', 'gpt-6-luna', 'gpt-6.2-sol', 'gpt-6.1-sol'],
@@ -203,9 +203,9 @@ export class Codex {
     const selected = input.model ? catalog.find(model => model.id === input.model)
       : preference.map(id => compatible.find(model => model.id === id)).find(Boolean);
     const chosen = selected ?? (!input.model && input.stage ? compatible[0] : null);
-    if (input.model && !selected) return [422, { error: 'This model is unavailable. Choose Automatic or another model in AI settings.' }];
+    if (input.model && !selected) return [422, { error: 'This model is unavailable. Choose Automatic or another model in Settings.' }];
     if (photos.length && selected && !selected.acceptsPhoto) {
-      return [422, { error: 'This model does not accept photos. Choose Automatic or a photo-capable model in AI settings.' }];
+      return [422, { error: 'This model does not accept photos. Choose Automatic or a photo-capable model in Settings.' }];
     }
     // A detail that keeps failing gets the stronger planner model and more thought.
     const desiredEffort = input.effort ?? (input.escalate ? 'high' : null) ?? (input.repair && !input.repair.candidate ? 'low' : input.stage === 'plan' ? 'high' : input.stage === 'build' || review ? 'medium' : 'low');

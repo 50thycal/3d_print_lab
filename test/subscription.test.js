@@ -15,7 +15,7 @@ const post = (body, headers = {}) => ({ method: 'POST', headers: { ...sameOrigin
 test('blocks guests, cross-origin actions and invalid codes before reaching the worker', async () => {
   const noWorker = () => assert.fail('request reached the worker');
   const options = { secret, call: noWorker };
-  assert.deepEqual(await handleSubscription(get(), options), { status: 200, payload: { available: true, owner: false } });
+  assert.deepEqual(await handleSubscription(get(), options), { status: 200, payload: { available: true, owner: false, signedIn: false } });
   assert.equal((await handleSubscription(post({ action: 'connect' }), options)).status, 401);
   assert.equal((await handleSubscription(post({ action: 'unlock', code: secret }, { origin: 'https://evil.test' }), options)).status, 403);
   assert.equal((await handleSubscription(post({ action: 'unlock', code: 'nope' }), options)).status, 401);
@@ -30,15 +30,16 @@ test('signed owner browser session gates status and generation and expires', asy
   };
   const options = { secret, now: 1000, call };
   const unlock = await handleSubscription(post({ action: 'unlock', code: secret }), options);
-  assert.match(unlock.setCookie, /Secure; HttpOnly; SameSite=Strict/);
-  const cookie = unlock.setCookie.split(';')[0];
+  assert.match(unlock.setCookie[0], /Secure; HttpOnly; SameSite=Strict/);
+  assert.match(unlock.setCookie[1], /^__Host-printlab-person=; Max-Age=0/);
+  const cookie = unlock.setCookie[0].split(';')[0];
   const headers = { cookie };
   assert.equal((await handleSubscription(get(headers), options)).payload.plan, 'plus');
   assert.deepEqual((await handleSubscription(post({ action: 'generate', input: { description: 'A bracket' } }, headers), options)).payload.design, bracket);
   assert.equal((await handleSubscription(post({ action: 'generate', input: { image: 'https://example.com/photo' } }, headers), options)).status, 400);
   assert.equal((await handleSubscription(post({ action: 'connect' }, { cookie: cookie + 'x' }), options)).status, 401);
   assert.equal((await handleSubscription(post({ action: 'connect' }, headers), { ...options, now: 30 * 24 * 60 * 60 + 1001 })).status, 401);
-  assert.match((await handleSubscription(post({ action: 'lock' }, headers), options)).setCookie, /Max-Age=0/);
+  assert.match((await handleSubscription(post({ action: 'lock' }, headers), options)).setCookie[0], /Max-Age=0/);
 });
 
 test('Codex device sign-in and photo turn use the documented private protocol', async () => {

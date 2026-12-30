@@ -114,7 +114,7 @@ test('a file is sent in parts once, and a dropped part is sent again', async t =
 test('only the owner can upload, and only in parts that fit', async () => {
   const secret = 'a-test-owner-code-that-is-long';
   const unlocked = await handleSubscription({ method: 'POST', headers: { host: 'lab.test', origin: 'https://lab.test', 'content-type': 'application/json' }, body: { action: 'unlock', code: secret } }, { secret });
-  const cookie = unlocked.setCookie.split(';')[0];
+  const cookie = unlocked.setCookie[0].split(';')[0];
   const written = new Map();
   const ask = async ({ url = '/api/source', headers = {}, body, method = 'POST' }) => {
     const answer = {};

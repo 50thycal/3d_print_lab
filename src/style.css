@@ -621,3 +621,19 @@ button, a, summary, label, select { touch-action: manipulation; }
 #upload-choices { display: grid; gap: 12px; }
 #upload-choices select { width: 100%; }
 #upload-dialog .dialog-actions:empty, #upload-dialog .dialog-actions:has(> [hidden]:only-child) { display: none; }
+
+/* Signing in and the list of people */
+#sign-in label + input + label { margin-top: 12px; }
+#sign-in .link-button, #people .link-button, .model-settings summary, .api-settings summary { min-height: 44px; }
+.model-settings summary, .api-settings summary { display: flex; align-items: center; cursor: pointer; font-size: 13px; font-weight: 650; }
+.model-settings > :not(summary) { margin-left: 0; }
+#account-name { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#account-name:not([hidden]) + span { color: var(--muted); font-weight: 500; }
+.people-list { list-style: none; margin: 0 0 10px; padding: 0; }
+.people-list li { display: flex; align-items: center; gap: 14px; min-height: 52px; border-top: 1px solid var(--line); }
+.people-list li > div { flex: 1; min-width: 0; }
+.people-list strong { display: block; font-size: 14px; }
+.people-list small { color: var(--muted); font-size: 12.5px; }
+.invite-ready { margin-top: 13px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: #f8faf4; }
+.invite-ready textarea { margin: 8px 0 0; font-size: 13px; resize: none; }
+#join-form label { margin-top: 12px; }

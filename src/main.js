@@ -18,6 +18,8 @@ import { isColored, writePalette } from './parts.js';
 import { chatFolder, folderName, foldersFrom } from './folders.js';
 import { cloudWorkspace, modelFile } from './cloud-workspace.js';
 import { describeImportStep, isImported, placedOperations, uploadQuery } from './import-spec.js';
+import { account, accountOf, workspaceKey, rememberAccount } from './account.js';
+import { peopleUI } from './people.js';
 import { checkFile, importDesign, introduce, partChoices, chosenSize, scaleChoices, uploadModel } from './model-upload.js';
 
 const $ = id => document.getElementById(id);
@@ -86,7 +88,7 @@ let archiveFile;
 let chat;
 let comparison = null;
 let compared = -1;
-let owner = false;
+let signedIn = false;
 let workspaceEnabled = false;
 let cloudReady = false;
 let cloudLoading = false;
@@ -365,15 +367,32 @@ function status(element, message = '', error = false) {
 function showConnection(connected) {
   $('open-settings').classList.toggle('connected', Boolean(connected || apiKey));
 }
-const subscription = subscriptionUI({ onChange: state => {
+
+/** Another person's library starts from a clean page. Nothing of the one before it stays in memory. */
+function switchAccount(state, { first = false } = {}) {
+  try {
+    rememberAccount(localStorage, state.person);
+    if (first) sessionStorage.setItem('printlab-welcome', 'yes');
+  } catch {
+    return status($('save-status'), 'This browser does not let PrintLab save anything, so signing in with a name is not possible here.', true);
+  }
+  history.replaceState(null, '', location.pathname + '#chat');
+  location.reload();
+}
+const people = peopleUI({ state: () => subscription.state(), entered: switchAccount });
+const subscription = subscriptionUI({ onSignOut: () => switchAccount({}), onChange: state => {
+  people.draw(state);
+  if (state.signedIn && accountOf(state) !== account().id) return switchAccount(state);
+  $('account-name').textContent = state.person?.name ?? '';
+  $('account-name').hidden = !state.person;
   showLibraryLoading();
   showConnection(state.connected);
-  if (owner === Boolean(state.owner) && workspaceEnabled === Boolean(state.cloud)) return;
-  owner = Boolean(state.owner);
+  if (signedIn === Boolean(state.signedIn) && workspaceEnabled === Boolean(state.cloud)) return;
+  signedIn = Boolean(state.signedIn);
   workspaceEnabled = Boolean(state.cloud);
   cloudReady = false;
-  $('workspace-sign-in').hidden = owner;
-  if (owner && workspaceEnabled) void syncWorkspace();
+  $('workspace-sign-in').hidden = signedIn;
+  if (signedIn && workspaceEnabled) void syncWorkspace();
   else {
     clearTimeout(pollTimer);
     status($('save-status'));
@@ -853,7 +872,7 @@ function persist(captureDraft = true, sync = false) {
   }
   try {
     saveWorkspace(localStorage, workspace, chat);
-    if (!owner) status($('save-status'));
+    if (!signedIn) status($('save-status'));
   } catch {
     status($('save-status'), 'This browser could not save your latest changes.', true);
   }
@@ -865,7 +884,7 @@ function queueCloudSave(value) {
   if (!value.messages.length && !value.versions.length && !value.draft && !value.measurement) return;
   const snapshot = structuredClone(value);
   cloudWrites = cloudWrites.then(async () => {
-    if (!owner) return;
+    if (!signedIn) return;
     const saved = await cloudWorkspace.save(snapshot);
     const current = workspace.chats.find(item => item.id === saved.id);
     if (saved.pending || saved.updated >= (current?.updated ?? snapshot.updated)) await acceptCloudChat(saved);
@@ -915,7 +934,7 @@ async function acceptCloudChat(next) {
     }
     persist(false);
   } else {
-    try { localStorage.setItem('printlab-workspace-v1', JSON.stringify(workspace)); } catch { /* Cloud copy is intact. */ }
+    try { localStorage.setItem(workspaceKey(), JSON.stringify(workspace)); } catch { /* Cloud copy is intact. */ }
     renderSavedChats();
   }
   showBuildStatus();
@@ -994,7 +1013,7 @@ function showBuildStatus() {
     : chat?.buildError ?? (count ? `${count} ${count === 1 ? 'chat has a build' : 'chats have builds'} running in the background.` : ''),
     Boolean(!pending && chat?.buildError));
   $('build-card').classList.toggle('building', Boolean(pending));
-  $('stop-build').hidden = !pending || !owner;
+  $('stop-build').hidden = !pending || !signedIn;
   $('stop-build').textContent = pending?.round ? 'Stop and keep the best' : 'Cancel build';
   refreshControls();
 }
@@ -1002,7 +1021,7 @@ function showBuildStatus() {
 let buildPollFailures = 0;
 function scheduleBuildPoll() {
   clearTimeout(pollTimer);
-  if (!owner || document.hidden || !workspace.chats.some(item => item.pending)) return;
+  if (!signedIn || document.hidden || !workspace.chats.some(item => item.pending)) return;
   pollTimer = setTimeout(async () => {
     try {
       if (!busy) {
@@ -1029,7 +1048,7 @@ function scheduleBuildPoll() {
 }
 
 async function syncWorkspace() {
-  if (!owner || !workspaceEnabled || cloudLoading || !chat) return;
+  if (!signedIn || !workspaceEnabled || cloudLoading || !chat) return;
   if (busy) {
     clearTimeout(cloudTimer);
     cloudTimer = setTimeout(syncWorkspace, 300);
@@ -1041,7 +1060,7 @@ async function syncWorkspace() {
     const local = [...workspace.chats];
     const [listing, cloudFolders] = await Promise.all([cloudWorkspace.list(), cloudWorkspace.folders().catch(() => null)]);
     const { chats: remote, storage, unavailable } = listing;
-    if (!owner) return;
+    if (!signedIn) return;
     workspace.folders = foldersFrom(workspace.folders ?? [], cloudFolders ?? []);
     if (cloudFolders) {
       const known = foldersFrom(cloudFolders).map(name => name.toLowerCase());
@@ -1424,8 +1443,8 @@ const uploadDialog = $('upload-dialog');
 
 function chooseModel() {
   if ($('attachment-dialog').open) $('attachment-dialog').close();
-  // Uploaded files are kept in the workspace, so this needs the owner code.
-  if (!owner || !workspaceEnabled) {
+  // Uploaded files are kept in the workspace, so this needs a sign-in.
+  if (!signedIn || !workspaceEnabled) {
     if (subscription.checking()) return void subscription.settled().then(chooseModel);
     return $('open-settings').click();
   }
@@ -1880,7 +1899,7 @@ function exportChats(projectId) {
   status($('archive-status'), 'Preparing your backup…');
   persist();
   const signal = AbortSignal.timeout(15_000);
-  let signedOut = !owner;
+  let signedOut = !signedIn;
   const source = projectId ? { ...workspace, active: projectId, chats: workspace.chats.filter(item => item.id === projectId) } : workspace;
   const snapshot = await prepareWorkspaceBackup(source, async ref => {
     const options = { signal, cachedOnly: signedOut || !navigator.onLine };
@@ -2080,10 +2099,10 @@ for (const field of [description, measurement]) field.addEventListener('input', 
   const id = chat.id;
   draftTimer = setTimeout(() => { if (chat?.id === id) persist(); }, 450);
 });
-window.addEventListener('online', () => { if (owner) void syncWorkspace(); });
+window.addEventListener('online', () => { if (signedIn) void syncWorkspace(); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden && chat && !chat.pending) persist();
-  else if (!document.hidden && owner) void syncWorkspace();
+  else if (!document.hidden && signedIn) void syncWorkspace();
 });
 
 try {
@@ -2100,4 +2119,11 @@ marking = createMarking({
 try { workspace = loadWorkspace(localStorage); }
 catch { /* Storage may be unavailable in this browser. */ }
 openChat(workspace.chats.find(item => item.id === workspace.active) ?? newChat());
-if (owner) setTimeout(syncWorkspace, 0);
+if (signedIn) setTimeout(syncWorkspace, 0);
+void people.start(subscription.settled());
+// Right after joining, the one thing left is ChatGPT.
+void subscription.settled().then(() => {
+  let first = false;
+  try { first = sessionStorage.getItem('printlab-welcome') === 'yes'; sessionStorage.removeItem('printlab-welcome'); } catch { /* Settings has it too. */ }
+  if (first && signedIn && !subscription.connected()) $('open-settings').click();
+});

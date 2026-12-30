@@ -112,6 +112,7 @@ const titled = name => document.getElementById('chat-project').textContent === n
 try {
   await page.goto(site);
   await page.locator('#open-settings').click();
+  await page.locator('#use-owner-code').click();
   await page.locator('#owner-code').fill(secret);
   await page.getByRole('button', { name: 'Unlock this browser' }).click();
   await page.waitForFunction(() => document.querySelectorAll('.project-open').length === 20);

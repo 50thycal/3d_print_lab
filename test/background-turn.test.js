@@ -75,7 +75,7 @@ test('one long AI turn outlives the function that started it, and is never paid 
   const { backgroundRequest } = await import('../subscription/sandbox.js');
   const input = { description: 'A shelf', stage: 'build', advanced: true };
   const phases = [];
-  const ask = seconds => backgroundRequest(input, phase => phases.push(phase), { ticket: 'job-0-1', seconds });
+  const ask = seconds => backgroundRequest(input, phase => phases.push(phase), { account: 'owner', ticket: 'job-0-1', seconds });
 
   assert.deepEqual(await ask(1), { status: 202 });
   const answer = await ask(20);
@@ -92,7 +92,7 @@ test('one long AI turn outlives the function that started it, and is never paid 
   await mkdir(folder);
   await writeFile(join(folder, 'notes'), '\n');
   await utimes(join(folder, 'notes'), new Date(Date.now() - 90_000), new Date(Date.now() - 90_000));
-  const recovered = await backgroundRequest(input, () => {}, { ticket: 'job-0-2', seconds: 20 });
+  const recovered = await backgroundRequest(input, () => {}, { account: 'owner', ticket: 'job-0-2', seconds: 20 });
   assert.equal(recovered.payload.reply, 'What size?');
   assert.deepEqual((await readdir(join(root, 'turns'))).sort(), ['job-0-1', 'job-0-2']);
 });
