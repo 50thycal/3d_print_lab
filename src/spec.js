@@ -352,8 +352,8 @@ export function readModelId(value) {
   return typeof value === 'string' && /^[A-Za-z0-9._-]{1,100}$/.test(value) ? value : null;
 }
 
-const compactOperation = ({ kind, action, label, part, color, position, rotation, size, text: words, fontSize, radius, height, count, rows, step, mode }) =>
-  JSON.parse(JSON.stringify({ kind, action, label, part, color, position, rotation: Object.values(rotation ?? {}).some(Boolean) ? rotation : undefined, size, text: words, fontSize, radius, height, count, rows, step, mode }));
+const compactOperation = ({ kind, action, label, part, color, position, rotation, size, text: words, fontSize, radius, height, count, rows, step, mode, sizes }) =>
+  JSON.parse(JSON.stringify({ kind, action, label, part, color, position, rotation: Object.values(rotation ?? {}).some(Boolean) ? rotation : undefined, size, text: words, fontSize, radius, height, count, rows, step, mode, sizes }));
 
 function reviewPrompt({ description, measurement, conversation, plan, built, requirements, marks, ...steps }) {
   return JSON.stringify({

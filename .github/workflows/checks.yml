@@ -24,6 +24,8 @@ jobs:
       - run: npm test
       - run: node e2e/shapes.mjs
       - run: node e2e/plate-room.mjs
+      - run: node e2e/code.mjs
+        if: always()
   browser:
     runs-on: ubuntu-24.04
     timeout-minutes: 25

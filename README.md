@@ -40,6 +40,19 @@ Vercel serves the Vite app. The browser builds the validated feature model with 
 
 Run `npm run test:e2e` with OpenSSL, Python with `cadquery==2.7.0`, and Chromium installed via `npx playwright install chromium`. You can point to local executables with `PRINTLAB_PYTHON` and `PRINTLAB_CHROMIUM`. The test runs over loopback HTTPS, exercises the owner session and upload, and uses the real CadQuery compiler with repeatable AI responses. It covers successful repair, a failed second attempt, and reopening the last valid preview.
 
+## From an idea to a part that fits
+
+A new project with **Ideas first** switched on goes through these steps. Each is a phase of the same background job queue (`subscription/workspace.js`), and what was decided is kept with the project as `chat.brief` (`src/guided.js`).
+
+1. **Sizes.** The AI picks the few sizes that decide the fit and says where they are on the photo. The page shows one at a time with a line on the photo (`src/measure.js`).
+2. **Ideas.** Three rough drawings, made by the real CAD builder, with print time and weight (`src/ideas.js`). Nothing is built before a yes.
+3. **Test print.** When something has to fit closely, the joint alone in three numbered widths (`src/fit.js`). The answer sets the room in the full part, or asks for another test. Without a close fit this step is left out.
+4. **The part.** Planned, built, compared with the request and repaired as before.
+
+A shape the fixed operations cannot do well is written by the AI as code, the `code` operation. `subscription/design-code.js` runs it in a Vercel Sandbox made for that one run from an image with only Python and CadQuery: network policy `deny-all`, no environment variables, no projects and no sign-ins. Only the solid comes back. Its sizes have names and can be changed under **Edit features**.
+
+`e2e/guided.mjs` goes through all steps in a browser with a stand-in for ChatGPT. `e2e/code.mjs` builds real coded shapes.
+
 ## Vercel subscription setup
 
 1. Define a high-entropy `PRINTLAB_OWNER_CODE` (at least 24 characters) in the Vercel project's Production environment and deploy. Keep its value private. Rotating it invalidates existing owner-browser sessions.

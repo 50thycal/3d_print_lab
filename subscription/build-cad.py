@@ -747,6 +747,15 @@ def make_shape(op):
         return shape.translate((-(bounds.xmin + bounds.xmax) / 2, -(bounds.ymin + bounds.ymax) / 2, 0))
     if kind == "sweep":
         return spline_tube(op)
+    if kind == "code":
+        # The code itself already ran somewhere else. Here is only the solid it made, or what went wrong.
+        if op.get("fault"):
+            raise ShapeError(op["fault"])
+        shape = cq.Shape.importBrep(str(Path(os.environ["PRINTLAB_SHAPES"]) / Path(op["file"]).name))
+        if not shape.isValid():
+            raise ShapeError("The shape is not a proper solid. Build it from simpler steps.")
+        solids = shape.Solids()
+        return solids[0] if len(solids) == 1 else cq.Compound.makeCompound(solids)
     raise ValueError("Unsupported CAD operation.")
 
 

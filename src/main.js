@@ -23,7 +23,7 @@ import { peopleUI } from './people.js';
 import { createIdeas } from './ideas.js';
 import { createMeasuring } from './measure.js';
 import { createFitting } from './fit.js';
-import { describeTime } from './guided.js';
+import { describeTime, inches } from './guided.js';
 import { checkFile, importDesign, introduce, partChoices, chosenSize, scaleChoices, uploadModel } from './model-upload.js';
 
 const $ = id => document.getElementById(id);
@@ -415,7 +415,7 @@ const subscription = subscriptionUI({ onSignOut: () => switchAccount({}), onChan
 
 function refreshControls() {
   const revising = mode === 'design' || Boolean(loading && chat.versions.length);
-  description.placeholder = conversation.length || revising ? 'Reply or ask for a change…' : 'I want to make connectors for a modular shelf…';
+  description.placeholder = conversation.length || revising ? 'Reply or ask for a change…' : 'e.g. A hook for my garden hose, on this wall';
   const pending = Boolean(chat && (chat.pending || submitting?.chatId === chat.id));
   for (const field of [description, measurement]) field.disabled = pending;
   const building = Boolean(chat?.pending);
@@ -501,6 +501,38 @@ async function selectFeature(feature, index) {
   }
 }
 
+/** The named sizes of a shape that was written as code. Changing one makes the shape again, without asking the AI. */
+function sizeControls(feature, index) {
+  const controls = document.createElement('div');
+  controls.className = 'feature-sizes';
+  const fields = feature.sizes.map(({ label: title, value }) => {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    Object.assign(input, { type: 'number', step: 'any', value });
+    input.dataset.assemblyEdit = '';
+    const other = document.createElement('small');
+    const convert = () => { other.textContent = input.valueAsNumber > 0 ? inches(input.valueAsNumber) : ''; };
+    input.addEventListener('input', convert);
+    convert();
+    label.append(document.createTextNode(title), input, other);
+    controls.append(label);
+    return input;
+  });
+  const update = document.createElement('button');
+  Object.assign(update, { type: 'button', className: 'button outline compact', textContent: 'Use these sizes' });
+  update.dataset.assemblyEdit = '';
+  const original = model;
+  update.addEventListener('click', () => {
+    if (model !== original || !chat || chat.pending || submitting?.chatId === chat.id) return;
+    void runAction($('feature-status'), async () => {
+      const design = structuredClone(original.design);
+      design.operations[index].sizes.forEach((size, place) => { size.value = fields[place].valueAsNumber; });
+      await setModel(validateDesign(design));
+    });
+  });
+  return [controls, update];
+}
+
 function renderFeatures() {
   const advanced = model.design.engine === 'cadquery';
   const features = advanced ? model.design.operations : model.design.features;
@@ -532,8 +564,10 @@ function renderFeatures() {
       const kind = document.createElement('p');
       kind.textContent = isImported(model.design) && describeImportStep(feature) ? describeImportStep(feature)
         : feature.kind === 'text' ? `Lettering · “${feature.text}”`
+        : feature.kind === 'code' ? 'A shape of its own, made for this part'
         : feature.kind === 'assemblyPattern' ? `${feature.count} copies · ${feature.pitch} mm pitch · ${feature.lengthScale}× length`
         : feature.kind;
+      if (feature.kind === 'code') kind.className = 'feature-code';
       item.append(kind);
       if (feature.kind === 'assemblyPattern') {
         const controls = document.createElement('div');
@@ -569,6 +603,7 @@ function renderFeatures() {
         });
         item.append(controls, update);
       }
+      if (feature.kind === 'code' && feature.sizes.length) item.append(...sizeControls(feature, index));
       return item;
     }
     const inputs = document.createElement('div');
