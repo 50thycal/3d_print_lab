@@ -14,7 +14,7 @@
   <header class="site-header">
     <div class="header-inner">
       <div class="brand"><span class="brand-mark" aria-hidden="true"></span>PrintLab <span class="brand-ai">AI</span></div>
-      <button class="button outline" id="open-settings" type="button"><span class="status-dot" aria-hidden="true"></span>AI settings</button>
+      <button class="button outline" id="open-settings" type="button"><span class="status-dot" aria-hidden="true"></span><span id="account-name" hidden></span><span>Settings</span></button>
     </div>
   </header>
 
@@ -323,21 +323,32 @@
   </dialog>
 
   <dialog id="settings">
-    <div class="dialog-heading"><h2>AI settings</h2><button type="button" class="button outline compact" data-close="settings">Close</button></div>
-    <section class="subscription-settings" aria-labelledby="subscription-title">
-      <h3 id="subscription-title">ChatGPT subscription</h3>
-      <p>Sign in with your PrintLab owner code to sync chats and model versions. Connect ChatGPT to build in the background using your plan.</p>
+    <div class="dialog-heading"><h2>Settings</h2><button type="button" class="button outline compact" data-close="settings">Close</button></div>
+    <section class="subscription-settings" id="sign-in" aria-label="Sign in" hidden>
+      <form id="person-form" hidden>
+        <label for="person-name">Your name</label>
+        <input type="text" id="person-name" autocomplete="username" maxlength="40" required>
+        <label for="person-password">Password</label>
+        <input type="password" id="person-password" autocomplete="current-password" maxlength="200" required>
+        <div class="dialog-actions"><button class="button primary" type="submit">Sign in</button><button class="link-button" id="use-owner-code" type="button">I have the owner code</button></div>
+        <p class="status" id="person-status" role="status" hidden></p>
+      </form>
       <form id="owner-form" hidden>
         <label for="owner-code">PrintLab owner code</label>
         <input type="password" id="owner-code" autocomplete="off" spellcheck="false" autocapitalize="off">
-        <div class="dialog-actions"><button class="button outline" type="submit">Unlock this browser</button></div>
+        <div class="dialog-actions"><button class="button outline" type="submit">Unlock this browser</button><button class="link-button" id="use-name" type="button">Sign in with a name</button></div>
       </form>
+    </section>
+    <section class="subscription-settings" aria-labelledby="subscription-title">
+      <h3 id="subscription-title">ChatGPT</h3>
+      <p id="connect-steps" hidden>PrintLab designs with your own ChatGPT account. In ChatGPT, open Settings, then Security, and turn on device code login. Then connect it here once.</p>
       <div id="subscription-actions" class="dialog-actions" hidden>
         <button class="button primary" id="subscription-connect" type="button">Connect ChatGPT</button>
         <button class="button outline" id="subscription-disconnect" type="button" hidden>Disconnect ChatGPT</button>
-        <button class="link-button" id="subscription-lock" type="button">Lock browser</button>
+        <button class="link-button" id="subscription-lock" type="button">Sign out</button>
       </div>
-      <div id="subscription-model-settings" class="model-settings" hidden>
+      <details id="subscription-model-settings" class="model-settings" hidden>
+        <summary>Which AI models it uses</summary>
         <label for="build-workflow">Design workflow</label>
         <select id="build-workflow">
           <option value="staged">Plan then build</option>
@@ -354,7 +365,7 @@
         <label for="build-effort">Build effort</label>
         <select id="build-effort"></select>
         <p class="field-note" id="subscription-model-note"></p>
-      </div>
+      </details>
       <div class="device-login" id="device-login" hidden>
         <p>Enter this code on OpenAI’s sign-in page. Return here after approving access.</p>
         <code id="device-code"></code>
@@ -366,6 +377,22 @@
       </div>
       <p class="status" id="subscription-status" role="status" hidden></p>
     </section>
+    <details class="api-settings" id="people" hidden>
+      <summary>People</summary>
+      <p>Someone you let in gets their own library and connects their own ChatGPT. Neither of you sees the other’s projects.</p>
+      <ul id="people-list" class="people-list"></ul>
+      <form id="invite-form" class="folder-form">
+        <label for="invite-name">Let someone in</label>
+        <input type="text" id="invite-name" maxlength="40" autocomplete="off" placeholder="First name" required>
+        <button class="button outline" type="submit">Make a link</button>
+      </form>
+      <div id="invite-ready" class="invite-ready" hidden>
+        <strong id="invite-ready-title"></strong>
+        <textarea id="invite-text" rows="5" readonly aria-label="Message with the link"></textarea>
+        <div class="dialog-actions"><button class="button primary" id="copy-invite" type="button">Copy message</button><button class="button outline" id="share-invite" type="button" hidden>Share</button></div>
+      </div>
+      <p class="status" id="people-status" role="status" hidden></p>
+    </details>
     <details class="api-settings" id="api-settings">
       <summary>Use an OpenAI API key instead</summary>
       <form id="settings-form">
@@ -379,6 +406,20 @@
         </div>
       </form>
     </details>
+  </dialog>
+
+  <dialog id="join-dialog" class="workspace-dialog" aria-labelledby="join-title">
+    <div class="dialog-heading"><h2 id="join-title">Welcome to PrintLab</h2><button type="button" class="button outline compact" data-close="join-dialog">Close</button></div>
+    <form id="join-form" hidden>
+      <p>Pick a password. You sign in with your name and this password from now on.</p>
+      <label for="join-name">Your name</label>
+      <input type="text" id="join-name" autocomplete="username" readonly>
+      <label for="join-password">New password</label>
+      <input type="password" id="join-password" autocomplete="new-password" minlength="10" maxlength="200" required>
+      <label class="checkbox-label"><input type="checkbox" id="show-join-password"> Show it (at least 10 characters)</label>
+      <div class="dialog-actions"><button class="button primary" type="submit">Continue</button></div>
+    </form>
+    <p class="status" id="join-status" role="status" hidden></p>
   </dialog>
 
   <dialog id="bridge">

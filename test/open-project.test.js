@@ -65,8 +65,8 @@ test('whose browser this is answers without waking ChatGPT', async () => {
     await handleSubscriptionHttp({ method: 'GET', url: '/api/subscription?owner', headers }, response, { secret, call, cloud: true });
     return response.payload;
   };
-  assert.deepEqual(await ask({ cookie }), { available: true, owner: true, cloud: true });
-  assert.deepEqual(await ask({}), { available: true, owner: false });
+  assert.deepEqual(await ask({ cookie }), { available: true, owner: true, signedIn: true, cloud: true });
+  assert.deepEqual(await ask({}), { available: true, owner: false, signedIn: false });
 });
 
 test('a finished build is reused, except one that dropped or moved something', async () => {

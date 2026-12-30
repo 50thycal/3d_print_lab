@@ -224,6 +224,7 @@ try {
   const view = (tab, name) => tab.locator(`[data-page-link="${name}"]`).click();
   await page.goto(origin);
   await page.locator('#open-settings').click();
+  await page.locator('#use-owner-code').click();
   await page.locator('#owner-code').fill(secret);
   await page.getByRole('button', { name: 'Unlock this browser' }).click();
   await page.waitForFunction(() => document.getElementById('open-settings').classList.contains('connected'));
@@ -313,7 +314,8 @@ try {
     const denied = await tab.request.get(origin + '/api/workspace');
     assert.equal(denied.status(), 401);
     await tab.locator('#open-settings').click();
-    await tab.locator('#owner-code').fill(secret);
+    await tab.locator('#use-owner-code').click();
+  await tab.locator('#owner-code').fill(secret);
     await tab.getByRole('button', { name: 'Unlock this browser' }).click();
     await tab.waitForFunction(() => document.getElementById('open-settings').classList.contains('connected'));
     await tab.locator('button[data-close="settings"]').click();

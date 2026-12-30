@@ -3,7 +3,7 @@ import { readModelColor } from './model-color.js';
 
 import { chatFolder, foldersFrom } from './folders.js';
 
-const key = 'printlab-workspace-v1';
+import { workspaceKey } from './account.js';
 
 export function newChat(folder = '') {
   return {
@@ -49,7 +49,7 @@ function readJSON(storage, name) {
   catch { return null; }
 }
 
-export function loadWorkspace(storage) {
+export function loadWorkspace(storage, key = workspaceKey()) {
   const saved = readJSON(storage, key);
   if (saved?.chats && Array.isArray(saved.chats)) {
     return {
@@ -60,6 +60,8 @@ export function loadWorkspace(storage) {
   }
 
   const chat = newChat('test');
+  // The oldest format had one library per browser, which was the owner's.
+  if (key !== workspaceKey('owner')) return { active: null, folders: foldersFrom(), chats: [] };
   try { chat.messages = readChatHistory(readJSON(storage, 'printlab-chat-v1') || []); } catch { /* Recover the model independently. */ }
   try {
     const legacy = validateDesign(readJSON(storage, 'printlab-draft-v1'));
@@ -68,7 +70,7 @@ export function loadWorkspace(storage) {
   return { active: chat.id, folders: foldersFrom(), chats: chat.messages.length || chat.versions.length ? [chat] : [] };
 }
 
-export function saveWorkspace(storage, workspace, chat) {
+export function saveWorkspace(storage, workspace, chat, key = workspaceKey()) {
   const stored = readJSON(storage, key);
   // Retain independent chats saved in another tab since this tab opened.
   const chatsById = new Map(workspace.chats.map(item => [item.id, item]));

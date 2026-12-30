@@ -22,7 +22,7 @@ export function readDesignInput(body) {
   }
   const spots = readMarks(marks, photos.length);
   if (model !== null && !readModelId(model)) {
-    throw new Error('Choose a valid model in AI settings.');
+    throw new Error('Choose a valid model in Settings.');
   }
   if (stage !== null && !['discuss', 'plan', 'build', 'review'].includes(stage)) throw new Error('Unknown design stage.');
   if (plan !== null && (typeof plan !== 'string' || !plan.trim() || plan.length > 2000)) throw new Error('Invalid CAD plan.');

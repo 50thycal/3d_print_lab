@@ -1,5 +1,7 @@
+import { accountHeader } from './account.js';
+
 async function workspaceRequest(query = '', body, signal = AbortSignal.timeout(body ? 60_000 : 25_000), cache = 'no-store') {
-  const headers = { 'X-PrintLab-Versions': 'refs' };
+  const headers = { 'X-PrintLab-Versions': 'refs', ...accountHeader() };
   const response = await fetch('/api/workspace' + query, body ? {
     method: 'POST', signal, headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   } : { cache, headers, signal });

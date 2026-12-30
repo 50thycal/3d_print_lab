@@ -1,17 +1,17 @@
 import { workspaceStore } from '../subscription/workspace-store.js';
 import { compileCad } from '../subscription/cad.js';
 import { sandboxRequest } from '../subscription/sandbox.js';
-import { handleSubscription, ownerSession } from '../subscription/access.js';
+import { describeAccount, handleSubscription, whoIs } from '../subscription/access.js';
 import { readModelId } from '../src/spec.js';
 
 export async function handleSubscriptionHttp(request, response, {
-  secret = process.env.PRINTLAB_OWNER_CODE, call = sandboxRequest, compile = compileCad, cloud = Boolean(workspaceStore),
+  secret = process.env.PRINTLAB_OWNER_CODE, call = sandboxRequest, compile = compileCad, store = workspaceStore, cloud = Boolean(store),
 } = {}) {
   response.setHeader('Cache-Control', 'no-store');
   if (request.method === 'GET' && new URL(request.url ?? '/', 'https://localhost').searchParams.has('owner')) {
     const available = secret?.length >= 24;
-    const owner = Boolean(available && ownerSession(request.headers.cookie, secret, Math.floor(Date.now() / 1000)));
-    return response.status(200).json({ available: Boolean(available), owner, ...(owner && cloud && { cloud: true }) });
+    const who = await whoIs(request.headers, { secret, store });
+    return response.status(200).json({ available: Boolean(available), ...describeAccount(who), ...(who && cloud && { cloud: true }) });
   }
   const started = Date.now();
   let streaming = false;
@@ -36,7 +36,7 @@ export async function handleSubscriptionHttp(request, response, {
     send({ phase, model });
   };
   const result = await handleSubscription(request, {
-    secret: secret?.length >= 24 ? secret : undefined, call, compile, onProgress,
+    secret: secret?.length >= 24 ? secret : undefined, store, call, compile, onProgress,
   });
   if (request.method === 'POST' && request.body?.action === 'generate' && (result.status === 200 || result.status === 400 || reportedModel)) {
     log('finished', {
@@ -55,7 +55,7 @@ export async function handleSubscriptionHttp(request, response, {
     send({ result });
     return response.end();
   }
-  if (result.payload?.owner && cloud) result.payload.cloud = true;
+  if (result.payload?.signedIn && cloud) result.payload.cloud = true;
   if (result.setCookie) response.setHeader('Set-Cookie', result.setCookie);
   return response.status(result.status).json(result.payload);
 }

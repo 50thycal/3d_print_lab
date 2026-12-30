@@ -6,7 +6,7 @@ Turn a description or a reference photo into an editable 3D model for a househol
 
 1. Describe the part, upload a reference photo, or do both. The camera button opens the rear camera on supported phones.
 2. Supply a measured dimension and any critical hole spacing, thickness, or clearance. A photo provides shape cues, while actual measurements establish scale and fit.
-3. Use **AI settings → Connect ChatGPT** to generate and revise with your ChatGPT plan. OpenAI handles sign-in. You can also use **Import from ChatGPT** to copy a brief and paste the returned design JSON.
+3. Use **Settings → Connect ChatGPT** to generate and revise with your ChatGPT plan. OpenAI handles sign-in. You can also use **Import from ChatGPT** to copy a brief and paste the returned design JSON.
 4. Inspect the model, confirm any provisional dimensions, then download the **Bambu Studio file**. It opens as a project with every part and color in place. For another slicer, take the STL or STEP under **Other files**. Inspect the sliced layers before printing.
 
 Use **Design chat** to discuss what to build, answer follow-up questions, and request revisions. PrintLab saves conversations in this browser. Start fresh with **New chat**, or reopen a conversation from **Saved chats**. The most recent 24 messages and the selected geometry go to the AI with your next reply. Use **Model version** to view or export a saved version and **Color overlay** to compare it with another in the same CAD coordinates. A revision made from an earlier version is saved as a new version. Use **Edit features** to adjust dimensions, positions, or angles directly. You can undo model changes during the session or save the editable JSON. The last successful editable design is saved to this browser. The reference photo stays in the tab until generation. If you explicitly select the OpenAI API key option, the key stays in the tab and applies only to that route.
@@ -43,7 +43,16 @@ Run `npm run test:e2e` with OpenSSL, Python with `cadquery==2.7.0`, and Chromium
 ## Vercel subscription setup
 
 1. Define a high-entropy `PRINTLAB_OWNER_CODE` (at least 24 characters) in the Vercel project's Production environment and deploy. Keep its value private. Rotating it invalidates existing owner-browser sessions.
-2. In **AI settings**, enter that code to unlock the browser, then choose **Connect ChatGPT**. Approve the device code at the official OpenAI sign-in page. Enable device-code authorization in ChatGPT's Security settings if required.
+2. In **Settings**, choose **I have the owner code** and enter it, then choose **Connect ChatGPT**. Approve the device code at the official OpenAI sign-in page. Enable device-code authorization in ChatGPT's Security settings if required.
 3. Return to PrintLab. Once it shows the account as connected, **Send** uses the signed-in ChatGPT plan.
 
-The single-owner subscription route starts a private, named Vercel Sandbox only after browser authorization. It launches the pinned official Codex App Server over stdio. Codex manages and refreshes its credentials in the sandbox, whose private filesystem persists between sessions. PrintLab never reads those credentials or forwards them as API tokens. There are no exposed sandbox ports, and each design uses an ephemeral read-only thread. As with any Codex session, plan/credit limits still apply. The public sample and manual export still work without authentication. See [Codex App Server](https://learn.chatgpt.com/docs/app-server) and [Vercel Sandbox](https://vercel.com/docs/sandbox).
+### Letting other people in
+
+**Settings → People** makes a link for someone. It works once, for seven days. They pick a password, then connect their own ChatGPT. Nothing of theirs is shared with the owner or the other way round:
+
+- Library, uploads and builds are kept under `printlab/people/<id>/`. The owner's stay where they always were. `accountStore` in `subscription/people.js` is the only way in, and it cannot leave that folder.
+- ChatGPT and the CAD builder run in sandboxes named after the account. A build without a known account does not run, so it can never use someone else's sign-in.
+- Passwords are stored as scrypt hashes and links as SHA-256. Eight wrong passwords lock the name for 15 minutes.
+- **Pause** signs someone out everywhere and keeps their work. **New link** lets them pick a new password.
+
+The subscription route starts a private, named Vercel Sandbox only after browser authorization. It launches the pinned official Codex App Server over stdio. Codex manages and refreshes its credentials in the sandbox, whose private filesystem persists between sessions. PrintLab never reads those credentials or forwards them as API tokens. There are no exposed sandbox ports, and each design uses an ephemeral read-only thread. As with any Codex session, plan/credit limits still apply. The public sample and manual export still work without authentication. See [Codex App Server](https://learn.chatgpt.com/docs/app-server) and [Vercel Sandbox](https://vercel.com/docs/sandbox).

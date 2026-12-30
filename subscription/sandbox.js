@@ -4,8 +4,10 @@ import { join, posix } from 'node:path';
 import { Sandbox } from '@vercel/sandbox';
 import { readModelId, referencePhotos } from '../src/spec.js';
 import { sandboxSuffix } from './workspace-store.js';
+import { accountSuffix } from './people.js';
 
-const sandboxName = 'printlab-chatgpt' + sandboxSuffix;
+// Each account signs in to ChatGPT in a sandbox of its own.
+const sandboxName = account => 'printlab-chatgpt' + sandboxSuffix + accountSuffix(account);
 let sourceFiles;
 function sources() {
   sourceFiles ??= Promise.all([
@@ -63,10 +65,11 @@ async function atStage(stage, callback) {
   }
 }
 
-async function openWorker(deadline, extendFor) {
+async function openWorker(account, deadline, extendFor) {
+  const name = sandboxName(account);
   const files = await atStage('read-source', sources);
   const sandbox = await atStage('open-sandbox', () => Sandbox.getOrCreate({
-    name: sandboxName, persistent: true, resources: { vcpus: 1 },
+    name, persistent: true, resources: { vcpus: 1 },
     timeout: 10 * 60_000, signal: deadline, keepLastSnapshots: { count: 1 },
   }));
   if (extendFor && sandbox.expiresAt && sandbox.expiresAt.getTime() - Date.now() < extendFor) {
@@ -112,9 +115,9 @@ async function followLogs(command, signal, report) {
  * The ticket names the turn. The first call starts it and later calls pick it up again.
  * Returns status 202 while the model is still working.
  */
-export async function backgroundRequest(input, onProgress, { ticket, seconds = 200 }) {
+export async function backgroundRequest(input, onProgress, { account, ticket, seconds = 200 }) {
   const deadline = AbortSignal.timeout((seconds + 50) * 1000);
-  const { sandbox, root, script, start } = await openWorker(deadline, (seconds + 180) * 1000);
+  const { sandbox, root, script, start } = await openWorker(account, deadline, (seconds + 180) * 1000);
   const folder = posix.join(root, 'turns', ticket.replace(/[^\w-]/g, '_'));
   const [requestPath, responsePath, notesPath] = ['request', 'response', 'notes'].map(name => posix.join(folder, name));
   await sandbox.runCommand('bash', ['-c', 'mkdir -p "$1" && find "$1" -mindepth 1 -maxdepth 1 -mmin +180 -exec rm -rf {} +', 'printlab', posix.dirname(folder)], { signal: deadline });
@@ -149,7 +152,7 @@ export async function backgroundRequest(input, onProgress, { ticket, seconds = 2
   return { status: 502, payload: { code: 'model_failed', error: 'The ChatGPT worker stopped before it answered.' } };
 }
 
-export async function sandboxRequest(action, input, onProgress) {
+export async function sandboxRequest(action, input, onProgress, { account }) {
   const photos = action === 'generate' ? referencePhotos(input) : [];
   // An older running daemon accepts one photo and explicitly rejects an array.
   const { images: _images, ...legacyInput } = input ?? {};
@@ -172,7 +175,7 @@ export async function sandboxRequest(action, input, onProgress) {
     return result;
   };
   if (action === 'generate') onProgress?.('connecting');
-  const { sandbox, root, script, start } = await openWorker(deadline, action === 'generate' && photos.length <= 1 ? 250_000 : 0);
+  const { sandbox, root, script, start } = await openWorker(account, deadline, action === 'generate' && photos.length <= 1 ? 250_000 : 0);
   const shouldExtend = action === 'generate' && photos.length > 1 && sandbox.expiresAt && sandbox.expiresAt.getTime() - Date.now() < 250_000;
   const id = randomUUID();
   const requestPath = posix.join(root, id + '.request');

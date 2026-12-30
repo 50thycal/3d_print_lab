@@ -5,6 +5,7 @@ import { Sandbox } from '@vercel/sandbox';
 import { sandboxSuffix, workspaceStore } from './workspace-store.js';
 import { shapeOnly } from '../src/parts.js';
 import { isImported } from '../src/import-spec.js';
+import { accountStore, accountSuffix } from './people.js';
 import { compileImported, importedAsset, printingOf } from './imported.js';
 
 const install = `set -eu
@@ -31,10 +32,10 @@ export async function finishedBuild(store, asset) {
   }
 }
 
-/** The CAD worker, with CadQuery ready in it. */
-export async function openCad() {
+/** The CAD worker of one account, with CadQuery ready in it. It keeps uploaded files between builds, so it is never shared. */
+export async function openCad(account) {
   const sandbox = await Sandbox.getOrCreate({
-    name: 'printlab-cadquery' + sandboxSuffix, persistent: true, runtime: 'python3.13',
+    name: 'printlab-cadquery' + sandboxSuffix + accountSuffix(account), persistent: true, runtime: 'python3.13',
     resources: { vcpus: 2 }, timeout: 10 * 60_000, keepLastSnapshots: { count: 1 },
   });
   if (sandbox.expiresAt && sandbox.expiresAt.getTime() - Date.now() < 260_000) {
@@ -50,13 +51,14 @@ export async function openCad() {
 
 // tolerant: build everything that can be built, report all failures and draw pictures of the result.
 // A model that needs longer than one pass answers 202. Ask again to go on, or with lastPass to take what there is.
-export async function compileCad(design, selected, { tolerant = false, lastPass = false, previous } = {}) {
+export async function compileCad(design, selected, { account, tolerant = false, lastPass = false, previous } = {}) {
+  const store = accountStore(workspaceStore, account);
   if (isImported(design)) {
-    if (!workspaceStore) return { status: 503, payload: { error: 'Uploaded models need the PrintLab workspace, which is unavailable here.' } };
-    const saved = selected == null && !tolerant && await finishedBuild(workspaceStore, await importedAsset(design));
-    const result = saved || await compileImported(design, selected, { openCad, task: randomUUID(), store: workspaceStore, tolerant, previous });
+    if (!store) return { status: 503, payload: { error: 'Uploaded models need the PrintLab workspace, which is unavailable here.' } };
+    const saved = selected == null && !tolerant && await finishedBuild(store, await importedAsset(design));
+    const result = saved || await compileImported(design, selected, { openCad: () => openCad(account), task: randomUUID(), store, tolerant, previous });
     if (result.status !== 200 || selected != null) return result;
-    return { ...result, payload: { ...result.payload, printing: await printingOf(workspaceStore, design) } };
+    return { ...result, payload: { ...result.payload, printing: await printingOf(store, design) } };
   }
   const hasText = design.operations.some(operation => operation.kind === 'text' || operation.members?.some(member => member.kind === 'text'));
   const [compiler, renderer, font] = await Promise.all([
@@ -68,10 +70,10 @@ export async function compileCad(design, selected, { tolerant = false, lastPass 
   if (font) assetHash.update(font);
   const asset = assetHash.digest('hex');
   if (selected == null && !tolerant) {
-    const saved = await finishedBuild(workspaceStore, asset);
+    const saved = await finishedBuild(store, asset);
     if (saved) return saved;
   }
-  const { sandbox, root } = await openCad();
+  const { sandbox, root } = await openCad(account);
   const task = posix.join(root, randomUUID());
   const setup = await sandbox.runCommand('mkdir', ['-p', task]);
   if (setup.exitCode !== 0) throw new Error('Could not prepare the CAD worker.');
@@ -106,12 +108,12 @@ export async function compileCad(design, selected, { tolerant = false, lastPass 
     for (const [extension, type] of [['step', 'model/step'], ['stl', 'model/stl'], ...(design.parts ? [['mesh', 'application/octet-stream']] : [])]) {
       const bytes = await sandbox.readFileToBuffer({ path: posix.join(task, 'result.' + extension) });
       if (!bytes) throw new Error('CAD export could not be read.');
-      if (workspaceStore) await workspaceStore.writeAsset(`printlab/assets/${asset}.${extension}`, bytes, type);
+      if (store) await store.writeAsset(`printlab/assets/${asset}.${extension}`, bytes, type);
       else if (extension === 'step' && bytes.length < 1_000_000) parsed.payload.step = bytes.toString('base64');
     }
-    if (workspaceStore) {
+    if (store) {
       parsed.payload.asset = asset;
-      await workspaceStore.writeAsset(`printlab/assets/${asset}.preview.json`,
+      await store.writeAsset(`printlab/assets/${asset}.preview.json`,
         Buffer.from(JSON.stringify(parsed.payload)), 'application/json');
     }
     if (tolerant) {
@@ -119,7 +121,7 @@ export async function compileCad(design, selected, { tolerant = false, lastPass 
       if (picture) {
         parsed.payload.render = 'data:image/png;base64,' + picture.toString('base64');
         // Keep the picture next to the model, so the user can see what was compared with the request.
-        if (parsed.payload.asset) await workspaceStore.writeAsset(`printlab/assets/${parsed.payload.asset}.png`, picture, 'image/png').then(() => { parsed.payload.pictured = true; }).catch(() => {});
+        if (parsed.payload.asset) await store.writeAsset(`printlab/assets/${parsed.payload.asset}.png`, picture, 'image/png').then(() => { parsed.payload.pictured = true; }).catch(() => {});
       }
     }
     return parsed;

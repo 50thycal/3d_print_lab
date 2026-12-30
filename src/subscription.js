@@ -1,3 +1,5 @@
+import { accountHeader } from './account.js';
+
 const $ = id => document.getElementById(id);
 
 function generationError(data, fallback) {
@@ -35,7 +37,7 @@ async function readGeneration(response, onProgress) {
   }
 }
 
-export function subscriptionUI({ onChange }) {
+export function subscriptionUI({ onChange, onSignOut }) {
   let state = {};
   let revision = 0;
   let busy = false;
@@ -65,9 +67,8 @@ export function subscriptionUI({ onChange }) {
   }
 
   function draw() {
-    $('owner-form').hidden = !state.available || state.owner;
-    $('subscription-actions').hidden = !state.owner;
-    $('subscription-connect').hidden = Boolean(state.connected || state.login || checking);
+    $('subscription-actions').hidden = !state.signedIn;
+    $('subscription-connect').hidden = $('connect-steps').hidden = Boolean(state.connected || state.login || checking || !state.signedIn);
     $('subscription-disconnect').hidden = !state.connected;
     $('device-login').hidden = !state.login;
     $('device-code').textContent = state.login?.code || '';
@@ -102,7 +103,7 @@ export function subscriptionUI({ onChange }) {
 
   async function api(action, payload, onProgress) {
     const options = action ? {
-      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', ...accountHeader() },
       body: JSON.stringify({ action, ...payload }),
     } : { credentials: 'same-origin', cache: 'no-store' };
     if (onProgress) options.headers.Accept = 'application/x-ndjson';
@@ -121,7 +122,7 @@ export function subscriptionUI({ onChange }) {
   }
 
   function report() {
-    if (checking && state.owner) return status('Checking your ChatGPT connection…');
+    if (checking && state.signedIn) return status('Checking your ChatGPT connection…');
     if (state.connected) return status('ChatGPT connected' + (state.plan ? ' · ' + state.plan : ''));
     if (state.login) return status('Waiting for approval on OpenAI.');
     if (state.loginFailed) return status('Sign-in expired or was declined. Start a new sign-in.', true);
@@ -159,18 +160,19 @@ export function subscriptionUI({ onChange }) {
     settle();
     draw();
     status({
-      unlock: 'Checking owner access…', connect: 'Starting OpenAI sign-in…',
-      cancel: 'Canceling sign-in…', disconnect: 'Disconnecting ChatGPT…', lock: 'Locking browser…',
+      unlock: 'Checking your code…', connect: 'Starting OpenAI sign-in…',
+      cancel: 'Canceling sign-in…', disconnect: 'Disconnecting ChatGPT…', lock: 'Signing out…',
     }[action]);
     try {
       state = await api(action, payload);
+      if (action === 'lock') return onSignOut();
       report();
     } catch (error) {
       status(error.message, true);
     } finally {
       busy = false;
       draw();
-      if ((action === 'unlock' && state.owner || state.connected && !state.models) && attempt === revision) void refresh();
+      if ((action === 'unlock' && state.signedIn || state.connected && !state.models) && attempt === revision) void refresh();
     }
   }
 
@@ -211,10 +213,10 @@ export function subscriptionUI({ onChange }) {
       const quick = response.ok ? await response.json() : null;
       if (quick && attempt === revision) {
         state = quick;
-        if (!quick.owner) checking = false;
+        if (!quick.signedIn) checking = false;
         report();
         draw();
-        if (!quick.owner) return settle();
+        if (!quick.signedIn) return settle();
       }
     } catch { /* The full check reports the problem. */ }
     if (attempt === revision) await refresh(true);
@@ -222,6 +224,7 @@ export function subscriptionUI({ onChange }) {
   void start();
 
   return {
+    state: () => state,
     checking: () => checking,
     settled: () => settled,
     open: () => refresh(),
@@ -239,7 +242,7 @@ export function subscriptionUI({ onChange }) {
       const model = modelFields[input.stage ?? 'build']?.value || null;
       const effort = effortFields[input.stage]?.value || null;
       if ((input.images?.length || input.image) && state.models?.some(entry => entry.id === model && !entry.acceptsPhoto)) {
-        throw new Error('Choose Automatic or a photo-capable model in AI settings to send this photo.');
+        throw new Error('Choose Automatic or a photo-capable model in Settings to send this photo.');
       }
       try {
         return await api('generate', { input: { ...input, model, effort } }, onProgress);
