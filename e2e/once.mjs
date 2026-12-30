@@ -45,7 +45,7 @@ const slice = async name => {
       [x, y] = [a, b];
     } }
   console.log('BOX', name, Object.entries(boxes).map(([f, b]) => f + ' ' + b.map(v => v.toFixed(1)).join(',')).join(' | '));
-  for (const [part, box] of [['logo', [-34.1, -23.1, -5.2, 5.2]], ['all', [-39, 39, -8, 8]]]) {
+  for (const [part, box] of [['logo', [-37, -25, -6.6, 6.6]], ['all', [-39, 39, -8, 8]]]) {
     await run('python3', ['e2e/see.py', file, join(to, part + '.ppm'), ...box.map(String), ...(await middle(join('e2e/once', name + '.3mf')))], { maxBuffer: 1e8 });
     const { stdout } = await run('convert', [join(to, part + '.ppm'), '-resize', part === 'all' ? '1500x' : '520x', '-quality', '70', join(to, part + '.jpg')]);
     console.log('PICTURE', name, part, (await readFile(join(to, part + '.jpg'))).toString('base64').match(/.{1,4000}/g).map(row => '\nROW ' + row).join(''), '\nEND');
