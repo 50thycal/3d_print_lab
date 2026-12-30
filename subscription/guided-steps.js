@@ -57,7 +57,7 @@ export async function guidedInput(store, chat, step) {
 export function printCost(design, payload) {
   try {
     const mesh = payload.previewUnavailable ? { positions: new Float32Array(0) } : payload.packed ? readPackedMesh(payload.packed) : readCadMesh(payload.stl);
-    const { grams, minutes } = measureSketch(design, { ...mesh, regions: payload.regions, dimensions: payload.dimensions, volume: payload.volume });
+    const { grams, minutes } = measureSketch(design, { lying: true, ...mesh, regions: payload.regions, dimensions: payload.dimensions, volume: payload.volume });
     return grams && minutes ? { grams, minutes } : null;
   } catch { return null; }
 }
