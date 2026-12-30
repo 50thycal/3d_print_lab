@@ -15,6 +15,7 @@ for (const [kind, name] of [['machine', 'Bambu Lab X2D'], ...['0.2', '0.4'].map(
   await mkdir(join(folder, kind + '_full'), { recursive: true });
   await writeFile(join(folder, kind + '_full', name + '.json'), JSON.stringify({ ...await whole(kind, name), inherits: '', from: 'system' }));
 }
+{ const p = await whole('process', '0.10mm Standard @BBL X2D 0.2 nozzle'); console.log('PRESET', JSON.stringify(Object.fromEntries(Object.entries(p).filter(([k]) => /speed|accel|wall_loops|print_extruder|gap|sequence|top_surface|ironing|precise|jerk|resolution|flow/.test(k))))); }
 const out = resolve(process.argv[2]);
 const middle = async file => { const text = (await run('unzip', ['-p', file, '3D/3dmodel.model'], { maxBuffer: 1e8 })).stdout; const t = /<item [^>]*transform="([^"]+)"/.exec(text)[1].split(' '); console.log('PLACE', file, t.join(' ')); return [t[9], t[10]]; };
 const slice = async name => {
@@ -45,7 +46,7 @@ const slice = async name => {
       [x, y] = [a, b];
     } }
   console.log('BOX', name, Object.entries(boxes).map(([f, b]) => f + ' ' + b.map(v => v.toFixed(1)).join(',')).join(' | '));
-  for (const [part, box] of [['logo', [-37, -25, -6.6, 6.6]], ['all', [-39, 39, -8, 8]]]) {
+  for (const [part, box] of [['logo', [-34, -22, -6, 6]], ['all', [-39, 39, -8, 8]]]) {
     await run('python3', ['e2e/see.py', file, join(to, part + '.ppm'), ...box.map(String), ...(await middle(join('e2e/once', name + '.3mf')))], { maxBuffer: 1e8 });
     const { stdout } = await run('convert', [join(to, part + '.ppm'), '-resize', part === 'all' ? '1500x' : '520x', '-quality', '70', join(to, part + '.jpg')]);
     console.log('PICTURE', name, part, (await readFile(join(to, part + '.jpg'))).toString('base64').match(/.{1,4000}/g).map(row => '\nROW ' + row).join(''), '\nEND');
