@@ -35,7 +35,7 @@ const slice = async name => {
   for (const line of (await readFile(join(folder, 'Metadata/plate_1.gcode'), 'utf8')).split('\n')) {
     if (line.startsWith('; FEATURE:')) feature = line.slice(10).trim();
     if (line.startsWith('; CHANGE_LAYER')) layers++;
-    if (/^; (nozzle_temperature|hot_plate_temp|textured_plate_temp|brim_type|brim_width|elefant_foot_compensation|sparse_infill_density|wall_loops|enable_prime_tower|textured_plate_temp_initial_layer) =/.test(line) && name.startsWith('03')) console.log('SET', line);
+    if (/^; (nozzle_temperature|hot_plate_temp|textured_plate_temp|brim_type|wall_generator|layer_height|brim_width|elefant_foot_compensation|sparse_infill_density|wall_loops|enable_prime_tower|textured_plate_temp_initial_layer) =/.test(line) && /01 Board|04 Board keys|14 /.test(name)) console.log('SET', line);
     if (!/^G[0123] /.test(line)) continue;
     const at = Object.fromEntries([...line.matchAll(/ ([XYZE])(-?[\d.]+)/g)].map(m => [m[1], Number(m[2])]));
     const [a, b] = [at.X ?? x, at.Y ?? y];
@@ -51,7 +51,7 @@ const slice = async name => {
       if (line.startsWith('; FEATURE:')) f = line.slice(10).trim(); if (line.startsWith('; LINE_WIDTH:')) w = Number(line.slice(13)); if (line.startsWith('; Z_HEIGHT:')) zz = Number(line.slice(11));
       const m = /^G([0123]) /.exec(line); if (!m) continue; const g = k => { const r = new RegExp(' ' + k + '(-?[\\d.]+)').exec(line); return r && Number(r[1]); };
       const [a, b, e, i, j] = [g('X') ?? x0, g('Y') ?? y0, g('E'), g('I'), g('J')];
-      if (e > 0 && (a !== x0 || b !== y0) && [0.2, 1, 2.4, 2.6, 5].some(v => Math.abs(v - zz) < .01)) for (const [h, cx] of [[1, 71.9], [3, 122.7], [4, 148.1]]) if (Math.hypot(a - cx, b - 160) < 7.2) (rows[h + '@' + zz] ??= []).push([m[1], f.slice(0, 9).replace(/ /g, '_'), w, ...[x0 - cx, y0 - 160, a - cx, b - 160, i ?? 0, j ?? 0].map(v => v.toFixed(3))].join(','));
+      if (/Board (west|middle|east)/.test(name) && e > 0 && (a !== x0 || b !== y0) && [0.2, 1, 2.4, 2.6, 5].some(v => Math.abs(v - zz) < .01)) for (const [h, cx, cy] of [['first', 26.4, 26.4], ['mid', 128, 128], ['last', 229.6, 229.6]]) if (Math.hypot(a - cx, b - cy) < 7.2) (rows[name.slice(11, 13) + h + '@' + zz] ??= []).push([m[1], f.slice(0, 9).replace(/ /g, '_'), w, ...[x0 - cx, y0 - cy, a - cx, b - cy, i ?? 0, j ?? 0].map(v => v.toFixed(3))].join(','));
       [x0, y0] = [a, b]; }
     for (const [k, r] of Object.entries(rows)) for (let q = 0; q < r.length; q += 60) console.log('PATH', k, r.slice(q, q + 60).join(' ')); }
   console.log('USED', name, info.split('\n').filter(line => /<filament |warning/.test(line)).map(line => line.trim()).join(' '));
