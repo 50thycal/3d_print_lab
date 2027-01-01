@@ -46,6 +46,14 @@ const slice = async name => {
   for (const start of cells.keys()) if (!seen.has(start)) { const todo = [start], box = [1e9, 1e9, -1e9, -1e9]; let brim = 0, piece = 0; seen.add(start); while (todo.length) { const at = todo.pop(), [i, j] = at.split(',').map(Number); if (cells.get(at) & 1) brim++; if (cells.get(at) & 2) piece++; box[0] = Math.min(box[0], i / 2); box[1] = Math.min(box[1], j / 2); box[2] = Math.max(box[2], i / 2); box[3] = Math.max(box[3], j / 2); for (let a = -1; a < 2; a++) for (let b = -1; b < 2; b++) { const k = (i + a) + ',' + (j + b); if (cells.has(k) && !seen.has(k)) { seen.add(k); todo.push(k); } } } islands.push(box.join(' ') + ' brim ' + brim + ' piece ' + piece); }
   const code = (await readFile(join(folder, 'Metadata/plate_1.gcode'), 'utf8')).split('\n');
   console.log('FLUSH', name, code.filter(line => /^; (flush_volumes_matrix|flush_multiplier|filament_map|filament_map_mode|nozzle_diameter|total filament change|filament used|flush_into)/i.test(line) || /total filament|model printing time/.test(line)).join(' | '), 'changes', code.filter(line => /^\s*(T\d+|M1020 S\d+)\b/.test(line)).length);
+  { let [f, w, zz, x0, y0] = ['', 0, 0, 0, 0]; const rows = {};
+    for (const line of code) {
+      if (line.startsWith('; FEATURE:')) f = line.slice(10).trim(); if (line.startsWith('; LINE_WIDTH:')) w = Number(line.slice(13)); if (line.startsWith('; Z_HEIGHT:')) zz = Number(line.slice(11));
+      const m = /^G([0123]) /.exec(line); if (!m) continue; const g = k => { const r = new RegExp(' ' + k + '(-?[\\d.]+)').exec(line); return r && Number(r[1]); };
+      const [a, b, e, i, j] = [g('X') ?? x0, g('Y') ?? y0, g('E'), g('I'), g('J')];
+      if (e > 0 && (a !== x0 || b !== y0) && [0.2, 1, 2.4, 2.6, 5].some(v => Math.abs(v - zz) < .01)) for (const [h, cx] of [[1, 71.9], [3, 122.7], [4, 148.1]]) if (Math.hypot(a - cx, b - 160) < 7.2) (rows[h + '@' + zz] ??= []).push([m[1], f.slice(0, 9).replace(/ /g, '_'), w, ...[x0 - cx, y0 - 160, a - cx, b - 160, i ?? 0, j ?? 0].map(v => v.toFixed(3))].join(','));
+      [x0, y0] = [a, b]; }
+    for (const [k, r] of Object.entries(rows)) for (let q = 0; q < r.length; q += 60) console.log('PATH', k, r.slice(q, q + 60).join(' ')); }
   console.log('USED', name, info.split('\n').filter(line => /<filament |warning/.test(line)).map(line => line.trim()).join(' '));
   console.log('ISLANDS', name, islands.length, islands.slice(0, 16).join(' | '));
   console.log('BOX', name, 'layers', layers, Object.entries(boxes).filter(([n]) => /Brim|tower|Support|Outer wall/i.test(n)).map(([n, b]) => n + ' ' + b.map(v => v.toFixed(1)).join(',')).join(' | '));
